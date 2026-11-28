@@ -857,19 +857,26 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
-  it('窄窗（1440）：左栏自动收起、画布拿回全宽（12 列优先不回退）', async () => {
+  it('窄窗（1440）：左栏自动收起、画布拿回全宽（容器口径，12 列优先不回退）', async () => {
     const errs: string[] = []
     const page = await open({}, errs)
     const railHidden = await page.evaluate(() => {
       const rail = document.querySelector('.rail') as HTMLElement | null
       return rail ? getComputedStyle(rail).display === 'none' : null
     })
-    expect(railHidden, '1440 视口左栏自动收起').toBe(true)
-    const stageW = await page.evaluate(() => {
+    // 容器口径：1440 视口 − 会话栏 224 − 壳开销 48 − 余量 8 = 1160 < 12 列档 1200 ⇒ 收起
+    expect(railHidden, '1440 视口左栏自动收起（容器口径）').toBe(true)
+    // 容器口径：断言舞台吃满 .content 容器（扣两侧内边距），不写死视口减数 ——
+    // 全局侧栏上之后容器随侧栏宽自动缩，这条依旧成立。
+    const { stageW, contentW } = await page.evaluate(() => {
       const stage = document.querySelector('.stage') as HTMLElement | null
-      return Math.round(stage?.getBoundingClientRect().width ?? 0)
+      const content = document.querySelector('.content') as HTMLElement | null
+      return {
+        stageW: Math.round(stage?.getBoundingClientRect().width ?? 0),
+        contentW: Math.round(content?.getBoundingClientRect().width ?? 0),
+      }
     })
-    expect(stageW, '舞台拿回全宽（≥1400），栏没偷宽度').toBeGreaterThanOrEqual(1400)
+    expect(stageW, '舞台拿回全部容器宽（栏没偷宽度）').toBeGreaterThanOrEqual(contentW - 33)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 

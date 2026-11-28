@@ -518,9 +518,11 @@ provide('mcp', mcp)
 const mcpExecution = createMcpExecution()
 provide('mcpExecution', mcpExecution)
 /**
- * 左栏显隐（PR-D）：**按窗口宽自适应**，阈值取「12 列舞台 + 栏宽」——
+ * 左栏显隐（PR-D；视觉刀 2·一 起**按画布容器宽**自适应，裁决=方案 A 容器宽口径）：
+ * 栏常驻的条件是「扣掉栏宽与壳开销后，画布容器仍够引擎 12 列档」——
  * 栏常驻会把 1440 视口的舞台压到 8 列，破坏「1440 → 12 列」的响应式承诺
- * （三档视口 E2E 与 README 都钉着它）。宽屏（≥1480）常驻；窄窗自动收起，
+ * （三档视口 E2E 与 README 都钉着它）。旧的「1440 视口 12 列」承诺按容器宽
+ * 换算改写：12 列的保证写在容器上，不再写在视口上。宽屏常驻；窄窗自动收起，
  * 12 列优先。常驻开关（用户手动钉住/收起）在 PR-E 与 composer 一起做。
  */
 const windowW = ref(typeof window !== 'undefined' ? window.innerWidth : 1920)
@@ -529,8 +531,19 @@ const onWindowResize = () => {
 }
 onMounted(() => window.addEventListener('resize', onWindowResize))
 onBeforeUnmount(() => window.removeEventListener('resize', onWindowResize))
-const RAIL_MIN_VIEWPORT = 1480
-const railVisible = computed(() => windowW.value >= RAIL_MIN_VIEWPORT)
+/** 会话栏宽（SessionRail 的 .rail flex 基线） */
+const RAIL_W = 224
+/** 壳开销 = 壳 gap 16 + 内容列两侧 padding 32 */
+const SHELL_OVERHEAD = 48
+/** PR-D 旧阈值的保守余量（8px）：保留它使本次口径迁移逐像素等价，侧栏时代同享 */
+const RAIL_SAFETY = 8
+/** 引擎 12 列档的容器宽门槛（与 BREAKPOINTS 表首档同源，不抄死数） */
+const TWELVE_COL_MIN = E.BREAKPOINTS[0].minContainerWidth
+/** 全局侧栏此刻占的宽：刀 2·二 起由真实侧栏（展开 212 / 折叠 66 / 窄屏 0）接替 */
+const sidebarW = computed(() => 0)
+const railVisible = computed(
+  () => windowW.value - sidebarW.value - RAIL_W - SHELL_OVERHEAD - RAIL_SAFETY >= TWELVE_COL_MIN,
+)
 
 /**
  * 右栏产物面板（F-15 P0 §1.2）：宽度 / 折叠 / 当前视图落盘，摆法由纯判定层
