@@ -113,6 +113,15 @@ interface Seed {
   wide?: boolean
   /** 预置定时任务（PR-F2）：原样写进 `modulo.__stubdoc.modulo.cron.v1`（tasks + runs） */
   cron?: { tasks: unknown[]; runs?: unknown[] }
+  /**
+   * 预置定时任务（**网页形态**）：原样写进**裸键** `modulo.cron.v1`。
+   *
+   * 为什么必须另开一个键、不能复用 `cron`：桌面壳走 Tauri IPC（`read_doc`/`write_doc`），
+   * 桩把它落到 `modulo.__stubdoc.<key>`；网页版没有 Tauri，走 `browserStorage()`，
+   * 键就是裸的 `modulo.cron.v1`。拿 `cron` 的种子喂网页版 ⇒ 应用**读不到**，
+   * "网页版不摆任务列表"那条断言会假绿（因为压根就没有任务）。
+   */
+  cronWeb?: { tasks: unknown[]; runs?: unknown[] }
   /** 预置工作流（PR-F3）：原样写进 `modulo.__stubdoc.modulo.workflow.v1`（flows + runs） */
   workflow?: { flows: unknown[]; runs?: unknown[] }
   /** 预置资料（知识库，PR-F1）：写进 `modulo.__stubdoc.modulo.knowledge.v1`（v1.7 找东西用例） */
@@ -145,7 +154,7 @@ async function open(seed: Seed = {}, errs?: string[]): Promise<Page> {
   const card = seed.longSticky ? { ...baseCard, sticky: LONG_STICKY } : baseCard
   const desktop = seed.desktop !== false
   await page.evaluateOnNewDocument(
-    (src: string, docJson: string, cardJson: string, aiJson: string | null, histJson: string | null, hang: boolean, reply: string | null, cronJson: string | null, installStub: boolean, workflowJson: string | null, repliesJson: string | null, docsJson: string | null, skillsJson: string | null, toolsJson: string | null, toolLoopJson: string | null, toolLoopRoundsJson: string | null, chatDoneBeforeResolve: boolean) => {
+    (src: string, docJson: string, cardJson: string, aiJson: string | null, histJson: string | null, hang: boolean, reply: string | null, cronJson: string | null, cronWebJson: string | null, installStub: boolean, workflowJson: string | null, repliesJson: string | null, docsJson: string | null, skillsJson: string | null, toolsJson: string | null, toolLoopJson: string | null, toolLoopRoundsJson: string | null, chatDoneBeforeResolve: boolean) => {
       if (installStub) new Function(src)()
       localStorage.setItem('modulo.layout.v1', docJson)
       localStorage.setItem('modulo.__stubdoc.modulo.carddata.v1', cardJson)
@@ -159,6 +168,11 @@ async function open(seed: Seed = {}, errs?: string[]): Promise<Page> {
       // 应用落盘之前用种子覆盖刚写下的状态（F-01 阶段 2 那笔踩过同一条）
       if (cronJson && localStorage.getItem('modulo.__stubdoc.modulo.cron.v1') === null) {
         localStorage.setItem('modulo.__stubdoc.modulo.cron.v1', cronJson)
+      }
+      // 定时任务（**网页形态**）：裸键 `modulo.cron.v1`（网页版没有 Tauri 通道，走 browserStorage）
+      // 守卫同款：evaluateOnNewDocument 每次导航都跑，不设防的话 reload 会覆盖刚落盘的状态
+      if (cronWebJson && localStorage.getItem('modulo.cron.v1') === null) {
+        localStorage.setItem('modulo.cron.v1', cronWebJson)
       }
       // 工作流（PR-F3）：同一条通道、同一条守卫（同上：reload 会重跑这段）
       if (workflowJson && localStorage.getItem('modulo.__stubdoc.modulo.workflow.v1') === null) {
@@ -193,6 +207,7 @@ async function open(seed: Seed = {}, errs?: string[]): Promise<Page> {
     seed.hang === true,
     seed.reply ?? null,
     seed.cron ? JSON.stringify({ schemaVersion: 1, tasks: seed.cron.tasks, runs: seed.cron.runs ?? [] }) : null,
+    seed.cronWeb ? JSON.stringify({ schemaVersion: 1, tasks: seed.cronWeb.tasks, runs: seed.cronWeb.runs ?? [] }) : null,
     desktop,
     seed.workflow ? JSON.stringify({ schemaVersion: 1, flows: seed.workflow.flows, runs: seed.workflow.runs ?? [] }) : null,
     seed.replies ? JSON.stringify(seed.replies) : null,
@@ -249,6 +264,19 @@ async function gotoKnowledge(page: Page): Promise<void> {
   await page.waitForSelector('[data-page="knowledge"]', { timeout: 15000 })
   await click(page, '[data-page="knowledge"]')
   await page.waitForSelector('[data-knowledge-page]', { timeout: 15000 })
+}
+
+/**
+ * 进「定时」页（定时任务 2026-11-29 从会话栏整段迁出后的唯一宿主）。
+ *
+ * 为什么要专门一跳：定时任务现在**只有一个 DOM 宿主**（定时页），会话栏上那份已经迁走 ——
+ * 还在会话栏上等 `[data-cron-task]` 会一直等到超时。
+ * 侧栏「定时」是九项一级 IA 之一（`[data-page="cron"]`），点得到。
+ */
+async function gotoCron(page: Page): Promise<void> {
+  await page.waitForSelector('[data-page="cron"]', { timeout: 15000 })
+  await click(page, '[data-page="cron"]')
+  await page.waitForSelector('[data-cron-page]', { timeout: 15000 })
 }
 
 describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
@@ -1131,12 +1159,45 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
             { id: 'c1', prompt: '把今天的要点写成一句话', time: hm, providerId: 'p1', enabled: true, createdAt: 0 },
             // 早已过点且今天没跑过 ⇒ 第一次对表就该记「错过」，不用等
             { id: 'c2', prompt: '早就过了的点', time: '00:01', providerId: 'p1', enabled: true, createdAt: 0 },
+            // 「看全文」用：一条早已跑完、带着会话 id 的记录（那次对话由下面的 history 种子提供）
+            { id: 'c3', prompt: '昨天那次报告', time: '08:00', providerId: 'p1', enabled: true, createdAt: 0 },
           ],
-          runs: [],
+          runs: [
+            {
+              id: 'r3',
+              taskId: 'c3',
+              at: Math.floor(Date.now() / 1000) - 3600,
+              status: 'ok',
+              text: '上次的结果摘要',
+              convId: 'conv-cron',
+            },
+          ],
         },
+        // 「看全文」的目标对话本身（reviewer I-1：只断按钮存在挡不住顺序回归 —— 顺序反了切过去是空对话）
+        history: [
+          {
+            id: 'conv-cron',
+            title: '那次定时任务',
+            updatedAt: Math.floor(Date.now() / 1000),
+            messages: [
+              { role: 'user', content: '昨天的日报', ts: 1 },
+              { role: 'assistant', content: '这是那次定时任务的全文', ts: 1 },
+            ],
+          },
+        ],
       },
       errs,
     )
+    // **唯一宿主**断言（2026-11-29 迁页）：定时只有一个 DOM 宿主（定时页），会话栏上那份已迁走。
+    // 宽屏下会话栏常驻（clientW ≥ 1712），若它还留着定时节 —— 哪怕 v-show 隐藏 —— 这里也会命中。
+    for (const sel of ['[data-cron-page]', '[data-cron-add]', '[data-cron-task]', '[data-cron-status]']) {
+      expect(await exists(page, sel), `会话栏不该还有定时入口 ${sel}`).toBe(false)
+    }
+    // 定时任务只有一个 DOM 宿主（定时页，2026-11-29 从会话栏迁出）⇒ 先跳过去再断言
+    await gotoCron(page)
+
+    // 同一选择器一义多主会让 E2E 只取第一枚（假绿）⇒ DOM 里定时任务只能有一份
+    expect(await page.evaluate(() => document.querySelectorAll('[data-cron-task]').length)).toBe(3)
 
     // 错过语义先到（同步路径，不等分钟翻转）
     await page.waitForFunction(
@@ -1167,17 +1228,91 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     await page.waitForSelector('[data-cron-run-preview]', { timeout: 5000 })
     expect(await text(page, '[data-cron-run-preview]')).toContain('桩回复')
 
+    // 「看全文」真的能到那次对话（reviewer I-1）：顺序反了（先 load 再切页）时对话坞还没挂载、
+    // watcher 没注册，切过去是一页**空对话** —— 所以这里必须真的点、真的读到那次对话的正文，
+    // 光断言按钮存在挡不住顺序回归。
+    await click(page, '[data-cron-task="c3"]')
+    await page.waitForSelector('[data-cron-run-open="c3"]', { timeout: 5000 })
+    await click(page, '[data-cron-run-open="c3"]')
+    await page.waitForSelector('[data-chat-thread]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => document.querySelector('[data-chat-thread]')?.textContent?.includes('这是那次定时任务的全文') ?? false,
+      { timeout: 15000, polling: 500 },
+    )
+    expect(await exists(page, '[data-chat-load-error]'), '读到了就不该有会话层错误').toBe(false)
+    // 回定时页继续后面的停用 / 落盘断言（目的地是内存态，reload 后也要重新跳）
+    await gotoCron(page)
+    await page.waitForSelector('[data-cron-status="c1"]', { timeout: 15000 })
+
     // 停用 + 运行记录都落盘：reload 后还在（漏登记 DATA_KEYS 的症状就是"重启就没了"）
     await click(page, '[data-cron-toggle="c1"]')
     await new Promise((r) => setTimeout(r, 300))
     await page.reload({ waitUntil: 'networkidle2' })
     await enterWorkbench(page)
+    // 目的地是内存态、不落盘 ⇒ reload 后回到工作台，得重新跳一次定时页
+    await gotoCron(page)
     await page.waitForSelector('[data-cron-status="c1"]', { timeout: 15000 })
     expect(await text(page, '[data-cron-status="c1"]'), '运行记录落盘了').toContain('跑完')
-    const off = await page.$eval('[data-cron-task="c1"]', (el) => el.closest('.doc-line')?.classList.contains('off') ?? false)
+    // 停用态的行 class 是 `.cp-line` + `off` 修饰（新组件自己的形状，不是会话栏那份的 `.doc-line`）
+    const off = await page.$eval('[data-cron-task="c1"]', (el) => el.closest('.cp-line')?.classList.contains('off') ?? false)
     expect(off, '停用状态落盘了').toBe(true)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 150_000)
+
+  /**
+   * 定时页的**网页形态**（2026-11-29，§5.2 裁决）：网页版没有模型服务通道（`ai_chat` 是
+   * Tauri IPC），到点不会触发 ⇒ 这里**整块不摆**任务列表 / 运行记录 / 看全文入口，
+   * 只留一句诚实说明。
+   *
+   * 为什么种子写**裸键** `modulo.cron.v1`：网页版没有 Tauri 壳，走 `browserStorage()`，
+   * 键就是裸的（桌面壳那条 `modulo.__stubdoc.*` 是桩的 IPC 落地键，网页版读不到）。
+   * 拿桌面那条键喂 ⇒ 应用读不到任务，"不摆任务"这条断言就成了假绿。
+   *
+   * 这条钉的是**诚实性**：数据在、页面不装作能跑。
+   */
+  it('定时页（网页形态）：任务数据在，但整块不摆 —— 只留一句诚实说明', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        desktop: false,
+        cronWeb: {
+          tasks: [
+            { id: 'w1', prompt: '网页版也看得到我', time: '09:00', providerId: 'p1', enabled: true, createdAt: 0 },
+          ],
+          runs: [],
+        },
+      },
+      errs,
+    )
+    // 该 spec 的 open() 默认装桌面桩；web 形态的前提是它**不在位**
+    const reallyWeb = await page.evaluate(() => !('__TAURI_INTERNALS__' in window))
+    expect(reallyWeb, 'web 形态前提成立（桩不在位）').toBe(true)
+
+    await gotoCron(page)
+
+    // ① 数据确实在（钉"数据在、页面不摆"这半句）
+    const stored = await page.evaluate(() => {
+      const raw = localStorage.getItem('modulo.cron.v1')
+      const doc = raw ? (JSON.parse(raw) as { tasks?: unknown[] }) : null
+      return { count: doc?.tasks?.length ?? 0 }
+    })
+    expect(stored.count, '网页版确实读到了那份任务').toBe(1)
+
+    // ② 诚实说明在
+    expect(await exists(page, '[data-cron-web-note]'), '诚实说明在').toBe(true)
+    const note = await text(page, '[data-cron-web-note]')
+    expect(note).toContain('桌面版')
+    expect(note).toContain('不会触发')
+
+    // ③ 任务列表 / 运行记录 / 看全文入口 / 建任务入口：一个都不摆
+    for (const sel of ['[data-cron-task]', '[data-cron-status]', '[data-cron-run-open]', '[data-cron-add]']) {
+      expect(await exists(page, sel), `网页版不该摆 ${sel}`).toBe(false)
+    }
+
+    // ④ 不得说"到点自动跑"（网页版到点不会跑）
+    expect(await text(page, '[data-cron-page]')).not.toContain('到点自动跑')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
 
   it('工作流（PR-F3）：两步真跑；第二步带着第一步的产出；结果与流程都落盘', async () => {
     const errs: string[] = []

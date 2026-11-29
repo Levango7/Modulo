@@ -28,6 +28,10 @@
  * 「切到工作台」仍可点 —— 判据若退回「是不是占位页」，这一条会转红
  * （变异电池实录：判据改回占位页口径后，本条转红、其余 18 条 E2E 全绿）。
  *
+ * **2026-11-29 定时页迁真实页的同刀配套**：
+ * 定时**真实页**上「切到布局编辑」同样灰显并写明「这一页没有版面可编辑」，
+ * 「切到工作台」仍可点 —— 判据若退回「是不是占位页」，这一条会转红。
+ *
  * **判据纪律**（2026-11-29 reviewer M-5/M-6/M-7）：
  * - 断言"某类元素都满足某属性"之前，先断言**命中数 > 0** —— `every()` 撞空数组
  *   会**真空通过**，绿色的测试什么也没证明；
@@ -691,6 +695,67 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     const wb = rows.find((r) => r.title === '切到工作台')
     expect(wb, '面板里找得到「切到工作台」').toBeTruthy()
     expect(wb!.off, '从知识库回工作台必须可用').toBe(false)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
+
+  /**
+   * 定时真实页的「切到布局编辑」补针（2026-11-29，定时页迁真实页的同刀配套）。
+   *
+   * 与上面知识库那条同形，钉的是**两条各判各的接线**：
+   * ① 顶栏「布局编辑」按钮（AppToolbar 的 `:can-edit` ← App.vue 的 `onCanvasPage`）；
+   * ② 命令面板里「切到布局编辑」那一行（命令表的 `when` / `why`）。
+   *
+   * 定时页上没有画布（只有任务列表与运行记录）⇒ 两条都得判**不可用**且写明原因。
+   * 判据若退回「是不是占位页」，这一条会转红（定时页迁成真实页后不是占位页了）。
+   */
+  it('定时真实页：「切到布局编辑」同样灰显并写明原因（定时页没有版面可编辑）', async () => {
+    const errs: string[] = []
+    const page = await open({}, errs)
+    await page.waitForSelector('[data-page="cron"]', { timeout: 10000 })
+    await page.click('[data-page="cron"]')
+    await page.waitForSelector('[data-cron-page]', { timeout: 10000 })
+    // 顶栏那枚按钮：禁用 + 说清为什么 + 没进编辑态
+    const barBtn = await page.evaluate(() => {
+      const b = [...document.querySelectorAll<HTMLButtonElement>('.bar .seg button')].find((e) =>
+        (e.textContent || '').includes('布局编辑'),
+      )
+      return b ? { disabled: b.disabled, title: b.title, active: b.getAttribute('data-active') } : null
+    })
+    expect(barBtn, '顶栏有「布局编辑」按钮').not.toBeNull()
+    expect(barBtn!.disabled, '定时页没有版面，顶栏「布局编辑」必须是禁用的').toBe(true)
+    expect(barBtn!.title, '禁用时说明为什么（诚实占位，不装能点）').toContain('没有版面可编辑')
+    expect(barBtn!.active, '没进编辑态').not.toBe('true')
+    // 即便绕过 disabled 强行 click（DOM 里 disabled 按钮本就不发 click），也不该弹走
+    await page.evaluate(() => {
+      const b = [...document.querySelectorAll<HTMLElement>('.bar .seg button')].find((e) =>
+        (e.textContent || '').includes('布局编辑'),
+      )
+      b?.click()
+    })
+    await settle(300)
+    expect(await has(page, '[data-cron-page]'), '还在定时页（没被弹走）').toBe(true)
+    expect(await has(page, '.rail button[data-mode="edit"][data-active="true"]'), '没进编辑态').toBe(false)
+    // 命令面板那一条：灰显 + 理由诚实；「切到工作台」仍可点
+    await page.keyboard.down('Control')
+    await page.keyboard.press('KeyK')
+    await page.keyboard.up('Control')
+    await page.waitForSelector('.palette .row', { timeout: 10000 })
+    await page.type('.p-input input', '切到')
+    await settle(300)
+    const rows = await page.evaluate(() =>
+      [...document.querySelectorAll('.palette .row')].map((r) => ({
+        title: r.querySelector('.r-title')?.textContent?.trim() ?? '',
+        sub: r.querySelector('.r-sub')?.textContent?.trim() ?? '',
+        off: r.classList.contains('off'),
+      })),
+    )
+    const ed = rows.find((r) => r.title === '切到布局编辑')
+    expect(ed, '面板里找得到「切到布局编辑」').toBeTruthy()
+    expect(ed!.off, '定时真实页上没有版面可编辑，不该出现可点的「切到布局编辑」').toBe(true)
+    expect(ed!.sub, '不可用时说清为什么').toContain('这一页没有版面可编辑')
+    const wb = rows.find((r) => r.title === '切到工作台')
+    expect(wb, '面板里找得到「切到工作台」').toBeTruthy()
+    expect(wb!.off, '从定时页回工作台必须可用').toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 

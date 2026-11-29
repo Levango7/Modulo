@@ -259,7 +259,7 @@ export default defineConfig({
         // （stageGeometry / notify，故棘轮表只为两个新文件加行）。
         //   openUI      0/0 —— 纯查表没有分支（同 useAppCommands / arrangeActions），锁 100 的
         //               语义是「保持无未测分支」：以后这里长出 if/兜底而没测，当场红。
-        //               五个名字逐一命中 + 未知名静默无操作，7 条断言。
+        //               六个名字逐一命中 + 未知名静默无操作，8 条断言。
         //   outsideClick 2/2 —— instanceof 守卫的两侧（元素 target / 非元素与 null）全有用例，
         //               全量套件实测 100%。
         // 逐文件分支数可从留存产物 `coverage/coverage-summary.json` 的逐文件条目复核

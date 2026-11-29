@@ -53,6 +53,7 @@ import AppSidebar from './vue/components/AppSidebar.vue'
 import AppDock from './vue/components/AppDock.vue'
 import PlaceholderPage from './vue/components/PlaceholderPage.vue'
 import KnowledgePage from './vue/components/KnowledgePage.vue'
+import CronPage from './vue/components/CronPage.vue'
 import PageSheet from './vue/components/PageSheet.vue'
 import { isCanvasPage, isPlaceholderPage, isRealPage, type PageId, type RealPageId } from './vue/pages'
 import {
@@ -230,6 +231,7 @@ const activePage = computed<PageId>(() => {
  */
 const REAL_PAGE_COMPONENTS: Record<RealPageId, Component> = {
   knowledge: KnowledgePage,
+  cron: CronPage,
 }
 /** 当前是否在真目的地（对话 / 工作台）：占位页不摆会话栏、底栏与画布 */
 const onCanvasPage = computed(() => isCanvasPage(activePage.value))
@@ -567,6 +569,9 @@ const cmdCtx: CommandContext = {
     },
     workbench: () => onLeaveEditToWorkbench(),
     edit: () => onEnterEdit(),
+    // 「切到对话」命令（2026-11-29）：定时页要看运行记录的全文时，得切回对话页 ——
+    // 真实页上对话坞整块没渲染，先 load 再切页会得到一页空对话（见 CronPanel.openRun）。
+    chat: () => onSelectView('chat'),
   }),
 }
 // 宿主拦截项的装配在 `useAppCommands.ts`（拆分 ② 抽出）：只创建总线、不 provide ——

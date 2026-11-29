@@ -64,7 +64,7 @@ export interface CommandContext {
   /** 编辑事务是否有改动（用于「保存」文案与可用性） */
   editDirty: Ref<boolean>
   /** 命令面板等界面的开关（effect 类命令用） */
-  openUI: (name: 'templates' | 'settings' | 'palette' | 'edit' | 'workbench') => void
+  openUI: (name: 'templates' | 'settings' | 'palette' | 'edit' | 'workbench' | 'chat') => void
   /** 把某张卡脱离成浮窗 / 还原（批 1 的入口，桌面壳才可用） */
   detach: (id: string) => void
   unfloat: (id: string) => void
@@ -150,6 +150,15 @@ export const COMMANDS: readonly CommandDef[] = [
       c.activePage ? c.activePage.value !== 'workbench' : c.view.value !== 'workbench',
     why: '已经在工作台',
     effect: (c) => c.openUI('workbench'),
+  },
+  {
+    id: 'view.chat',
+    label: '切到对话',
+    hint: '回到 AI 对话页；看定时任务的全文时也走这里',
+    scope: 'view',
+    when: (c) => (c.activePage ? c.activePage.value !== 'chat' : c.view.value !== 'chat'),
+    why: '已经在对话',
+    effect: (c) => c.openUI('chat'),
   },
   {
     id: 'view.edit',

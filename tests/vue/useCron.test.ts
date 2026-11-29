@@ -103,6 +103,15 @@ describe('useCron：执行（跑完的判据是 done 帧，不是 await）', () 
     expect(cron.runs.value[0]).toMatchObject({ status: 'error', error: 'API key 无效，去设置里重新填入' })
   })
 
+  it('先出文本后出错：text 与 error 都在记录里（界面要把失败原因单独显示）', () => {
+    const { cron } = makeCron({ seed: seedTask() })
+    cron.tick()
+    FakeChannel.last!.onmessage!({ delta: '写了一', done: false })
+    FakeChannel.last!.onmessage!({ delta: '半', done: false })
+    FakeChannel.last!.onmessage!({ delta: '', done: true, error: '上游断了' })
+    expect(cron.runs.value[0]).toMatchObject({ status: 'error', text: '写了一半', error: '上游断了' })
+  })
+
   it('invoke 直接拒绝（网页/凭据类失败）也记 error', async () => {
     invoke.mockRejectedValueOnce(new Error('boom'))
     const { cron } = makeCron({ seed: seedTask() })
@@ -149,6 +158,33 @@ describe('useCron：错过与翻新（错过不补跑，是新的一天才重新
     expect(first[0].error).toContain('不补跑')
     cron.tick()
     expect(cron.runs.value.filter((r) => r.status === 'missed')).toHaveLength(1)
+  })
+
+  /**
+   * missed 文案回归钉（2026-11-29，定时页迁真实页的同刀必修项）。
+   *
+   * 原文案是「错过了（几点，应用当时没在跑）—— 不补跑，**要看就手动跑一次**」，
+   * 两处失实：
+   * ① 「要看就手动跑一次」承诺了一个**界面上根本没有的按钮**（`CronApi` 没有
+   *    `runNow`，全仓也没有这个入口）⇒ 用户照着做会发现做不到；
+   * ② 「应用当时没在跑」把触发条件说窄了 —— 机器睡眠、窗口最小化后浏览器把 60s
+   *    定时器节流，都会让那一分钟没 tick，那一刻应用其实开着。
+   *
+   * 定稿：「错过了（几点，**到点那一刻没跑成**）—— 不补跑，这次没跑成」。
+   *
+   * 注意：**历史已落盘的 missed 记录照旧显示旧文案，不改写**（本条只钉新产生的记录）。
+   */
+  it('错过记录的新文案：说清「到点那一刻没跑成」，不承诺「手动跑一次」', () => {
+    fake = new Date(2026, 10, 8, 12, 0, 0, 0)
+    const { cron } = makeCron({ seed: seedTask() })
+    cron.tick()
+    const missed = cron.runs.value.filter((r) => r.status === 'missed')
+    expect(missed).toHaveLength(1)
+    const err = missed[0].error ?? ''
+    expect(err, '新文案要说清那一刻没跑成').toContain('到点那一刻没跑成')
+    expect(err, '不承诺界面上没有的「手动跑一次」').not.toContain('手动跑一次')
+    expect(err, '不把触发条件说窄成「应用当时没在跑」').not.toContain('应用当时没在跑')
+    expect(err, '仍然说清不补跑').toContain('不补跑')
   })
 
   it('翻到第二天：状态清空，同一任务再过点就再记一条（每天各自的错过）', () => {

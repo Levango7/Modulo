@@ -396,6 +396,56 @@ describe('命令层：补上棘轮咬出来的缺口', () => {
     }
   })
 
+  /**
+   * 定时真实页：「切到布局编辑」判不可用，总线也说 unavailable（不许静默不做事）。
+   *
+   * 与上面知识库那条同形 —— 定时页迁成真实页后，判据若退回「是不是占位页」，
+   * 这一页会被判成可编辑（那一页并没有版面，只有任务列表与运行记录）。
+   */
+  it('定时真实页：「切到布局编辑」判不可用，总线也说 unavailable（不许静默不做事）', () => {
+    const at = (c: CommandContext, id: string) => commandStates(c).find((s) => s.def.id === id)!
+    const cr = ctx({ activePage: ref<PageId>('cron') })
+    expect(at(cr, 'view.edit').enabled, '定时页没有版面可编辑').toBe(false)
+    expect(at(cr, 'view.edit').reason, '不可用必须给诚实的原因').toBe('这一页没有版面可编辑')
+    expect(at(cr, 'view.workbench').enabled, '从定时页回工作台必须可用').toBe(true)
+
+    const r = createCommandBus(cr).dispatch('view.edit')
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.reason).toBe('unavailable')
+      expect(r.message, '总线与面板说的话要一致').toBe('这一页没有版面可编辑')
+    }
+  })
+
+  /**
+   * 「切到对话」命令（2026-11-29，定时页迁真实页的配套）。
+   *
+   * 定时页要能看某次运行的**全文**，就必须先切回对话页（真实页上对话坞整块没渲染，
+   * 见 CronPanel.openRun 的顺序：先 dispatch('view.chat')，再 load 会话）。
+   * 这条命令是那条路径的唯一入口 —— 所以它必须：
+   * ① 在**任何非对话页**（尤其定时页）上可用；
+   * ② 已经在对话页时不可用，且理由诚实；
+   * ③ 真的走 openUI('chat')（界面由宿主接管，命令表不自己开弹层）。
+   */
+  it('「切到对话」在定时页上可用、在对话页上不可用且理由诚实', () => {
+    const at = (c: CommandContext, id: string) => commandStates(c).find((s) => s.def.id === id)!
+    const cron = ctx({ activePage: ref<PageId>('cron') })
+    expect(at(cron, 'view.chat').enabled, '定时页上必须能切回对话（看运行记录全文要走它）').toBe(true)
+
+    const chat = ctx({ activePage: ref<PageId>('chat') })
+    expect(at(chat, 'view.chat').enabled, '已经在对话页不该再能切').toBe(false)
+    expect(at(chat, 'view.chat').reason, '不可用必须给诚实的原因').toBe('已经在对话')
+  })
+
+  it('「切到对话」经总线真的走 openUI("chat")（界面由宿主接管）', () => {
+    const c = ctx({ activePage: ref<PageId>('cron') })
+    const opened: string[] = []
+    c.openUI = (name) => opened.push(name)
+    const r = createCommandBus(c).dispatch('view.chat')
+    expect(r.ok).toBe(true)
+    expect(opened).toEqual(['chat'])
+  })
+
   it('card.* 的 when：换形态要求"多于一种形态"、脱离要求桌面壳且未浮动', () => {
     const c = ctx()
     const at = (id: string) => commandStates(c).find((s) => s.def.id === id)!
