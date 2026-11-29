@@ -648,6 +648,29 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     const page = await open({}, errs)
     await page.click('[data-page="knowledge"]')
     await page.waitForSelector('[data-knowledge-page]', { timeout: 10000 })
+    // 顶栏「布局编辑」按钮是**另一条接线**（AppToolbar 的 `:can-edit` ← App.vue 的
+    // `onCanvasPage`），与命令面板各判各的 —— 面板灰显不代表按钮也灰。
+    // 按钮若改成"非占位页即有版面"口径，这里会可点，而 App.vue 的早退让它**静默不做事**。
+    const barBtn = await page.evaluate(() => {
+      const b = [...document.querySelectorAll<HTMLButtonElement>('.bar .seg button')].find((e) =>
+        (e.textContent || '').includes('布局编辑'),
+      )
+      return b ? { disabled: b.disabled, title: b.title, active: b.getAttribute('data-active') } : null
+    })
+    expect(barBtn, '顶栏有「布局编辑」按钮').not.toBeNull()
+    expect(barBtn!.disabled, '知识库真实页没有版面，顶栏「布局编辑」必须是禁用的').toBe(true)
+    expect(barBtn!.title, '禁用时说明为什么（诚实占位，不装能点）').toContain('没有版面可编辑')
+    expect(barBtn!.active, '没进编辑态').not.toBe('true')
+    // 即便绕过 disabled 强行 click（DOM 里 disabled 按钮本就不发 click），也不该弹走
+    await page.evaluate(() => {
+      const b = [...document.querySelectorAll<HTMLElement>('.bar .seg button')].find((e) =>
+        (e.textContent || '').includes('布局编辑'),
+      )
+      b?.click()
+    })
+    await settle(300)
+    expect(await has(page, '[data-knowledge-page]'), '还在知识库页（没被弹走）').toBe(true)
+    expect(await has(page, '.rail button[data-mode="edit"][data-active="true"]'), '没进编辑态').toBe(false)
     await page.keyboard.down('Control')
     await page.keyboard.press('KeyK')
     await page.keyboard.up('Control')
