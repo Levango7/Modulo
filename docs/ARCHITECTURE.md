@@ -6474,7 +6474,7 @@ facts 已随实跑更新）；受测层分支覆盖 **95.87%** 不变、E2E **17
 如实记**：architect 先出影响面与口径裁决，implementer 按规格实现，主会话真机复核 +
 门禁，reviewer 判「不可合」后由主会话逐条修复并复审。
 
-**两笔提交**：
+**三笔提交**：
 
 1. **断点口径迁移（`fa738c5`）**：引擎 `BREAKPOINTS` 由视口宽改为容器宽
    （`minContainerWidth` 1200 / 960 / 720 / 480 → 12 / 8 / 6 / 4 列），
@@ -6489,6 +6489,12 @@ facts 已随实跑更新）；受测层分支覆盖 **95.87%** 不变、E2E **17
    挂载侧栏 / Dock / 占位页并把 `activePage` 收口成派生；`AppToolbar` 的「布局编辑」
    在占位页禁用、容器宽读数与卡片同源；`keyboard.ts` / `useGlobalKeys.ts` 接入抽屉层
    （Esc 级联）；`ChatDock` 窄屏让位 Dock。
+3. **CI 判红修复（`e2e:ran` 门禁）**：headless Chrome 在 CI 上自报 `hover: none`
+   ⇒ 鱼眼实现**主动降级**（这是对的）⇒ M-5 用例当年用 `ctx.skip` 躲过 ⇒ CI 的
+   `e2e:ran` 判「有 1 条被跳过」而红（run 46209579206 / 46209241169）。修法：
+   删掉 skip、启动参数加 `--blink-settings` 强制桌面指针语义、降级时用实现
+   自己写的同一组鱼眼变量代入，让「按压反馈有没有被鱼眼吃掉」这条合成契约
+   两种环境都钉住（详见本节末「CI 判红实录」）。
 
 **数字**（最终值含第二轮收尾批）：单测 2660 → **2666 条**、单测文件 **151 个** 不变、
 受测层分支覆盖 95.87 → **95.91%**；E2E 171 → **189 条**（新 `appshell.spec.ts`
@@ -6592,3 +6598,38 @@ Critical 0，Important 5 条、Minor 7 条；另核第一轮 11 条「声称已�
 
 **reviewer 留下的两条验证义务已由本轮承担**：I-1 的「Esc 关框 → 换目的地 → 再确认」
 序列由 `appshell.spec.ts` 的收尾批用例覆盖；宽屏视口抬到 1760 后 E2E 全量 **189 条**绿。
+
+**CI 判红实录（2026-11-29，PR #366 首轮）**：push 与 pull_request 两组 CI
+（run 46209241169 / 46209579206）都是「桌面壳 success + verify failure」，失败点
+唯一 —— `verify` 的第 15 步「E2E 真跑了（skipIf 不许静默跳过）」：
+
+    ✗ E2E 没有真的全跑完：
+      · 有 1 条被跳过（skipIf 静默跳过不许冒充通过）：
+        appshell.spec.ts :: 收尾批 M-5：Dock 鱼眼的按压反馈没被吃掉…
+
+根因：M-5 那条用例里有一句环境守卫 —— 浏览器自报 `(hover: none)` 或
+`prefers-reduced-motion: reduce` 时 `ctx.skip`。本机 Windows Chrome 自报
+`hover: hover / pointer: fine`（探针实测）⇒ 这条一直**真跑**、本地 189/189 全绿；
+CI 的 Linux headless Chrome 自报 `hover: none` ⇒ 鱼眼实现按设计**主动降级**
+（`AppDock.onMove` 直接 return），用例随即 skip ⇒ 门禁判红。
+**这条 skip 本身就是错的**：实现降级是**正确行为**，拿「环境不成立」把断言
+跳过，等于把一条契约变成「看机器脸色」。
+
+修法三处（`tests/e2e/appshell.spec.ts`）：
+
+1. **删掉 skip**：用例不再问「环境成立吗」，只问「按压反馈还在吗」。
+2. **启动参数强制桌面指针语义**：
+   `--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4`
+   ⇒ CI 的 headless Chrome 与本机同语义（探针实测 `hover:none=false`、
+   `pointer:fine=true`），鱼眼那条路**真的被跑到**，而不是「降级后什么也没发生」。
+3. **降级时用实现同款变量代入**：若实现确实没写 `--fish-s` / `--fish-y`
+   （说明它主动降级了，这是对的），用例就代入**实现自己写的同一组值**
+   （`--fish-s: 1.38` / `--fish-y: -14px`，取自 `AppDock.applyFishEye`
+   指针正中按钮时的 k=1 极值）⇒ 「按压 = 悬停 × 0.96」这条**合成**契约
+   两种环境都钉住，环境降级只让「放大」那段走不到。
+
+本地实证（两条路径各跑一遍 `tests/e2e/appshell.spec.ts`）：
+
+- 强制桌面语义（`primaryHoverType=2`）⇒ 探针 `hover:none=false`、鱼眼真跑 ⇒ **18/18 绿**；
+- 强制触屏语义（`primaryHoverType=1`）⇒ 探针 `hover:none=true / pointer:coarse=true`
+  ⇒ 实现降级、走代入分支 ⇒ **18/18 绿**（这正是 CI 上可能走的那条路）。

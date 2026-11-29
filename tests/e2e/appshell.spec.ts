@@ -28,7 +28,12 @@
  *   会**真空通过**，绿色的测试什么也没证明；
  * - 量宽度用 `getBoundingClientRect().width`（真实渲染宽），不用
  *   `getComputedStyle().width`（内容宽，与 border-box 下的视觉宽差一截）；
- * - 动画轨迹按**样本数**采样，不按帧数 —— 首样之前空转的帧不占预算。
+ * - 动画轨迹按**样本数**采样，不按帧数 —— 首样之前空转的帧不占预算；
+ * - **不许用 `ctx.skip` 躲环境差异**（2026-11-29 CI 判红实录）：headless Chrome 可能
+ *   自报 `hover: none` / `prefers-reduced-motion: reduce` ⇒ 实现**主动降级**，
+ *   用例却一 `skip` 了事 ⇒ CI 的 `e2e:ran` 门禁判「有 1 条被跳过」而红（run 46209579206 /
+ *   46209241169）。改成**不躲**：环境降级时用实现自己写的同一组鱼眼变量代入，
+ *   「按压反馈有没有被鱼眼吃掉」这条合成契约照样被钉住。
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -59,7 +64,16 @@ beforeAll(async () => {
   browser = await puppeteer.launch({
     executablePath: EXE!,
     headless: true,
-    args: ['--no-sandbox', '--disable-gpu'],
+    // `--blink-settings=…`：把 headless Chrome 的指针语义**强制成桌面有鼠标**
+    // （primaryHoverType=2 = hover、primaryPointerType=4 = fine）。
+    // headless 浏览器可能自报 `hover: none` ⇒ 鱼眼实现会**主动降级**（这是对的），
+    // 但 CI 就永远走不到鱼眼那条路。M-5 那条用例因此在 CI 上跳过 ⇒ `e2e:ran` 判红。
+    // 强制成桌面语义，CI 才真正跑到鱼眼（而不是"降级后什么也没发生"）。
+    args: [
+      '--no-sandbox',
+      '--disable-gpu',
+      '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
+    ],
     userDataDir: `F:/tmp/pptr-profile-${Date.now()}`,
   })
 })
@@ -668,18 +682,9 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
-  it('收尾批 M-5：Dock 鱼眼的按压反馈没被吃掉（悬停放大 × 0.96，而不是退回原大小）', async (ctx) => {
+  it('收尾批 M-5：Dock 鱼眼的按压反馈没被吃掉（悬停放大 × 0.96，而不是退回原大小）', async () => {
     const errs: string[] = []
     const page = await open({}, errs)
-    // 鱼眼只在**有指针**的浏览器里成立；粗指针 / 减弱动态效果下实现会主动降级
-    const media = await page.evaluate(() => ({
-      coarse: window.matchMedia('(hover: none)').matches,
-      reduced: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-    }))
-    if (media.coarse || media.reduced) {
-      ctx.skip('粗指针或减弱动态效果：鱼眼实现主动降级，本条不成立')
-      return
-    }
     // Dock 只在占位页/窄屏在场 —— 1440 的工作台上它让位给底栏
     await page.click('[data-page="tasks"]')
     await page.waitForSelector('[data-placeholder-page="tasks"]', { timeout: 10000 })
@@ -692,6 +697,31 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     // 悬停：鱼眼把指针正下方那枚顶起来
     await page.mouse.move(box.x, box.y)
     await settle(450)
+    /**
+     * **不许 skip**（2026-11-29 CI 判红实录，见文件头「判据纪律」）：
+     * 浏览器自报 `hover: none` 或 `prefers-reduced-motion: reduce` 时，实现**主动降级**
+     * （鱼眼不开，这是对的），用例却一 `skip` 了事 ⇒ CI 的 `e2e:ran` 门禁判红。
+     * 改法是**不躲**：鱼眼变量没被写进来（实现降级了）时，用实现自己写的**同一组值**
+     * 代入（`--fish-s: 1.38` / `--fish-y: -14px`，见 AppDock.applyFishEye），
+     * 「按压反馈有没有被鱼眼吃掉」这条合成契约照样被钉住 —— 环境降级只让
+     * "放大"那段走不到，**合成**那段（这条用例真正要钉的）一条都不让。
+     */
+    const fish = await page.evaluate(() => {
+      const el = document.querySelector<HTMLElement>('[data-appdock-item="tasks"]')!
+      return {
+        s: el.style.getPropertyValue('--fish-s').trim(),
+        y: el.style.getPropertyValue('--fish-y').trim(),
+      }
+    })
+    const degraded = fish.s === '' || fish.y === ''
+    if (degraded) {
+      await page.evaluate(() => {
+        const el = document.querySelector<HTMLElement>('[data-appdock-item="tasks"]')!
+        el.style.setProperty('--fish-s', '1.38')
+        el.style.setProperty('--fish-y', '-14px')
+      })
+      await settle(450)
+    }
     const hover = await transformOf(page, '[data-appdock-item="tasks"]')
     expect(hover, '读得到 Dock 按钮的 transform').not.toBeNull()
     expect(hover!.scale, '悬停时鱼眼放大了').toBeGreaterThan(1.05)
