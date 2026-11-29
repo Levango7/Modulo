@@ -10,7 +10,7 @@
  * 工作台上做，不能只在编辑器里可撤销。
  */
 
-import type { Ref } from 'vue'
+import { ref, type Ref } from 'vue'
 import { appKeyIntent, isDockHotkey, isEditableTarget, isPaletteHotkey, isUndoHotkey, type AppKeyLayers, type KeyLike } from './keyboard'
 import type { TxView } from './useEditTransaction'
 
@@ -39,6 +39,23 @@ export interface GlobalKeysDeps {
   /** AI 对话坞（F-12 二期）：展开态参与 Esc 级联，可见性决定 Ctrl+J 是否生效 */
   dockExpanded: Ref<boolean>
   dockVisible: Ref<boolean>
+  /**
+   * 「全部目的地」抽屉（视觉刀 2·二）：开着时 Esc 先关它。
+   * 可选 = 旧调用方没有这层（缺省时用**永远为 false 的哨兵 ref**顶上，见 `useGlobalKeys`）。
+   */
+  moreOpen?: Ref<boolean>
+  /**
+   * 关掉「放弃这次编辑」确认框的**宿主动作**（可选）。
+   *
+   * 为什么不能直接写 `cancelAskOpen.value = false`（reviewer I-1）：App 里那个框
+   * 不只管一个 ref —— 编辑态换目的地时会记一份「待续导航」（`pendingNav`）。
+   * 按 Esc 关框必须**连待续导航一起作废**，否则下一次「放弃改动」会把人送到
+   * 上一次的目的地（实测：编辑态点侧栏「任务」→ Esc → 点顶栏「工作台」→ 放弃改动
+   * ⇒ 人落在「任务」占位页，而不是他最后要的「工作台」）。
+   *
+   * 宿主动作注入 = 单一真相源；没注入的旧调用方退回直接写 ref（行为与从前一致）。
+   */
+  dismissCancelAsk?: () => void
   cancelEdit: () => void
   closeTemplates: () => void
   undo: () => void
@@ -46,6 +63,17 @@ export interface GlobalKeysDeps {
 }
 
 export function useGlobalKeys(deps: GlobalKeysDeps): (e: GlobalKeyLike) => void {
+  /**
+   * 「更多」抽屉这层可选（旧调用方没有这层）—— 缺省给一个**永远为 false 的哨兵 ref**。
+   *
+   * 为什么不是"留着 optional、到 `closeMore` 分支里再判空"：判定「这层开没开」的
+   * 就是这个 ref（`keyboard.ts` 的 `appKeyIntent` 读的就是 `layers.moreOpen`），
+   * 所以 `layers.moreOpen` 为真 ⇔ 这层真的在 —— 分支里的 `if (deps.moreOpen)`
+   * 的 false 分支**永远走不到**。那不是漏测，是死分支：它把本文件的分支覆盖率
+   * 按在 100% 地板下面（实测 96.77% ⇒ 门禁红）。哨兵把这层判空挪到**装配时**一次，
+   * 两边都可达（传了就走左边、没传就走右边），行为与从前完全一致。
+   */
+  const moreOpen: Ref<boolean> = deps.moreOpen ?? ref<boolean>(false)
   return function onGlobalKey(e: GlobalKeyLike): void {
     if (e.key === 'Escape') {
       /**
@@ -62,10 +90,17 @@ export function useGlobalKeys(deps: GlobalKeysDeps): (e: GlobalKeyLike) => void 
         templatesOpen: deps.templatesOpen.value,
         settingsOpen: deps.settingsOpen.value,
         dockExpanded: deps.dockExpanded.value,
+        moreOpen: moreOpen.value,
       }
       switch (appKeyIntent(e, layers)?.kind) {
         case 'closePalette': deps.paletteOpen.value = false; break
-        case 'closeCancelAsk': deps.cancelAskOpen.value = false; break
+        case 'closeCancelAsk':
+          // 走宿主动作（连带作废待续导航）；没注入的旧调用方退回直接写 ref
+          if (deps.dismissCancelAsk) deps.dismissCancelAsk()
+          else deps.cancelAskOpen.value = false
+          break
+        // 这层真开着才会走到这里（appKeyIntent 读的就是上面那个 ref）⇒ 不用再判空
+        case 'closeMore': moreOpen.value = false; break
         case 'editorEscape': break // 编辑器消费掉了（清选中/关目录下拉）
         case 'cancelEdit': deps.cancelEdit(); break
         case 'closeArrange': deps.arrangeOpen.value = false; break

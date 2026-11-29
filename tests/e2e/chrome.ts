@@ -27,15 +27,20 @@ export function chromePath(): string | undefined {
  * 而不是把断言口径改成"要么 chat 要么 workbench"（那等于把默认值变化掩盖掉）。
  *
  * 入口有两处，顺序不能反：
- * ① 左栏 `[data-mode="workbench"]` —— 正常宽度下它在；
+ * ① 会话栏 `.rail button[data-mode="workbench"]` —— 正常宽度下它在；
  * ② 顶栏 `.seg` 里那枚「工作台」—— 视口窄到 `RAIL_MIN_VIEWPORT` 以下时左栏被 `v-show` 藏起来。
+ *
+ * **选择器必须带 `.rail` 前缀**（2026-11-29 reviewer 修复 I-6）：`data-mode` 是
+ * **会话栏专用语义**，侧栏的导航项曾经也挂同名属性（现已删除），一旦哪天上别的
+ * 组件再挂一个 `data-mode="workbench"`，裸 `button[data-mode=...]` 就会点到别处
+ * 去 —— 而 `el.click()` 不报错，测试会**假绿**。
  *
  * 用 `el.click()` 而不是 `page.click()`：模板选择器之类的浮层盖在上面时，
  * 鼠标坐标点会被浮层接走；`el.click()` 直接派发到目标，前提是"视图可切"而不是"此刻没人挡着"。
  */
 export async function enterWorkbench(page: Page): Promise<void> {
   const where = await page.evaluate(() => {
-    const rail = document.querySelector<HTMLElement>('button[data-mode="workbench"]')
+    const rail = document.querySelector<HTMLElement>('.rail button[data-mode="workbench"]')
     if (rail && rail.offsetParent !== null) {
       rail.click()
       return 'rail'
@@ -46,11 +51,11 @@ export async function enterWorkbench(page: Page): Promise<void> {
     top?.click()
     return top ? 'bar' : ''
   })
-  if (!where) throw new Error('切不到工作台：左栏 [data-mode="workbench"] 与顶栏「工作台」都不在')
+  if (!where) throw new Error('切不到工作台：会话栏 .rail [data-mode="workbench"] 与顶栏「工作台」都不在')
   // 视图是内存态（不落盘），所以等的是"这枚按钮变成当前态"，而不是等某个 DOM 出现
   await page.waitForFunction(
     () => {
-      const rail = document.querySelector<HTMLElement>('button[data-mode="workbench"]')
+      const rail = document.querySelector<HTMLElement>('.rail button[data-mode="workbench"]')
       if (rail && rail.offsetParent !== null) return rail.getAttribute('data-active') === 'true'
       const top = [...document.querySelectorAll('.bar .seg button')].find(
         (e) => (e.textContent || '').trim() === '工作台',

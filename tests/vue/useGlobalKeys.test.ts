@@ -68,6 +68,28 @@ describe('useGlobalKeys · Esc 七层', () => {
     expect(deps.cancelAskOpen.value).toBe(false)
   })
 
+  /**
+   * reviewer I-1：关「放弃这次编辑」框必须走**宿主动作**，连带作废待续导航。
+   * 只写 `cancelAskOpen.value = false` 会留下陈旧的 `pendingNav` ——
+   * 实测序列：编辑态点侧栏「任务」→ Esc → 点顶栏「工作台」→ 放弃改动
+   * ⇒ 人落在「任务」占位页，而不是他最后要的「工作台」。
+   */
+  it('确认框开着 + 注了宿主动作 → Esc 走宿主动作（连带作废待续导航）', () => {
+    const dismissCancelAsk = vi.fn()
+    const { deps, onKey } = setup({ dismissCancelAsk })
+    deps.cancelAskOpen.value = true
+    onKey(key({ key: 'Escape' }).e)
+    expect(dismissCancelAsk).toHaveBeenCalledTimes(1)
+  })
+
+  it('没注入宿主动作 → 退回直接写 ref（旧调用方兼容）', () => {
+    const { deps, onKey } = setup()
+    expect(deps.dismissCancelAsk).toBeUndefined()
+    deps.cancelAskOpen.value = true
+    onKey(key({ key: 'Escape' }).e)
+    expect(deps.cancelAskOpen.value).toBe(false)
+  })
+
   it('编辑器可自退 → 它吃掉（清选中/关目录下拉），不弹放弃确认', () => {
     const { deps, onKey } = setup({ editorEscape: vi.fn(() => true) })
     deps.view.value = 'edit'
@@ -120,6 +142,23 @@ describe('useGlobalKeys · Esc 七层', () => {
     deps.dockExpanded.value = true
     onKey(key({ key: 'Escape' }).e)
     expect(deps.dockExpanded.value).toBe(false)
+  })
+
+  it('全目的地抽屉开着 → Esc 先关它，不问编辑器、不取消编辑（2026-11-29 reviewer 修复 I-5）', () => {
+    const moreOpen = ref(true)
+    const { deps, onKey } = setup({ moreOpen })
+    deps.view.value = 'edit'
+    onKey(key({ key: 'Escape' }).e)
+    expect(moreOpen.value).toBe(false)
+    expect(deps.editorEscape).not.toHaveBeenCalled() // thunk 时机：抽屉在上层，压根不问
+    expect(deps.cancelEdit).not.toHaveBeenCalled()
+  })
+
+  it('不传 moreOpen 这层 → Esc 走老路（旧调用方兼容）', () => {
+    const { deps, onKey } = setup()
+    expect(deps.moreOpen).toBeUndefined()
+    onKey(key({ key: 'Escape' }).e)
+    expect(deps.editorEscape).toHaveBeenCalledTimes(1)
   })
 
   it('坞上面压着设置时，Esc 先关设置而不是收坞', () => {

@@ -49,6 +49,11 @@ import TitleBar from './vue/components/TitleBar.vue'
 import ChatDock from './vue/components/ChatDock.vue'
 import ArtifactPanel from './vue/components/ArtifactPanel.vue'
 import SessionRail from './vue/components/SessionRail.vue'
+import AppSidebar from './vue/components/AppSidebar.vue'
+import AppDock from './vue/components/AppDock.vue'
+import PlaceholderPage from './vue/components/PlaceholderPage.vue'
+import PageSheet from './vue/components/PageSheet.vue'
+import { isCanvasPage, isPlaceholderPage, type PageId } from './vue/pages'
 import {
   ART_DOC_KEY,
   artLayout,
@@ -198,10 +203,76 @@ const { canUndoAny, canRedoAny, undoLatest, redoLatest } = useUndoRedo({
   view,
 })
 const settingsOpen = ref(false)
-/** 视图切换：edit 态点「工作台」走取消事务（与 Esc / tab 同一条路），否则直接切 */
+/**
+ * 全局页（视觉刀 2·二）：侧栏九项 IA 的当前目的地。**派生，不再另存一份**（reviewer I-1）。
+ *
+ * 此前 `activePage` 是独立 ref，与 `view` 并行写：侧栏写 activePage、顶栏写 view，
+ * 再用 `watch(view)` 把 activePage 拽回来 —— 两处真相源，任何一条路径漏同步就脱钩
+ * （在占位页点顶栏「工作台」会被弹走）。现在只有 `placeholderPage` 可写，
+ * `activePage` 由它与 `view` 一起推出来，结构上不可能脱钩。
+ *
+ * 内存态、**不落盘** —— 冷启动永远回「对话」，与 `view` 的持久化纪律一致。
+ */
+const placeholderPage = ref<PageId | null>(null)
+/** 当前目的地：占位页优先；否则按 `view` 推（edit 态归工作台） */
+const activePage = computed<PageId>(() => {
+  if (placeholderPage.value) return placeholderPage.value
+  return view.value === 'chat' ? 'chat' : 'workbench'
+})
+/** 当前是否在真目的地（对话 / 工作台）：占位页不摆会话栏、底栏与画布 */
+const onCanvasPage = computed(() => isCanvasPage(activePage.value))
+/**
+ * 编辑态里"还想去哪"：放弃编辑的事务放行后接着去（null = 没有待续导航）。
+ * 2026-11-29 reviewer I-1/I-2：编辑态换目的地此前会**静默丢掉编辑会话**。
+ */
+const pendingNav = ref<PageId | null>(null)
+/** 真正的落地动作：画布页写穿 `view`，其余落到占位页 */
+function applyNav(p: PageId): void {
+  if (isCanvasPage(p)) {
+    placeholderPage.value = null
+    view.value = p
+  } else {
+    placeholderPage.value = p
+  }
+}
+/**
+ * 编辑态下的导航：先走取消事务，事务放行后再落地。
+ *
+ * `cancelEdit()` 无脏改动时**同步**把 `view` 置回 workbench，有脏改动时只弹确认框、
+ * `view` 不动 —— 所以这里回读一次 `view` 就知道事务放没放行，放行了直接续上。
+ */
+function navThroughEdit(p: PageId): void {
+  pendingNav.value = p
+  cancelEdit()
+  if (view.value !== 'edit') {
+    const t = pendingNav.value
+    pendingNav.value = null
+    if (t) applyNav(t)
+  }
+}
+/** 视图切换（顶栏分段器 / 会话栏）：唯一改 `view` 的入口 */
 function onSelectView(v: 'workbench' | 'chat' | 'edit'): void {
-  if (v === 'workbench' && view.value === 'edit') cancelEdit()
-  else view.value = v
+  if (v === 'edit') {
+    onEnterEdit()
+    return
+  }
+  if (view.value === 'edit') {
+    navThroughEdit(v)
+    return
+  }
+  applyNav(v)
+}
+/** 侧栏 / Dock / 全目的地抽屉的共同入口：选一个目的地 */
+function onSelectPage(p: PageId): void {
+  if (p === 'settings') {
+    settingsOpen.value = true
+    return
+  }
+  if (view.value === 'edit') {
+    navThroughEdit(p)
+    return
+  }
+  applyNav(p)
 }
 /** 排布动作：顶栏只发命令名，执行体在这里按名字取（`arrangeActions.ts`），
  *  「选完就关」仍由 runArrange 收口 —— 与原模板逐字等价。 */
@@ -231,6 +302,48 @@ const {
   confirmCancelEdit,
   dismissCancelAsk,
 } = useEditTransaction({ store, view })
+/**
+ * 进编辑态的**唯一**入口（reviewer I-2）：五个调用点（顶栏 / 模板选择器 /
+ * 命令板 / 跳到某张卡 / 命令总线）都走它。
+ *
+ * 占位页上没有画布可编辑：此前点「布局编辑」会**静默把人弹回工作台**
+ * （占位目的地被 `watch(view)` 拽走）—— 用户以为进了编辑，其实被扔去别处。
+ * 现在占位页上那枚按钮是**禁用**的（AppToolbar 的 `canEdit`），
+ * 其余入口（命令板）到这里直接不做事：不弹走，也不假装成功。
+ */
+function onEnterEdit(): void {
+  if (!onCanvasPage.value) return
+  if (view.value === 'edit') return
+  enterEdit()
+}
+/** 确认放弃编辑：事务收尾后接着去 `pendingNav` 指的地方（没有待续导航就只收尾） */
+function onConfirmCancelEdit(): void {
+  confirmCancelEdit()
+  const t = pendingNav.value
+  pendingNav.value = null
+  if (t) applyNav(t)
+}
+/** 取消放弃编辑：留在原地，待续导航作废 */
+function onDismissCancelAsk(): void {
+  dismissCancelAsk()
+  pendingNav.value = null
+}
+/**
+ * 编辑态里「回工作台」的唯一出口（顶栏「工作台」tab 与「取消」键同义，reviewer I-1）。
+ *
+ * 这两枚按钮此前直接 emit `cancel-edit` → App 调 `cancelEdit()`，**不记待续导航**：
+ * 于是「编辑态点侧栏 → Esc 关掉确认框 → 再点顶栏工作台 → 放弃改动」这条路径上，
+ * 上一次残留的目的地会被当成这次的意图 —— 人被送到不相干的页面。
+ * 现在一律走 `navThroughEdit('workbench')`：**意图显式化**，待续导航只有一份，
+ * Esc 作废它（`onDismissCancelAsk`）时也就只有一处要清。
+ */
+function onLeaveEditToWorkbench(): void {
+  if (view.value !== 'edit') {
+    applyNav('workbench')
+    return
+  }
+  navThroughEdit('workbench')
+}
 /**
  * 版面模板选择器。它会整体替换版面，但**不再单独加一层确认框** ——
  * 选择器本身就是"看着图挑一个"的界面，卡片上画的就是会换成什么样，
@@ -312,11 +425,21 @@ function onDocMousedown(e: MouseEvent): void {
 const stageEl = ref<HTMLElement | null>(null)
 /** 编辑器实例：Esc 编排要问它"这层还有没有可退的"（选中/批量条/目录下拉） */
 const editorRef = ref<InstanceType<typeof CanvasEditor> | null>(null)
-/** 宽给 1200 / 高给 0：挂载前算出的列数与行高与改动前完全一致，尺寸到位后才有一次抬升 */
-const { width: stageW, height: stageH } = useElementSize(stageEl, 1200, 0)
+/**
+ * `.stage` 的右内边距（`padding-right: var(--space-1)` = 4px）。
+ *
+ * `Element.clientWidth` **含 padding** —— `.stage` 量到的宽比真栅格宽多这 4px。
+ * 引擎断点吃的是**真栅格宽**（卡片真正能摆开的那一栏），所以这里减掉
+ * （reviewer M-1：此前引擎把 `.stage` 的 clientWidth 当容器宽，断点档位偏大 4px）。
+ */
+const STAGE_PAD_RIGHT = 4
+/** 宽给 1204 / 高给 0：挂载前算出的列数与行高与改动前完全一致（1204−4=1200），尺寸到位后才有一次抬升 */
+const { width: stageW, height: stageH } = useElementSize(stageEl, 1204, 0)
+/** 真栅格宽：`.stage` 的内容宽（= clientWidth − 右内边距），断点/行高/编辑模式都吃它 */
+const gridW = computed(() => Math.max(0, stageW.value - STAGE_PAD_RIGHT))
 /** 脱离浮窗的卡不参与工作台投影（文档不动，回工作台时原样复位） */
 const { detached } = useDetached()
-const { cols, rowPx, gap, projection, mode } = useProjection(store, stageW, stageH, detached)
+const { cols, rowPx, gap, projection, mode } = useProjection(store, gridW, stageH, detached)
 
 /**
  * 把卡片脱离成桌面浮窗（2026-10-13 第一批，参考 x-hub 的脱离机制）。
@@ -328,7 +451,8 @@ function detachCard(id: string): void {
   // 注意 cols / rowPx 是 ref 而 gap 不是（useProjection 的解构就是这样的），照原样取值。
   const v = resolveDetachVariant(store.doc.value.items, store.reg, id)
   const { w, h } = detachGeometry(v, {
-    stageW: stageW.value,
+    // 用真栅格宽（与投影同一口径），否则浮窗初始宽比工作台上的卡宽多 4px
+    stageW: gridW.value,
     cols: cols.value,
     gap,
     rowPx: rowPx.value,
@@ -367,7 +491,7 @@ function compact() {
 /** 选择器里点「自己去编辑器排」：关掉弹层直接进编辑器，不用先挑一张 */
 function pickAndEdit() {
   closeTemplates()
-  enterEdit()
+  onEnterEdit()
 }
 
 /**
@@ -401,18 +525,23 @@ const focusedCard = ref<string | null>(null)
 const cmdCtx: CommandContext = {
   store,
   view,
+  // 当前**目的地**（占位页优先）：命令谓词按它判可用性 ——
+  // 占位页上 `view` 仍是 'workbench'，按 `view` 判会让「切到工作台」被算成
+  // "已经在工作台"（面板说谎），「切到布局编辑」被判可用却静默不做事（reviewer I-3）。
+  activePage,
   selection,
   focusedCard,
   editDirty,
   detached,
   floatingSupported: floatingSupported(),
-  stageW,
+  // 与栅格同源：给面板显示尺寸类提示的「每格像素」必须按真栅格宽换算
+  stageW: gridW,
   cols,
   gap,
   rowPx,
   detach: (id) => detachCard(id),
   unfloat: (id) => void unfloatCard(id),
-  // 名字 → 处理函数的映射抽成了 makeOpenUI（openUI.ts）；「workbench 要在编辑态才取消」
+  // 名字 → 处理函数的映射抽成了 makeOpenUI（openUI.ts）；「workbench 在编辑态要先取消事务」
   // 这类带宿主状态的守卫留在闭包里，不冒充纯函数。
   openUI: makeOpenUI({
     palette: () => {
@@ -424,10 +553,8 @@ const cmdCtx: CommandContext = {
     templates: () => {
       templatesOpen.value = true
     },
-    workbench: () => {
-      if (view.value === 'edit') cancelEdit()
-    },
-    edit: () => enterEdit(),
+    workbench: () => onLeaveEditToWorkbench(),
+    edit: () => onEnterEdit(),
   }),
 }
 // 宿主拦截项的装配在 `useAppCommands.ts`（拆分 ② 抽出）：只创建总线、不 provide ——
@@ -436,10 +563,9 @@ const commandBus: CommandBus = useAppCommands(cmdCtx, {
   saveEdit,
   fitLayout: () => runArrange(fitContent),
   compactLayout: () => runArrange(compact),
-  enterEdit,
-  leaveEdit: () => {
-    if (view.value === 'edit') cancelEdit()
-  },
+  enterEdit: onEnterEdit,
+  // 「切到工作台」命令：编辑态走取消事务，占位页上**真的落地**（reviewer I-3）
+  leaveEdit: () => onLeaveEditToWorkbench(),
 })
 provide('commandBus', commandBus)
 
@@ -518,19 +644,84 @@ provide('mcp', mcp)
 const mcpExecution = createMcpExecution()
 provide('mcpExecution', mcpExecution)
 /**
- * 左栏显隐（PR-D）：**按窗口宽自适应**，阈值取「12 列舞台 + 栏宽」——
- * 栏常驻会把 1440 视口的舞台压到 8 列，破坏「1440 → 12 列」的响应式承诺
- * （三档视口 E2E 与 README 都钉着它）。宽屏（≥1480）常驻；窄窗自动收起，
+ * 左栏显隐（PR-D；视觉刀 2·一 起**按画布容器宽**自适应，裁决=方案 A 容器宽口径）：
+ * 栏常驻的条件是「扣掉侧栏、栏宽与壳开销后，画布容器仍够引擎 12 列档」。
+ * 新的全局侧栏（212）自己就把 1440 视口的舞台压到 8 列（1440−212−48=1180 < 1200），
+ * 会话栏再常驻就只剩 6 列。旧的「1440 视口 12 列」承诺按容器宽
+ * 换算改写：12 列的保证写在容器上，不再写在视口上。宽屏常驻；窄窗自动收起，
  * 12 列优先。常驻开关（用户手动钉住/收起）在 PR-E 与 composer 一起做。
  */
+/**
+ * 两个宽，分工明确（reviewer M-1）：
+ * - `windowW` = `window.innerWidth`（**含竖滚动条**）：CSS `@media (width)` 吃的就是它，
+ *   所以侧栏 ≤767 藏起、≤1023 自动折这些**媒体查询口径**一律用它；
+ * - `clientW` = `document.documentElement.clientWidth`（**不含竖滚动条**）：
+ *   壳里真能摆内容的宽 —— 「会话栏常驻后画布还够不够 12 列」用它算。
+ */
 const windowW = ref(typeof window !== 'undefined' ? window.innerWidth : 1920)
+const clientW = ref(typeof document !== 'undefined' ? document.documentElement.clientWidth : 1920)
 const onWindowResize = () => {
   windowW.value = window.innerWidth
+  clientW.value = document.documentElement.clientWidth
 }
 onMounted(() => window.addEventListener('resize', onWindowResize))
 onBeforeUnmount(() => window.removeEventListener('resize', onWindowResize))
-const RAIL_MIN_VIEWPORT = 1480
-const railVisible = computed(() => windowW.value >= RAIL_MIN_VIEWPORT)
+/** 会话栏宽（SessionRail 的 .rail flex 基线） */
+const RAIL_W = 224
+/**
+ * 壳开销（rail **常驻**态）：壳里三子元素（侧栏 / 内容列 / 会话栏）⇒ 两条 gap 16×2
+ * ＋ 内容列两侧 padding 32 ＝ **64**；rail 收起时只剩一条 gap ⇒ 48；
+ * ≤767 侧栏整条藏起（`display:none`）⇒ 壳里只剩内容列，连 gap 都没有 ⇒ **32**。
+ * 推导式：gap 16 ×（**可见**壳子元素数 − 1）＋ 内容列两侧 padding 32。
+ * 这里判的是「栏常驻之后的世界」，按常驻态的 64 算 ——
+ * 用 48 会让栏在容器只剩 1192px 时也常驻（那档其实是 8 列）。
+ * 48 与 32 是浏览器实测值，**不进判定**（窄屏那档由媒体查询直接藏侧栏，不靠推算）。
+ */
+const SHELL_OVERHEAD = 64
+/** PR-D 旧阈值的保守余量（8px）：保留它使本次口径迁移逐像素等价，侧栏时代同享 */
+const RAIL_SAFETY = 8
+/** 引擎 12 列档的容器宽门槛（与 BREAKPOINTS 表首档同源，不抄死数） */
+const TWELVE_COL_MIN = E.BREAKPOINTS[0].minContainerWidth
+/**
+ * 侧栏折叠的**三态**（reviewer I-3：此前折叠按钮在 ≤1023 时是个点了没反应的假开关 ——
+ * CSS 媒体查询把宽度压成 66px，按钮却还在。现在**一个真相源**：状态由 App 算，
+ * 组件只照着渲染）：
+ * - `auto`：随视口自动（≤1023 折，>1023 展）—— 默认；
+ * - `folded` / `expanded`：用户手动点过，**手动压过自动**（resize 不撤销用户的选择）。
+ */
+const sidebarFoldPref = ref<'auto' | 'folded' | 'expanded'>('auto')
+/** 此刻侧栏是不是折叠态 */
+const sidebarCollapsed = computed(() => {
+  if (sidebarFoldPref.value === 'folded') return true
+  if (sidebarFoldPref.value === 'expanded') return false
+  return windowW.value <= 1023
+})
+/** 能不能手动折/展：≤767 侧栏整条藏起（Dock 顶班），此时没有折按钮可给 */
+const sidebarFoldToggleable = computed(() => windowW.value > 767)
+function onToggleSidebarFold(): void {
+  if (!sidebarFoldToggleable.value) return
+  sidebarFoldPref.value = sidebarCollapsed.value ? 'expanded' : 'folded'
+}
+/**
+ * 全局侧栏此刻占的宽：展开 212 / 折叠 66 / ≤767 藏起 0 ——
+ * 与 AppSidebar 的 CSS 同口径（border-box；藏不藏由同一条 ≤767 媒体查询说了算）。
+ */
+const sidebarW = computed(() => {
+  if (windowW.value <= 767) return 0
+  return sidebarCollapsed.value ? 66 : 212
+})
+/**
+ * 会话栏常驻的条件：**扣掉侧栏、栏宽、壳开销、舞台右内边距与安全余量**后，
+ * 画布容器仍够引擎 12 列档。
+ *
+ * 这里用 `clientW`（不含竖滚动条）—— 壳里真能摆内容的宽就是它；用 `windowW`
+ * 会在有竖滚动条时高估可用宽（reviewer M-1）。
+ */
+const railVisible = computed(
+  () =>
+    clientW.value - sidebarW.value - RAIL_W - SHELL_OVERHEAD - STAGE_PAD_RIGHT - RAIL_SAFETY >=
+    TWELVE_COL_MIN,
+)
 
 /**
  * 右栏产物面板（F-15 P0 §1.2）：宽度 / 折叠 / 当前视图落盘，摆法由纯判定层
@@ -573,7 +764,7 @@ function setArtifactView(v: ArtifactView): void {
 
 /** 面板里"跳到某张卡"：切到布局编辑并交给编辑器选中+滚动到视野 */
 function goCard(id: string): void {
-  enterEdit()
+  onEnterEdit()
   void nextTick(() => editorRef.value?.revealCard(id))
 }
 
@@ -593,6 +784,11 @@ const dockExpanded = ref(false)
  */
 const dockVisible = computed(
   () =>
+    // 占位页上不算「坞在场」（reviewer I-5）：此前判定与渲染各写一遍
+    // （判定只问 `view`、渲染多问一句 `onCanvasPage`），于是人在占位页时坞"看不见却算在场" ——
+    // 展开态不回收、Ctrl+J 照按，回到工作台时坞自己弹开。
+    // 判定与渲染合并成一份：坞在 ⟺ `dockVisible`。
+    onCanvasPage.value &&
     view.value === 'workbench' &&
     canShowDock({
       desktop: isDesktop,
@@ -608,6 +804,25 @@ const dockVisible = computed(
 watch(dockVisible, (v) => {
   if (!v) dockExpanded.value = false
 })
+/**
+ * 底部玻璃 Dock（视觉刀 2·二，效果⑤）的出场：
+ * 宽屏 —— 与对话脊柱 / 工作台底栏互斥（它浮在底部正中，composer 与
+ * `[data-chat-bar]` 都在那儿，E2E 真点底栏中心，碰不得）；占位页与编辑态它才是底部导航。
+ * ≤767 —— 侧栏已藏，Dock 兼任导航（顶栏分段器没有「对话」，不补这格窄屏就回不了对话），
+ * CSS 同时把它上移 74px 避开底栏。
+ */
+const isNarrow = computed(() => windowW.value <= 767)
+const dockShown = computed(
+  () => isNarrow.value || (!onCanvasPage.value || (activePage.value === 'workbench' && !dockVisible.value)),
+)
+/**
+ * 「全部目的地」抽屉（视觉刀 2·二）：窄屏 Dock 第 5 枚开它（reviewer I-5 ——
+ * 此前 ≤767 时侧栏藏起、Dock 只有 4 枚，十三个目的地里有八个根本够不着）。
+ *
+ * Esc 级联里排在编辑器自退之前（`keyboard.ts` 的 `moreOpen` 层）：它是覆盖层，
+ * 不该让 Esc 先去取消编辑事务。
+ */
+const moreOpen = ref(false)
 
 /** 收紧/紧凑要读真实渲染出来的卡片高度，编辑器里没有那张 .grid，所以只能在工作台用 */
 const onlyWorkbench = '回「工作台」可用：这一步要按真实渲染的卡片高度测量'
@@ -626,6 +841,9 @@ const onGlobalKey = useGlobalKeys({
   settingsOpen,
   dockExpanded,
   dockVisible,
+  moreOpen,
+  // 关「放弃这次编辑」确认框走宿主动作：连带作废待续导航（reviewer I-1）
+  dismissCancelAsk: onDismissCancelAsk,
   cancelEdit,
   closeTemplates,
   undo: undoLatest,
@@ -637,11 +855,18 @@ const onGlobalKey = useGlobalKeys({
   <div class="app">
     <TitleBar v-if="isDesktop" />
     <div class="shell">
-    <SessionRail v-show="railVisible" :view="view" @select-view="onSelectView" />
+    <AppSidebar
+      :page="activePage"
+      :folded="sidebarCollapsed"
+      :fold-toggleable="sidebarFoldToggleable"
+      @select="onSelectPage"
+      @toggle-fold="onToggleSidebarFold"
+    />
+    <SessionRail v-show="railVisible && onCanvasPage" :view="view" @select-view="onSelectView" />
     <div class="content">
     <AppToolbar
       :view="view"
-      :stage-w="stageW"
+      :container-w="gridW"
       :cols="cols"
       :mode="mode"
       :edit-dirty="editDirty"
@@ -654,9 +879,10 @@ const onGlobalKey = useGlobalKeys({
       :has-rows="!!store.doc.value.rows?.length"
       :only-workbench="onlyWorkbench"
       :artifact-open="artOpen"
+      :can-edit="onCanvasPage"
       @select-view="onSelectView"
-      @enter-edit="enterEdit"
-      @cancel-edit="cancelEdit"
+      @enter-edit="onEnterEdit"
+      @cancel-edit="onLeaveEditToWorkbench"
       @save-edit="saveEdit"
       @undo="undoLatest"
       @redo="redoLatest"
@@ -673,6 +899,7 @@ const onGlobalKey = useGlobalKeys({
     />
 
     <main ref="stageEl" class="stage">
+      <template v-if="onCanvasPage">
       <NoticeStrip
         :storage-error="storage.error.value"
         :migration-notes="migrationNotes"
@@ -752,6 +979,8 @@ const onGlobalKey = useGlobalKeys({
         </template>
       </CanvasEditor>
       <StackEditor v-else />
+      </template>
+      <PlaceholderPage v-else-if="isPlaceholderPage(activePage)" :page="activePage" />
     </main>
 
     <!--
@@ -762,12 +991,16 @@ const onGlobalKey = useGlobalKeys({
     <ChatDock v-if="dockVisible" :expanded="dockExpanded" @update:expanded="dockExpanded = $event" />
     </div>
     </div>
+    <AppDock v-if="dockShown" :page="activePage" @select="onSelectPage" @more="moreOpen = true" />
+
+    <!-- 全目的地抽屉（窄屏的唯一出路）：选中走 App 的统一入口，与侧栏/Dock 同一条路 -->
+    <PageSheet v-if="moreOpen" :page="activePage" @select="onSelectPage" @close="moreOpen = false" />
 
     <CancelEditDialog
       :open="cancelAskOpen"
       :change-count="editChangeCount"
-      @dismiss="dismissCancelAsk"
-      @confirm="confirmCancelEdit"
+      @dismiss="onDismissCancelAsk"
+      @confirm="onConfirmCancelEdit"
     />
 
     <CommandPalette v-if="paletteOpen" :ctx="cmdCtx" @close="paletteOpen = false" @go-card="goCard" />

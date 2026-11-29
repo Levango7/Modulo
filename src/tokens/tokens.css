@@ -79,6 +79,12 @@
 
   --gap: var(--space-4);
   --app-bg: var(--bg-page);
+  /* 窄屏底栏让位几何（reviewer M-3）：此前「136px」只活在 ChatDock 的注释里，
+     「74px」活在 AppDock 的媒体查询里 —— 两份硬编码，改一处忘另一处就让位就错。
+     现在几何只有一个真相源：Dock 离底 --dock-bottom、自身高 --dock-h，
+     ChatDock 的让位 padding = calc(var(--dock-bottom) + var(--dock-h))。 */
+  --dock-bottom: 74px;
+  --dock-h: 62px;
   color-scheme: light;
 }
 

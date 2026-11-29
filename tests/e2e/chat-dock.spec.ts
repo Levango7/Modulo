@@ -104,7 +104,12 @@ interface Seed {
   /** `false` = 网页形态：**不装 stub**（不摆 Tauri 内核 ⇒ isDesktop=false），E1 的
    *  web 占位用例靠它拿到真 web 环境 */
   desktop?: boolean
-  /** 宽屏（1600）：左栏常驻的档位（≥1480）。PR-F1 的「资料」节只在栏里，窄窗看不见它 */
+  /** 宽屏（1760）：会话栏常驻的档位（容器宽口径：`clientW ≥ 1712` 时栏常驻）。
+   *  PR-F1 的「资料」节只在栏里，窄窗看不见它。
+   *
+   *  为什么是 1760 而不是 1720（reviewer M-2）：门槛 1712 量的是**容器宽**
+   *  （`documentElement.clientWidth`，不含竖滚动条），1720 视口一旦碰上竖滚动条
+   *  余量就只剩个位数 —— 抬到 1760，留出实打实的余量，别让用例踩在门槛线上。 */
   wide?: boolean
   /** 预置定时任务（PR-F2）：原样写进 `modulo.__stubdoc.modulo.cron.v1`（tasks + runs） */
   cron?: { tasks: unknown[]; runs?: unknown[] }
@@ -134,7 +139,7 @@ async function open(seed: Seed = {}, errs?: string[]): Promise<Page> {
   const ctx = await browser.createBrowserContext()
   const page = await ctx.newPage()
   if (errs) page.on('pageerror', (e: unknown) => errs.push(String((e as Error).message).slice(0, 160)))
-  await page.setViewport({ width: seed.wide ? 1600 : 1440, height: 900, deviceScaleFactor: 1 })
+  await page.setViewport({ width: seed.wide ? 1760 : 1440, height: 900, deviceScaleFactor: 1 })
   const doc = seed.twins ? { ...DOC, items: [...DOC.items, ...TWIN_ITEMS] } : DOC
   const baseCard = seed.twins ? { ...CARD, ...TWIN_CARD } : CARD
   const card = seed.longSticky ? { ...baseCard, sticky: LONG_STICKY } : baseCard
@@ -857,19 +862,26 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
-  it('窄窗（1440）：左栏自动收起、画布拿回全宽（12 列优先不回退）', async () => {
+  it('窄窗（1440）：左栏自动收起、画布拿回全宽（容器口径，12 列优先不回退）', async () => {
     const errs: string[] = []
     const page = await open({}, errs)
     const railHidden = await page.evaluate(() => {
       const rail = document.querySelector('.rail') as HTMLElement | null
       return rail ? getComputedStyle(rail).display === 'none' : null
     })
-    expect(railHidden, '1440 视口左栏自动收起').toBe(true)
-    const stageW = await page.evaluate(() => {
+    // 容器口径：1440 视口 − 全局侧栏 212 − 会话栏 224 − 壳开销 64 − 余量 8 = 932 < 12 列档 1200 ⇒ 收起
+    expect(railHidden, '1440 视口左栏自动收起（容器口径）').toBe(true)
+    // 容器口径：断言舞台吃满 .content 容器（扣两侧内边距），不写死视口减数 ——
+    // 全局侧栏上之后容器随侧栏宽自动缩，这条依旧成立。
+    const { stageW, contentW } = await page.evaluate(() => {
       const stage = document.querySelector('.stage') as HTMLElement | null
-      return Math.round(stage?.getBoundingClientRect().width ?? 0)
+      const content = document.querySelector('.content') as HTMLElement | null
+      return {
+        stageW: Math.round(stage?.getBoundingClientRect().width ?? 0),
+        contentW: Math.round(content?.getBoundingClientRect().width ?? 0),
+      }
     })
-    expect(stageW, '舞台拿回全宽（≥1400），栏没偷宽度').toBeGreaterThanOrEqual(1400)
+    expect(stageW, '舞台拿回全部容器宽（栏没偷宽度）').toBeGreaterThanOrEqual(contentW - 33)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -999,7 +1011,7 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
 
   it('资料（PR-F1）：导入 → 左栏列出且**重启还在** → `@` 引用进 system → 两步移除', async () => {
     const errs: string[] = []
-    // 资料节在左栏里，而栏只在 ≥1480 的窗口常驻（PR-D 的自适应规则）—— 这条用例必须开宽屏
+    // 资料节在会话栏里，而栏只在容器宽口径下常驻（`clientW ≥ 1712`）—— 这条用例必须开宽屏
     const page = await open({ wide: true }, errs)
     await page.waitForSelector('[data-doc-file]', { timeout: 10000 })
     const dir = mkdtempSync(join(tmpdir(), 'modulo-kb-'))
@@ -1398,7 +1410,7 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
   }, 90_000)
   it('技能（PR-F3）：存一段模板 → 左栏列出且**重启还在** → `@` 全文进 system → 与卡片同选只有一个上下文块 → 两步移除', async () => {
     const errs: string[] = []
-    // 技能节在左栏里，而栏只在 ≥1480 的窗口常驻（PR-D 规则）—— 与资料用例同为宽屏
+    // 技能节在会话栏里，而栏只在容器宽口径下常驻（`clientW ≥ 1712`）—— 与资料用例同为宽屏
     const page = await open({ wide: true }, errs)
     await page.waitForSelector('[data-skill-add]', { timeout: 10000 })
 

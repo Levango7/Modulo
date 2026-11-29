@@ -15,9 +15,10 @@ import { ref } from 'vue'
 import { createLayoutStore, memoryStorage } from '../../src/vue/store'
 import { createCommandBus } from '../../src/vue/commandBus'
 import { COMMANDS, SCOPE_LABEL, SCOPE_ORDER, commandStates, targetCard, type CommandContext } from '../../src/vue/commands'
+import type { PageId } from '../../src/vue/pages'
 import { REGISTRY } from '../../src/vue/cardRegistry'
 
-function ctx(): CommandContext {
+function ctx(over: Partial<CommandContext> = {}): CommandContext {
   const store = createLayoutStore({ registry: REGISTRY, storage: memoryStorage() })
   return {
     store,
@@ -34,6 +35,7 @@ function ctx(): CommandContext {
     openUI: () => {},
     detach: () => {},
     unfloat: () => {},
+    ...over,
   }
 }
 
@@ -290,6 +292,33 @@ describe('命令层：补上棘轮咬出来的缺口', () => {
       const def = COMMANDS.find((d) => d.id === id)!
       expect(def.run, `${id} 不该有 run`).toBeUndefined()
       expect(def.effect, `${id} 应有 effect`).toBeTruthy()
+    }
+  })
+
+  /**
+   * reviewer I-3：占位页上 `view` 仍是 'workbench'（版面还在，只是被盖了一层诚实占位页）。
+   * 按 `view` 判会让「切到工作台」被算成"已经在工作台"（面板在说谎、人点不动那条命令），
+   * 「切到布局编辑」被判可用却在占位页上**静默不做事**。
+   * 注了 `activePage`（当前目的地）后，两条命令都要说真话。
+   */
+  it('注了 activePage：占位页上「切到工作台」可用、「切到布局编辑」不可用且原因诚实', () => {
+    const at = (c: CommandContext, id: string) => commandStates(c).find((s) => s.def.id === id)!
+
+    const wb = ctx({ activePage: ref<PageId>('workbench') })
+    expect(at(wb, 'view.workbench').enabled, '已经在工作台').toBe(false)
+    expect(at(wb, 'view.edit').enabled, '工作台可以进编辑').toBe(true)
+
+    const tasks = ctx({ activePage: ref<PageId>('tasks') })
+    expect(at(tasks, 'view.workbench').enabled, '占位页上「切到工作台」必须可用（否则面板在说谎）').toBe(true)
+    expect(at(tasks, 'view.edit').enabled, '占位页上没有版面可编辑').toBe(false)
+    expect(at(tasks, 'view.edit').reason, '不可用必须给诚实的原因').toBe('这一页没有版面可编辑')
+
+    const bus = createCommandBus(tasks)
+    const r = bus.dispatch('view.edit')
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.reason).toBe('unavailable')
+      expect(r.message, '总线与面板说的话要一致').toBe('这一页没有版面可编辑')
     }
   })
 

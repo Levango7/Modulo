@@ -27,6 +27,7 @@
 import type { Ref } from 'vue'
 import * as E from '@levango7/engine'
 import type { LayoutStore } from './store'
+import { isPlaceholderPage, type PageId } from './pages'
 
 /** 上下文域：决定"此刻这条命令是否存在"。面板按 scope 分组、按 when 过滤 */
 export type CommandScope =
@@ -42,6 +43,16 @@ export interface CommandContext {
   /** 当前视图（'workbench' | 'edit'） */
   /** E1 起多 chat 态：命令谓词里 chat 与 workbench 同侧（都不是编辑态） */
   view: Ref<'workbench' | 'chat' | 'edit'>
+  /**
+   * 当前**目的地**（视觉刀 2·二）。**可选** —— 注入后命令谓词按目的地判，
+   * 没注入的旧调用方（单测工厂等）退回按 `view` 判，行为与从前一致。
+   *
+   * 为什么必须按目的地判（reviewer I-3）：占位页上 `view` 仍是 'workbench'
+   * （版面还在，只是被盖了一层诚实占位页）。按 `view` 判会带来两个都在说谎的入口：
+   * 「切到工作台」被算成"已经在工作台"（面板灰显，人点不动那条命令）；
+   * 「切到布局编辑」被算成可用，却在占位页上**静默不做事**（面板关掉，什么都没发生）。
+   */
+  activePage?: { readonly value: PageId }
   /** 编辑器里选中的卡（工作台为空集） */
   selection: Ref<ReadonlySet<string>>
   /**
@@ -82,8 +93,8 @@ export interface CommandDef {
    * 否则"给指定卡 dispatch 一张已浮动的卡"会被误判（2026-10-13 全量执行测试抓到）。
    */
   when?: (ctx: CommandContext, args?: CommandArgs) => boolean
-  /** when 为假时的原因（一句话） */
-  why?: string
+  /** when 为假时的原因（一句话）。可以是函数（原因随上下文变，如"这一页没有版面可编辑"） */
+  why?: string | ((ctx: CommandContext, args?: CommandArgs) => string)
   /** 是否进历史（撤销）。声明了就必须过"执行→Ctrl+Z→复原"的表驱动测试 */
   undoable?: boolean
   /** 键盘绑定，形如 `Ctrl+K` / `Delete`（显示用；真实派发见 keyboard 桥） */
@@ -133,7 +144,10 @@ export const COMMANDS: readonly CommandDef[] = [
     label: '切到工作台',
     hint: '看版面、做微调；正在编辑时先走「取消」的确认流程',
     scope: 'view',
-    when: (c) => c.view.value !== 'workbench',
+    // 占位页上 `view` 仍是 'workbench'：按 `view` 判会把这条命令算成"已经在工作台"
+    // —— 面板在说谎，人点不动（reviewer I-3）。注入 `activePage` 后按**目的地**判。
+    when: (c) =>
+      c.activePage ? c.activePage.value !== 'workbench' : c.view.value !== 'workbench',
     why: '已经在工作台',
     effect: (c) => c.openUI('workbench'),
   },
@@ -142,8 +156,11 @@ export const COMMANDS: readonly CommandDef[] = [
     label: '切到布局编辑',
     hint: '增删改卡片；改完「保存」生效，或「取消」全部还原',
     scope: 'view',
-    when: (c) => c.view.value !== 'edit',
-    why: '已经在布局编辑',
+    // 占位页上没有画布可编辑：判为**不可用**（而不是"可用却静默不做事"）。
+    when: (c) =>
+      !(c.activePage && isPlaceholderPage(c.activePage.value)) && c.view.value !== 'edit',
+    why: (c) =>
+      c.activePage && isPlaceholderPage(c.activePage.value) ? '这一页没有版面可编辑' : '已经在布局编辑',
     effect: (c) => c.openUI('edit'),
   },
   {
@@ -403,6 +420,16 @@ export interface CommandState {
 export function commandStates(ctx: CommandContext, args?: CommandArgs): CommandState[] {
   return COMMANDS.map((def) => {
     const enabled = def.when ? def.when(ctx, args) : true
-    return { def, enabled, reason: enabled ? null : (def.why ?? '此刻不可用') }
+    return { def, enabled, reason: enabled ? null : whyText(def, ctx, args) }
   })
+}
+
+/**
+ * 不可用原因：`why` 可以是常量，也可以是**随上下文变**的函数
+ * （如「切到布局编辑」在占位页上的原因是"这一页没有版面可编辑"，在编辑态上是"已经在布局编辑"）。
+ * 总线与面板共用这一个取法，保证两处说的话一致。
+ */
+export function whyText(def: CommandDef, ctx: CommandContext, args?: CommandArgs): string {
+  if (typeof def.why === 'function') return def.why(ctx, args)
+  return def.why ?? '此刻不可用'
 }

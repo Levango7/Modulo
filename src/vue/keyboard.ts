@@ -125,12 +125,19 @@ export interface AppKeyLayers {
    * 上面任何一层全屏遮罩都该先吃 Esc。可选 = 旧调用方不传就是"没有坞"。
    */
   dockExpanded?: boolean
+  /**
+   * 「全部目的地」抽屉开着（视觉刀 2·二，窄屏 Dock 的第 5 枚「更多」）。
+   * 它是**全屏遮罩**，排在编辑器自退之前 —— 抽屉压着编辑器时，Esc 该先关抽屉。
+   * 可选 = 旧调用方不传就是"没有这层"。
+   */
+  moreOpen?: boolean
 }
 
 /** Esc 该落在哪一层。`null` = 这个键不是 Esc，或者级联走到底也没人接 */
 export type AppKeyAction =
   | { kind: 'closePalette' }
   | { kind: 'closeCancelAsk' }
+  | { kind: 'closeMore' }
   | { kind: 'editorEscape' }
   | { kind: 'cancelEdit' }
   | { kind: 'closeArrange' }
@@ -147,6 +154,8 @@ export function appKeyIntent(e: KeyLike, layers: AppKeyLayers): AppKeyAction | n
   if (e.key !== 'Escape') return null
   if (layers.paletteOpen) return { kind: 'closePalette' }
   if (layers.cancelAskOpen) return { kind: 'closeCancelAsk' }
+  // 抽屉是全屏遮罩，压在编辑器之上 —— 它先吃 Esc（2026-11-29 reviewer 修复 I-5）
+  if (layers.moreOpen) return { kind: 'closeMore' }
   if (layers.editorEscape()) return { kind: 'editorEscape' }
   if (layers.view === 'edit') return { kind: 'cancelEdit' }
   if (layers.arrangeOpen) return { kind: 'closeArrange' }
