@@ -1159,8 +1159,12 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
             { id: 'c1', prompt: '把今天的要点写成一句话', time: hm, providerId: 'p1', enabled: true, createdAt: 0 },
             // 早已过点且今天没跑过 ⇒ 第一次对表就该记「错过」，不用等
             { id: 'c2', prompt: '早就过了的点', time: '00:01', providerId: 'p1', enabled: true, createdAt: 0 },
-            // 「看全文」用：一条早已跑完、带着会话 id 的记录（那次对话由下面的 history 种子提供）
-            { id: 'c3', prompt: '昨天那次报告', time: '08:00', providerId: 'p1', enabled: true, createdAt: 0 },
+            // 「看全文」用：一条早已跑完、带着会话 id 的记录（那次对话由下面的 history 种子提供）。
+            // - **enabled: false**：停用任务既不 due 也不记「错过」，与跑批时刻无关 —— 否则
+            //   过点之后 tick() 会补一条更晚的「错过」，lastRun 取到的就不是这条带 convId 的了
+            //   （CI 首跑就这样红过：本机 04:00 时 08:00 还没到 ⇒ 假绿，CI 20:27 就复现）。
+            // - time 取 00:01 也是刻意的：让本机每次跑都处在「已过点」这一条件里，与 CI 同形。
+            { id: 'c3', prompt: '昨天那次报告', time: '00:01', providerId: 'p1', enabled: false, createdAt: 0 },
           ],
           runs: [
             {
