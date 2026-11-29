@@ -23,6 +23,11 @@
  * - I-4：全目的地抽屉的焦点真进真还（进抽屉 / Tab 陷阱 / 关后归还「更多」）；
  * - M-5：Dock 鱼眼的**按压反馈**没被吃掉（悬停放大 × 0.96，而不是退回原大小）。
  *
+ * **2026-11-29 视觉刀 2b 补针（verifier 终裁 Minor 第 4 条）**：
+ * 知识库**真实页**上「切到布局编辑」同样灰显并写明「这一页没有版面可编辑」，
+ * 「切到工作台」仍可点 —— 判据若退回「是不是占位页」，这一条会转红
+ * （变异电池实录：判据改回占位页口径后，本条转红、其余 18 条 E2E 全绿）。
+ *
  * **判据纪律**（2026-11-29 reviewer M-5/M-6/M-7）：
  * - 断言"某类元素都满足某属性"之前，先断言**命中数 > 0** —— `every()` 撞空数组
  *   会**真空通过**，绿色的测试什么也没证明；
@@ -635,6 +640,34 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     expect(await has(page, '[data-placeholder-page]'), '回到工作台，不是占位页').toBe(false)
     expect(await has(page, '.grid .cell'), '工作台画布在位').toBe(true)
     expect(await has(page, '[data-page="workbench"][data-active="true"]'), '侧栏 active 是工作台').toBe(true)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
+
+  it('刀 2b 补针：知识库真实页上「切到布局编辑」同样灰显并写明原因（verifier Minor 第 4 条）', async () => {
+    const errs: string[] = []
+    const page = await open({}, errs)
+    await page.click('[data-page="knowledge"]')
+    await page.waitForSelector('[data-knowledge-page]', { timeout: 10000 })
+    await page.keyboard.down('Control')
+    await page.keyboard.press('KeyK')
+    await page.keyboard.up('Control')
+    await page.waitForSelector('.palette .row', { timeout: 10000 })
+    await page.type('.p-input input', '切到')
+    await settle(300)
+    const rows = await page.evaluate(() =>
+      [...document.querySelectorAll('.palette .row')].map((r) => ({
+        title: r.querySelector('.r-title')?.textContent?.trim() ?? '',
+        sub: r.querySelector('.r-sub')?.textContent?.trim() ?? '',
+        off: r.classList.contains('off'),
+      })),
+    )
+    const ed = rows.find((r) => r.title === '切到布局编辑')
+    expect(ed, '面板里找得到「切到布局编辑」').toBeTruthy()
+    expect(ed!.off, '知识库真实页上没有版面可编辑，不该出现可点的「切到布局编辑」').toBe(true)
+    expect(ed!.sub, '不可用时说清为什么').toContain('这一页没有版面可编辑')
+    const wb = rows.find((r) => r.title === '切到工作台')
+    expect(wb, '面板里找得到「切到工作台」').toBeTruthy()
+    expect(wb!.off, '从知识库回工作台必须可用').toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 

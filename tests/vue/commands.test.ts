@@ -15,7 +15,7 @@ import { ref } from 'vue'
 import { createLayoutStore, memoryStorage } from '../../src/vue/store'
 import { createCommandBus } from '../../src/vue/commandBus'
 import { COMMANDS, SCOPE_LABEL, SCOPE_ORDER, commandStates, targetCard, type CommandContext } from '../../src/vue/commands'
-import type { PageId } from '../../src/vue/pages'
+import { PAGE_LABEL, isCanvasPage, type PageId } from '../../src/vue/pages'
 import { REGISTRY } from '../../src/vue/cardRegistry'
 
 function ctx(over: Partial<CommandContext> = {}): CommandContext {
@@ -315,6 +315,65 @@ describe('命令层：补上棘轮咬出来的缺口', () => {
 
     const bus = createCommandBus(tasks)
     const r = bus.dispatch('view.edit')
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.reason).toBe('unavailable')
+      expect(r.message, '总线与面板说的话要一致').toBe('这一页没有版面可编辑')
+    }
+  })
+
+  /**
+   * 视觉刀 2b 补针（verifier 终裁 Minor 第 4 条，2026-11-29）：
+   * 「切到布局编辑」在**知识库这种真实页**上的行为此前没有钉住 ——
+   * 既有断言只断占位页 'tasks'。知识库迁成真实页后，它不再算占位页，
+   * 于是判据若从「这一页有没有画布」退回「是不是占位页」，
+   * **全部既有单测与 E2E 仍全绿**，而知识库页会重新出现可点的「切到布局编辑」。
+   *
+   * **变异电池实录（2026-11-29）**：把 `src/vue/commands.ts` 的 `view.edit`
+   * 判据改回占位页口径（`isCanvasPage` → `isPlaceholderPage`，`when`/`why` 同步），
+   * 实跑结果 = **本用例与下面那条 knowledge 专项转红**（knowledge 判成可编辑），
+   * 其余 53 条单测（含只断占位页 'tasks' 的那条）与既有 18 条 E2E 全绿
+   * ⇒ 缺口确实只有这两条判据能看见，现已钉住。
+   *
+   * 这里按**全表**钉：凡是这一页没有画布的（占位页 + 真实页 + 设置面板），
+   * 「切到布局编辑」一律不可用且理由诚实；有画布的（对话 / 工作台）才可用。
+   */
+  it('「切到布局编辑」只在这一页有画布时可用（真实页与占位页一律不可用）', () => {
+    const at = (c: CommandContext, id: string) => commandStates(c).find((s) => s.def.id === id)!
+    // 全集从 `PAGE_LABEL` 取（运行时真值）—— 新增 PageId 而没更新本表 ⇒ 这里先红
+    const allPages = Object.keys(PAGE_LABEL) as PageId[]
+    expect(
+      [...allPages].sort(),
+      'PageId 全集变了：本表要跟着更新（新增页面必须先想清楚这一页有没有版面可编辑）',
+    ).toEqual(
+      [
+        'agent', 'chat', 'cron', 'docs', 'knowledge', 'minutes', 'notify',
+        'plugins', 'remote', 'settings', 'tasks', 'user', 'workbench',
+      ].sort(),
+    )
+    // 有画布的页面清单：显式写死，并与 pages.ts 的 `isCanvasPage` 对账
+    const canvasPages: PageId[] = ['chat', 'workbench']
+    for (const p of allPages) {
+      expect(isCanvasPage(p), `${p} 的画布归属`).toBe(canvasPages.includes(p))
+      const c = ctx({ activePage: ref<PageId>(p) })
+      const s = at(c, 'view.edit')
+      if (canvasPages.includes(p)) {
+        expect(s.enabled, `${p} 有画布，该能进布局编辑`).toBe(true)
+      } else {
+        expect(s.enabled, `${p} 没有版面可编辑，不该能进布局编辑`).toBe(false)
+        expect(s.reason, `${p} 不可用必须给诚实的原因`).toBe('这一页没有版面可编辑')
+      }
+    }
+  })
+
+  it('知识库真实页：「切到布局编辑」判不可用，总线也说 unavailable（不许静默不做事）', () => {
+    const at = (c: CommandContext, id: string) => commandStates(c).find((s) => s.def.id === id)!
+    const k = ctx({ activePage: ref<PageId>('knowledge') })
+    expect(at(k, 'view.edit').enabled, '知识库页没有版面可编辑').toBe(false)
+    expect(at(k, 'view.edit').reason, '不可用必须给诚实的原因').toBe('这一页没有版面可编辑')
+    expect(at(k, 'view.workbench').enabled, '从知识库回工作台必须可用').toBe(true)
+
+    const r = createCommandBus(k).dispatch('view.edit')
     expect(r.ok).toBe(false)
     if (!r.ok) {
       expect(r.reason).toBe('unavailable')
