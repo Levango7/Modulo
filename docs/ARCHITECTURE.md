@@ -6482,14 +6482,14 @@ facts 已随实跑更新）；受测层分支覆盖 **95.87%** 不变、E2E **17
    `editorMode = physicalCols >= 4 ? 'canvas' : 'stack'`。**纯重构零视觉变化**：壳还没立，
    同一容器算出的档位与改动前逐档一致；`tests/e2e/layout.spec.ts` 三档视口用例改容器
    相对口径断言。
-2. **AppShell 壳（本笔，sha 由收口笔回填）**：新 `AppSidebar.vue`（九项 IA + 「功能」
+2. **AppShell 壳（`102fa8b`）**：新 `AppSidebar.vue`（九项 IA + 「功能」
    二级手风琴 + 折叠图标轨 + 底部用户/设置/通知）、`AppDock.vue`（四枚 quick-nav +
    第五枚「更多」+ 鱼眼放大）、`PageSheet.vue`（全目的地抽屉）、`PlaceholderPage.vue`
    （诚实占位页）、`pages.ts`（`PageId` 十三项 + 类型守卫 + 每页数据口径）；`App.vue`
    挂载侧栏 / Dock / 占位页并把 `activePage` 收口成派生；`AppToolbar` 的「布局编辑」
    在占位页禁用、容器宽读数与卡片同源；`keyboard.ts` / `useGlobalKeys.ts` 接入抽屉层
    （Esc 级联）；`ChatDock` 窄屏让位 Dock。
-3. **CI 判红修复（`e2e:ran` 门禁）**：headless Chrome 在 CI 上自报 `hover: none`
+3. **CI 判红修复（`2c33ca3` · `e2e:ran` 门禁）**：headless Chrome 在 CI 上自报 `hover: none`
    ⇒ 鱼眼实现**主动降级**（这是对的）⇒ M-5 用例当年用 `ctx.skip` 躲过 ⇒ CI 的
    `e2e:ran` 判「有 1 条被跳过」而红（run 46209579206 / 46209241169）。修法：
    删掉 skip、启动参数加 `--blink-settings` 强制桌面指针语义、降级时用实现
