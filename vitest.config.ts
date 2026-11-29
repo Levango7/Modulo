@@ -159,6 +159,10 @@ const GATED_VUE_MODULES = [
   'src/vue/useCron.ts',
   'src/vue/useMcp.ts',
   'src/vue/useAiSessions.ts',
+  // 目的地三分类（视觉刀 2b，2026-11-29）：画布页 / 真实页 / 占位页 / 设置面板 ——
+  // 判据全是纯函数，且**分类错了不报错、只白屏**（漏一个目的地 = 那个页渲染出空白；
+  // 多一个目的地 = 两套渲染分支抢同一页）。所以它进受测层，分类改动当场被断言钉住。
+  'src/vue/pages.ts',
 ]
 
 /** 仓库内按源码解析引擎包（与 vite.config.ts 同一条约定） */
@@ -363,6 +367,10 @@ export default defineConfig({
   // 抽成纯函数才好钉死（白名单 / 空白句 / 时间戳同源），组件只留「取数 → 下载」胶水。
   'src/vue/meetingExport.ts': { branches: 100 },
         'src/vue/winPreview.ts': { branches: 100 },
+        // 目的地分类（视觉刀 2b，2026-11-29）：三条守卫（isCanvasPage / isRealPage /
+        // isPlaceholderPage）的分支被 13 个目的地穷举打满，实测 100% —— 锁满。
+        // 语义同 openUI：以后这里长出 if / 兜底而没测，当场红。
+        'src/vue/pages.ts': { branches: 100 },
 
         // ── 逐文件棘轮：6 个低于 90 的引擎文件 ─────────────────────────────
         'packages/engine/src/breakpoints.ts': { branches: 75 },

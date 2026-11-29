@@ -6,10 +6,15 @@ import {
   excerptWithDocs,
   KNOWLEDGE_CHARS_MAX,
   KNOWLEDGE_EXCERPT_MAX,
+  KNOWLEDGE_FILE_MAX_BYTES,
   KNOWLEDGE_MAX_DOCS,
+  KNOWLEDGE_NAME_MAX,
+  KNOWLEDGE_PICK_MAX_FILES,
   newDocId,
   parseKnowledge,
   removeDoc,
+  replacementRatio,
+  screenPickedFiles,
   serializeKnowledge,
   type KnowledgeDoc,
 } from '../../src/vue/knowledge'
@@ -153,5 +158,123 @@ describe('资料：进对话时给的是摘录，且截断要说', () => {
     expect(docChoices([doc({ id: 'kb', name: '库.md' })])).toEqual([
       { id: 'kb', module: 'knowledge', title: '库.md', label: '库.md' },
     ])
+  })
+})
+
+describe('资料：读进内存之前的那道闸门（刀 2b 安全复核）', () => {
+  it('一次选中的份数有上限：超出「单次选择上限」的那些不读，只给一条理由', () => {
+    const files = Array.from({ length: KNOWLEDGE_PICK_MAX_FILES + 3 }, (_, i) => ({
+      name: `f${i}.txt`,
+      size: 10,
+    }))
+    const s = screenPickedFiles([], files)
+    // **两条闸门谁先卡住**：单次选择上限（20）与资料总预算（12）。
+    // 空清单时预算只剩 12 ⇒ 真正卡住的是**总预算**，读进来的就是 12 份。
+    // 「只处理前 20 个」那条只负责告诉用户「你框选的那一大堆被截断了」。
+    expect(s.readIdx).toHaveLength(KNOWLEDGE_MAX_DOCS)
+    expect(s.rejected).toHaveLength(2)
+    expect(s.rejected[0]).toContain('只处理前')
+    // 预算用尽后**归成一条**（不逐个点名：剩下的都同样进不来，逐条报只是刷屏）
+    expect(s.rejected[1]).toContain(`另有 ${KNOWLEDGE_PICK_MAX_FILES - KNOWLEDGE_MAX_DOCS} 份先没入库`)
+  })
+
+  it('同名 / 体积超限 —— 都在读之前就拒收（读之前拦，才真省下那次内存）', () => {
+    const s = screenPickedFiles([doc({ id: 'a', name: '已有.md' })], [
+      { name: '已有.md', size: 10 },
+      { name: '太大.txt', size: KNOWLEDGE_FILE_MAX_BYTES + 1 },
+      { name: '新的.txt', size: 10 },
+    ])
+    expect(s.readIdx).toEqual([2])
+    expect(s.rejected).toHaveLength(2)
+    expect(s.rejected[0]).toContain('已经在资料里了')
+    expect(s.rejected[1]).toContain('2.0MB')
+  })
+
+  it('这次选择里自己重名的那份，也拒掉（说清是这次选里的重名）', () => {
+    const s = screenPickedFiles([], [
+      { name: 'a.txt', size: 10 },
+      { name: 'a.txt', size: 10 },
+    ])
+    expect(s.readIdx).toEqual([0])
+    expect(s.rejected[0]).toContain('这次选里')
+  })
+
+  it('没有文件名的先拒掉（和入库那道闸门同一口径）', () => {
+    const s = screenPickedFiles([], [{ name: '   ', size: 10 }])
+    expect(s.readIdx).toHaveLength(0)
+    expect(s.rejected[0]).toContain('没有文件名')
+  })
+
+  it('名单已满：一条理由说清，不再逐个文件报', () => {
+    const full = Array.from({ length: KNOWLEDGE_MAX_DOCS }, (_, i) => doc({ id: `k${i}`, name: `d${i}.md` }))
+    const s = screenPickedFiles(full, [{ name: 'x.md', size: 10 }])
+    expect(s.readIdx).toHaveLength(0)
+    expect(s.rejected).toHaveLength(1)
+    expect(s.rejected[0]).toContain(String(KNOWLEDGE_MAX_DOCS))
+  })
+
+  it('剩余份数不够：超出预算的那份不读', () => {
+    const near = Array.from({ length: KNOWLEDGE_MAX_DOCS - 1 }, (_, i) => doc({ id: `k${i}`, name: `d${i}.md` }))
+    const s = screenPickedFiles(near, [
+      { name: 'a.md', size: 10 },
+      { name: 'b.md', size: 10 },
+    ])
+    expect(s.readIdx).toEqual([0])
+    expect(s.rejected).toHaveLength(1)
+    expect(s.rejected[0]).toContain(String(KNOWLEDGE_MAX_DOCS))
+  })
+})
+
+describe('资料：非 UTF-8 的文件不当成文本入库', () => {
+  it('替换字符占比超线就拒收，并说清是编码问题', () => {
+    const r = addDocs([], [{ name: 'gbk.txt', text: '\uFFFD\uFFFD中文' }], 1)
+    expect(r.docs).toHaveLength(0)
+    expect(r.rejected[0]).toContain('不是 UTF-8 文本')
+  })
+
+  it('大文件里零星一个替换字符（本来就是 UTF-8）照常入库', () => {
+    const text = '正常内容'.repeat(200) + '\uFFFD'
+    const r = addDocs([], [{ name: 'ok.txt', text }], 1)
+    expect(r.docs).toHaveLength(1)
+    expect(r.rejected).toHaveLength(0)
+  })
+
+  it('replacementRatio：空串是 0；emoji 按码点算（一个 emoji 一个点）', () => {
+    expect(replacementRatio('')).toBe(0)
+    expect(replacementRatio('正常')).toBe(0)
+    expect(replacementRatio('\uFFFD')).toBe(1)
+    expect(replacementRatio('😀\uFFFD')).toBe(0.5)
+  })
+})
+
+describe('资料：盘上的正文也不可信（大小与字数）', () => {
+  it('盘上的正文与名字都按上限裁；字数按落库正文重算', () => {
+    const raw = JSON.stringify({
+      docs: [
+        {
+          id: 'a',
+          name: '长'.repeat(KNOWLEDGE_NAME_MAX + 20),
+          text: '字'.repeat(KNOWLEDGE_CHARS_MAX + 50),
+          chars: 999999,
+        },
+      ],
+    })
+    const out = parseKnowledge(raw)
+    expect(out[0].name).toHaveLength(KNOWLEDGE_NAME_MAX)
+    expect(out[0].text).toHaveLength(KNOWLEDGE_CHARS_MAX)
+    expect(out[0].chars).toBe(KNOWLEDGE_CHARS_MAX)
+    expect(out[0].truncated).toBe(true)
+  })
+
+  it('字数按码点算（含 emoji 的资料往返后字数不变；空正文是 0）', () => {
+    const raw = JSON.stringify({
+      docs: [
+        { id: 'a', name: 'e.md', text: '😀😀' },
+        { id: 'b', name: '空.md', text: '' },
+      ],
+    })
+    const out = parseKnowledge(raw)
+    expect(out[0].chars).toBe(2)
+    expect(out[1].chars).toBe(0)
   })
 })

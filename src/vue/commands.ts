@@ -27,7 +27,7 @@
 import type { Ref } from 'vue'
 import * as E from '@levango7/engine'
 import type { LayoutStore } from './store'
-import { isPlaceholderPage, type PageId } from './pages'
+import { isCanvasPage, type PageId } from './pages'
 
 /** 上下文域：决定"此刻这条命令是否存在"。面板按 scope 分组、按 when 过滤 */
 export type CommandScope =
@@ -156,11 +156,14 @@ export const COMMANDS: readonly CommandDef[] = [
     label: '切到布局编辑',
     hint: '增删改卡片；改完「保存」生效，或「取消」全部还原',
     scope: 'view',
-    // 占位页上没有画布可编辑：判为**不可用**（而不是"可用却静默不做事"）。
+    // 没有画布的页面上（占位页与真实页面都一样）判为**不可用**，
+    // 而不是"可用却静默不做事"。
+    // 判据是「这一页有没有画布」，**不是**「它是不是占位页」——
+    // 知识库迁成真实页面后，占位页判据会把它误判成可编辑（那一页并没有版面）。
     when: (c) =>
-      !(c.activePage && isPlaceholderPage(c.activePage.value)) && c.view.value !== 'edit',
+      !(c.activePage && !isCanvasPage(c.activePage.value)) && c.view.value !== 'edit',
     why: (c) =>
-      c.activePage && isPlaceholderPage(c.activePage.value) ? '这一页没有版面可编辑' : '已经在布局编辑',
+      c.activePage && !isCanvasPage(c.activePage.value) ? '这一页没有版面可编辑' : '已经在布局编辑',
     effect: (c) => c.openUI('edit'),
   },
   {

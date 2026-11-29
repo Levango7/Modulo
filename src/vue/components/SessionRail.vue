@@ -8,13 +8,17 @@
  *    点击切进去（坞把 turns 换成那条）、「新对话」开新的、每条两步删除；
  * ③ 用户区：本地模式的事实说明（没有账号，数据在这台机器上）。
  *
+ * **资料（知识库）不在这一栏**（2026-11-29 迁走）：它是一级目的地，
+ * 现在住在「知识库」页（KnowledgePage）。栏里**不再挂第二份** ——
+ * 同一份清单挂两处会让同一个选择器一义多主（E2E 只取第一枚 ⇒ 假绿），
+ * 用户也会多出一个"该去哪管资料"的疑问。
+ *
  * 纪律：栏只"选"不"发"——发消息仍只有坞一个入口；两步删除的第一次点击只标记
  * （与会议详情删稿、坞原历史面板同一手法）。
  */
 import { computed, inject, onMounted, ref } from 'vue'
-import { BookMarked, CalendarClock, FilePlus, MessageSquarePlus, Play, Power, Trash2, Workflow, X } from 'lucide-vue-next'
+import { BookMarked, CalendarClock, MessageSquarePlus, Play, Power, Trash2, Workflow, X } from 'lucide-vue-next'
 import type { AiSessionsApi } from '../useAiSessions'
-import type { KnowledgeApi } from '../useKnowledge'
 import type { CronApi } from '../useCron'
 import type { SkillsApi } from '../useSkills'
 import type { WorkflowApi } from '../useWorkflow'
@@ -38,19 +42,12 @@ import {
 import { isDesktop } from '../useShell'
 import { charsLabel } from '../aiChat'
 import type { StorageAdapter } from '../store'
-import {
-  docExcerpt,
-  KNOWLEDGE_EXCERPT_MAX,
-  KNOWLEDGE_FILE_MAX_BYTES,
-  type PickedDoc,
-} from '../knowledge'
 import { skillExcerpt, SKILL_NAME_MAX, SKILL_TEXT_MAX } from '../skills'
 
 const props = defineProps<{ view: 'workbench' | 'chat' | 'edit' }>()
 const emit = defineEmits<{ (e: 'select-view', v: 'workbench' | 'chat' | 'edit'): void }>()
 
 const sessions = inject<AiSessionsApi>('aiSessions')!
-const knowledge = inject<KnowledgeApi>('knowledge')!
 const cron = inject<CronApi>('cron')!
 const skills = inject<SkillsApi>('skills')!
 const workflow = inject<WorkflowApi>('workflow')!
@@ -252,62 +249,6 @@ function dropWorkflow(id: string): void {
 }
 
 /**
- * 「资料」这一节（PR-F1）。三条与坞里那套保持一致：
- * - 导入前先按体积拦（读进内存之前拦，才真省内存）；
- * - 拒收理由**逐条**回给用户（一次选五个文件要知道哪个没进、为什么）；
- * - 删除两步、预览显示的是**喂给模型的同一段摘录**（不是全文的另一种样子）。
- */
-const fileEl = ref<HTMLInputElement | null>(null)
-const openDoc = ref<string | null>(null)
-const docNotice = ref<string | null>(null)
-const confirmDoc = ref<string | null>(null)
-/** 与 composer 的「＋ 文件」同一份扩展名提示（收不收由 `addDocs` 判，扩展名能骗人） */
-const DOC_ACCEPT =
-  '.txt,.md,.markdown,.json,.csv,.tsv,.log,.yml,.yaml,.toml,.ini,.xml,.html,.css,.js,.ts,.vue,.py,.rs,.go,.java,.sh'
-
-function pickDoc(): void {
-  fileEl.value?.click()
-}
-
-async function onPicked(e: Event): Promise<void> {
-  const input = e.target as HTMLInputElement
-  const files = Array.from(input.files ?? [])
-  // 清 value：同一个文件再选一次也要能触发 change
-  input.value = ''
-  const read: PickedDoc[] = []
-  const rejected: string[] = []
-  for (const f of files) {
-    if (f.size > KNOWLEDGE_FILE_MAX_BYTES) {
-      rejected.push(`${f.name} 超过 ${Math.round(KNOWLEDGE_FILE_MAX_BYTES / 1000)}KB，先别入库`)
-      continue
-    }
-    try {
-      read.push({ name: f.name, text: await f.text() })
-    } catch {
-      rejected.push(`${f.name} 读不出来（可能不是文本文件）`)
-    }
-  }
-  const why = [...rejected, ...knowledge.add(read)]
-  docNotice.value = why.length ? why.join('；') : null
-}
-
-function toggleDoc(id: string): void {
-  openDoc.value = openDoc.value === id ? null : id
-  confirmDoc.value = null
-}
-
-/** 两步移除（与会话行、会议详情删稿同一手法） */
-function dropDoc(id: string): void {
-  if (confirmDoc.value !== id) {
-    confirmDoc.value = id
-    return
-  }
-  confirmDoc.value = null
-  if (openDoc.value === id) openDoc.value = null
-  knowledge.remove(id)
-}
-
-/**
  * 「技能」这一节（PR-F3）。与资料同一套行样式 / 两步移除，差别只在录入方式：
  * 技能是用户手写的**一段提示词模板**（名字 + 正文），不是导入文件。
  * 判定（同名 / 空 / 非文本 / 超长拒收 / 份数）全在 `skills.ts`，这里只把拒收理由
@@ -424,58 +365,8 @@ onMounted(() => void sessions.refresh())
       </ul>
     </div>
 
-    <!-- PR-F1：资料（本地文档 → 聊天里 @ 引用）。放会话下面：两者都是"这次要用什么" -->
-    <div class="docs" role="group" aria-label="资料">
-      <div class="sessions-head">
-        <span class="label">资料</span>
-        <button class="new" title="导入资料（文本文件）" aria-label="导入资料" data-add-doc @click="pickDoc">
-          <FilePlus :size="14" />
-        </button>
-        <input
-          ref="fileEl"
-          type="file"
-          multiple
-          class="file-input"
-          data-doc-file
-          :accept="DOC_ACCEPT"
-          @change="onPicked"
-        />
-      </div>
-      <p v-if="docNotice" class="err" data-doc-notice>{{ docNotice }}</p>
-      <p v-if="!knowledge.docs.value.length" class="empty">导入 Markdown / txt 等文本，聊天里用 @ 引用它。</p>
-      <ul v-else class="doc-list">
-        <li v-for="d in knowledge.docs.value" :key="d.id">
-          <div class="doc-line">
-            <button
-              class="item"
-              :data-doc="d.id"
-              :data-open="openDoc === d.id"
-              :title="`${d.name}`"
-              @click="toggleDoc(d.id)"
-            >
-              <span class="t">{{ d.name }}</span>
-              <span class="m">{{ charsLabel(d.chars) }}{{ d.truncated ? ' · 已截断' : '' }}</span>
-            </button>
-            <button
-              class="del"
-              :data-confirm="confirmDoc === d.id"
-              :title="confirmDoc === d.id ? '再点一次确认移除' : '移除资料'"
-              :aria-label="`移除资料：${d.name}`"
-              @click.stop="dropDoc(d.id)"
-            >
-              <Trash2 :size="13" />
-            </button>
-          </div>
-          <div v-if="openDoc === d.id" class="preview-wrap">
-            <p class="preview-hint">喂给模型的就是这一段（摘录上限 {{ KNOWLEDGE_EXCERPT_MAX }} 字）</p>
-            <pre class="preview" data-doc-preview>{{ docExcerpt(d) }}</pre>
-          </div>
-        </li>
-      </ul>
-    </div>
-
-    <!-- PR-F3 技能：本地提示词模板 → 聊天里 @ 展开进 system 块。与资料同层，放它下面 -->
-    <div class="docs" role="group" aria-label="技能">
+    <!-- PR-F3 技能：本地提示词模板 → 聊天里 @ 展开进 system 块。放在会话下面 -->
+    <div class="group" role="group" aria-label="技能">
       <div class="sessions-head">
         <span class="label">技能</span>
         <button class="new" title="存一条技能（提示词模板）" aria-label="存一条技能" data-skill-add @click="startSkillAdd">
@@ -541,7 +432,7 @@ onMounted(() => void sessions.refresh())
     </div>
 
     <!-- PR-F2 定时任务：桌面才有模型服务通道，网页版整节不渲染（不摆发不出去的假界面） -->
-    <div v-if="isDesktop" class="docs" role="group" aria-label="定时任务">
+    <div v-if="isDesktop" class="group" role="group" aria-label="定时任务">
       <div class="sessions-head">
         <span class="label">定时</span>
         <button class="new" title="加一个定时任务" aria-label="加定时任务" data-cron-add @click="startCronAdd">
@@ -662,7 +553,7 @@ onMounted(() => void sessions.refresh())
     </div>
 
     <!-- PR-F3 工作流：把几步串起来替我跑一遍。同样只有桌面有模型服务通道，网页版整节不渲染 -->
-    <div v-if="isDesktop" class="docs" role="group" aria-label="工作流">
+    <div v-if="isDesktop" class="group" role="group" aria-label="工作流">
       <div class="sessions-head">
         <span class="label">工作流</span>
         <button class="new" title="加一个工作流" aria-label="加工作流" data-wf-add @click="startWorkflowAdd">
@@ -897,8 +788,14 @@ onMounted(() => void sessions.refresh())
 .err {
   color: var(--c-red);
 }
-/* PR-F1 资料：与会话同一套行样式，只是清单自己滚动、预览就挂在行下面 */
-.docs {
+/*
+ * 分组容器（技能 / 定时任务 / 工作流共用）：与会话同一套行样式，
+ * 只是清单自己滚动、预览就挂在行下面。
+ *
+ * 旧名 `.docs` 是「资料」那一节的遗留（资料 2026-11-29 已迁到知识库页）：
+ * 留着会让人按类名去找资料逻辑扑空，也容易在别处重新造一份资料区 —— 改成中性名。
+ */
+.group {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -926,9 +823,6 @@ onMounted(() => void sessions.refresh())
 .doc-line:hover .del,
 .doc-line .del[data-confirm='true'] {
   opacity: 1;
-}
-.file-input {
-  display: none;
 }
 .preview-wrap {
   padding: 2px 4px 6px;
