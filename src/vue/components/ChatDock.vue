@@ -1397,4 +1397,16 @@ button.link {
 .muted {
   color: var(--text-3);
 }
+/**
+ * 窄屏（≤767px）：底栏让位给 AppDock，而 Dock 是 fixed 在底部、高各由令牌说了算
+ * ⇒ 视口底部那一段被它占住。全高坞（`data-full='1'`）的 composer 贴在面板底边，
+ * 不让位就会被压掉顶沿（实测 390×844：composer 762–815，Dock 708–770）。
+ * 让位量 = Dock 离底 + Dock 自身高，两值都引 `tokens.css` 的 `--dock-bottom/--dock-h`
+ * （reviewer M-3：此前这里写死 136px、Dock 那边写死 74px，改一处忘另一处就错位）。
+ */
+@media (max-width: 767px) {
+  .dock[data-full='1'] .panel {
+    padding-bottom: calc(var(--dock-bottom) + var(--dock-h));
+  }
+}
 </style>

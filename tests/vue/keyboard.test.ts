@@ -190,6 +190,20 @@ describe('appKeyIntent（Esc 级联）', () => {
     expect(appKeyIntent(esc, { ...base, paletteOpen: true, cancelAskOpen: true, editorEscape: () => true })?.kind).toBe('closePalette')
   })
 
+  it('「全部目的地」抽屉是全屏遮罩：Esc 先关它，压过编辑器自退（2026-11-29 reviewer 修复 I-5）', () => {
+    expect(appKeyIntent(esc, { ...base, moreOpen: true })?.kind).toBe('closeMore')
+    // 抽屉压着编辑器时，Esc 该先关抽屉（不是让编辑器先吃，也不是直接取消整场编辑）
+    expect(appKeyIntent(esc, { ...base, moreOpen: true, editorEscape: () => true })?.kind).toBe('closeMore')
+    expect(appKeyIntent(esc, { ...base, moreOpen: true, view: 'edit' })?.kind).toBe('closeMore')
+    // 但命令板与确认框仍在抽屉之上
+    expect(appKeyIntent(esc, { ...base, moreOpen: true, cancelAskOpen: true })?.kind).toBe('closeCancelAsk')
+    expect(appKeyIntent(esc, { ...base, moreOpen: true, paletteOpen: true })?.kind).toBe('closePalette')
+    // 不传这层 = 没有这层（旧调用方兼容，不当成开着）
+    // 注意断**整个返回值**：无匹配时 appKeyIntent 返回 null 本身，
+    // `null?.kind` 是 undefined —— 用 `?.kind` 判 null 会永远失败（同本文件第 178 行）。
+    expect(appKeyIntent(esc, { ...base })).toBeNull()
+  })
+
   it('editorEscape 是 thunk：问到它的时候它才被调用', () => {
     let asked = 0
     const layers = { ...base, editorEscape: () => { asked++; return false } }
@@ -200,6 +214,10 @@ describe('appKeyIntent（Esc 级联）', () => {
     appKeyIntent(esc, { ...layers, paletteOpen: true })
     expect(asked).toBe(0)
     appKeyIntent(esc, { ...layers, cancelAskOpen: true })
+    expect(asked).toBe(0)
+    // 抽屉开着时也不问（抽屉先吃 Esc）
+    asked = 0
+    appKeyIntent(esc, { ...layers, moreOpen: true })
     expect(asked).toBe(0)
   })
 

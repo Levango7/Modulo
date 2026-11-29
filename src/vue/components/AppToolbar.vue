@@ -30,7 +30,9 @@ import type { FloatItem } from '../floatList'
 const props = defineProps<{
   /** E1 起多 chat 态：顶栏只画两个 tab（布局/工作台），chat 由左栏进 */
   view: 'workbench' | 'chat' | 'edit'
-  stageW: number
+  /** 画布**容器宽**（真栅格宽 = `.stage` 内容宽）：断点档位吃的就是它，
+   *  顶栏那颗「多少 px · 多少列」的读数必须与 `cols` 同源，否则两数自相矛盾 */
+  containerW: number
   cols: number
   mode: 'canvas' | 'stack'
   editDirty: boolean
@@ -48,6 +50,8 @@ const props = defineProps<{
   onlyWorkbench: string
   /** 右栏产物面板是否在场（F-15 P0：chat 视图才有这枚开关） */
   artifactOpen: boolean
+  /** 当前目的地有没有版面可编辑（占位页没有 ⇒「布局编辑」置灰，reviewer I-2） */
+  canEdit: boolean
 }>()
 
 const emit = defineEmits<{
@@ -77,12 +81,17 @@ const emit = defineEmits<{
         <button :data-active="view === 'workbench'" title="看版面、做点微调（增删改在「布局编辑」）" @click="view === 'edit' ? emit('cancel-edit') : emit('select-view', 'workbench')">
           <LayoutGrid :size="14" /> 工作台
         </button>
-        <button :data-active="view === 'edit'" title="增删改卡片：改完「保存」生效，或「取消」全部还原" @click="emit('enter-edit')">
+        <button
+          :data-active="view === 'edit'"
+          :disabled="!canEdit"
+          :title="canEdit ? '增删改卡片：改完「保存」生效，或「取消」全部还原' : '这一页没有版面可编辑（先回「工作台」）'"
+          @click="emit('enter-edit')"
+        >
           <SlidersHorizontal :size="14" /> 布局编辑
         </button>
       </nav>
       <div class="tools">
-        <span class="pill muted metric">{{ stageW }}px · {{ cols }} 列 · {{ mode === 'canvas' ? '画布' : '堆叠' }}</span>
+        <span class="pill muted metric">{{ containerW }}px · {{ cols }} 列 · {{ mode === 'canvas' ? '画布' : '堆叠' }}</span>
         <span class="sep" aria-hidden="true"></span>
         <!-- 编辑事务（2026-10-12）：编辑态给「取消 / 保存」；改动数只在真正改过时才出现 -->
         <span v-if="view === 'edit'" class="grp edit-tx" role="group" aria-label="编辑事务">
@@ -293,6 +302,15 @@ const emit = defineEmits<{
   color: #fff;
   box-shadow: var(--shadow-card);
 }
+/* 「布局编辑」在占位页上置灰（reviewer I-2）：那一页没有版面可编辑，
+   给一枚点得动的按钮就是在骗人。置灰态不吃 active 的实心底。 */
+.seg button:disabled {
+  opacity: 0.42;
+  cursor: default;
+  background: transparent;
+  color: var(--text-3);
+  box-shadow: none;
+}
 .tools {
   margin-left: auto;
   flex-wrap: wrap;
@@ -373,14 +391,12 @@ const emit = defineEmits<{
   background: transparent;
 }
 /* ---- 窄屏降级 ----
-   断点不是随手挑的，是对齐引擎 `packages/engine/src/breakpoints.ts` 的容器断点：
-     引擎容器 1200 / 960 / 720 / 480 → 12 / 8 / 6 / 4 列
-   容器宽 = 视口 − shell 内边距（16×2 = 32px），所以换算到视口是：
-     992（容器 960，12→8 列）、752（容器 720，8→6 列）、512（容器 480，6→4 列）
-   顶栏跟着同一套走，卡片降档和顶栏收起才会发生在同一刻，而不是各降各的。
-   这套值也和业界对齐：Ant Design 官方断点是 480/576/768/992/1200/1600，
-   Semi Design 栅格是 <576/≥575/≥768/≥992/≥1200，两家在 768 与 992 上完全重合，
-   而 992 恰好就是引擎 960 容器对应的视口。 */
+   这两条媒体查询管的是**顶栏自己的信息密度**（字标、图标按钮让位），不再管卡片降档 ——
+   卡片降档由引擎按**画布容器宽**（`packages/engine/src/breakpoints.ts`：
+   1200 / 960 / 720 / 480 → 12 / 8 / 6 / 4 列）自己算，顶栏读数与卡片同源。
+   旧注释里那套「视口 992/752/512 ↔ 容器 960/720/480」的换算是**容器宽 = 视口 − 32**
+   时代的算法；视觉刀 2·一 之后壳里多了侧栏（212）与会话栏（224），
+   容器宽不再由视口直接减常数得到，那套换算已作废（§12.110 / §12.111）。 */
 @media (max-width: 992px) {
   .tools button .label {
     display: none;

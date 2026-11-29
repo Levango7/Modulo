@@ -245,7 +245,11 @@ afterAll(async () => {
 
 it.skipIf(skip)('三档视口：不溢出、不裁字、列数符合断点表', async () => {
   const cases = [
-    { w: 1440, cols: 12 },
+    // 断点按**画布容器宽**分档（裁决 A），不是视口宽；引擎吃的是**真栅格宽**
+    // = `.stage` 的 clientWidth − 右内边距 4（reviewer M-1）：
+    // 1440 视口 − 侧栏 212 − 壳开销 48（gap 16 + padding 32）− 4 = 1176 < 1200 ⇒ 8 列。
+    // 720 折成 66px 图标轨 ⇒ 602 ⇒ 4 列；390 藏侧栏 ⇒ 354 ⇒ 1 列。
+    { w: 1440, cols: 8 },
     { w: 720, cols: 4 },
     { w: 390, cols: 1 },
   ]
@@ -383,7 +387,13 @@ it.skipIf(skip)('框选 → 成组拖拽 → Ctrl+Z 整体回退', async () => {
 })
 
 it.skipIf(skip)('整理：把喂进去的乱版面聚回 0 空洞，可一步撤销', async () => {
-  const page = await freshPageWithDoc(1440, 900, SLOPPY_DOC)
+  /**
+   * 1720 而非 1440：断点按**容器宽**分档（裁决 A），整理在**逻辑 12 列**空间里挪位。
+   * 1440 下真栅格宽只有 1176 ⇒ 物理 8 列档，投影的 ceil/floor + 贴左首配会把逻辑位移
+   * 量化掉（实测整理前后物理网格一模一样 ⇒ 空洞数不减）。1720 − 侧栏 212 − 栏 224
+   * − 壳开销 64 − 舞台右内边距 4 = 真栅格宽 1216 ⇒ 12 列档，逻辑 12 列与物理 12 列一一对应，整理才看得见。
+   */
+  const page = await freshPageWithDoc(1720, 900, SLOPPY_DOC)
   const errs: string[] = []
   page.on('pageerror', (e: unknown) => errs.push(String(e)))
 
@@ -561,8 +571,10 @@ it.skipIf(skip)('版面方案：另存为 → 改版面 → 应用旧方案可�
   /**
    * 用乱版面当底座，而不是在出厂版面上按「撑满」指望它变 —— 旧写法又一次是在
    * 蹭"出厂排得松"的红利：起步版面一旦已经铺满，撑满就是恒等操作，这条断言会静默失效。
+   * 1720 而非 1440：同「整理」那条 —— 断点按容器宽分档，1440 下物理只有 8 列，
+   * 整理的逻辑位移被投影量化掉（物理网格不变 ⇒ 「整理后与原坐标不同」恒假）。
    */
-  const page = await freshPageWithDoc(1440, 900, SLOPPY_DOC)
+  const page = await freshPageWithDoc(1720, 900, SLOPPY_DOC)
   const errs: string[] = []
   page.on('pageerror', (e: unknown) => errs.push(String(e)))
   const snap = () =>
@@ -1251,7 +1263,8 @@ it.skipIf(skip)('夹具与注册表同源：注册表每张卡都在「全部卡
 
 it.skipIf(skip)('全部卡上版：三档视口不溢出、不裁字、最小字号 ≥11px', async () => {
   const cases = [
-    { w: 1440, cols: 12 },
+    // 同上：真栅格宽口径（1440 − 侧栏 212 − 壳开销 48 − 舞台右内边距 4 = 1176 ⇒ 8 列）
+    { w: 1440, cols: 8 },
     { w: 720, cols: 4 },
     { w: 390, cols: 1 },
   ]

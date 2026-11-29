@@ -12,7 +12,7 @@
  * 3. **可观测**：每次派发都过这里，将来接扩展/宏/审计只需要挂一处。
  */
 import type { CommandArgs, CommandContext, CommandDef } from './commands'
-import { COMMANDS } from './commands'
+import { COMMANDS, whyText } from './commands'
 
 export type DispatchResult =
   | { ok: true; id: string }
@@ -35,7 +35,7 @@ export function createCommandBus(ctx: CommandContext): CommandBus {
     const def = byId(id)
     if (!def) return { ok: false, id, reason: 'unknown', message: `没有登记过的命令：${id}` }
     if (def.when && !def.when(ctx, args)) {
-      return { ok: false, id, reason: 'unavailable', message: def.why ?? '此刻不可用' }
+      return { ok: false, id, reason: 'unavailable', message: whyText(def, ctx, args) }
     }
     const handler = intercepts.get(id)
     if (handler) {
