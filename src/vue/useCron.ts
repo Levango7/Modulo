@@ -7,8 +7,10 @@
  * 三条纪律：
  * 1. **先记账后执行**（mirror reminders）：到点的任务先把 id 记进 fired 再发请求 ——
  *    执行通道挂了也不该下一分钟再跑一遍，用户看到两次同样的结果比漏一次更糟。
- * 2. **错过不补跑**：应用当时没开着，记一条 `missed`（原因写明几点、应用没在跑），
+ * 2. **错过不补跑**：到点那一刻没跑成，记一条 `missed`（原因写明几点、那一刻没跑成），
  *    不静默追赶 —— 追赶等于替用户做"这笔钱该花"的决定（§12.67 边界 1）。
+ *    （触发条件不能写成"应用没开着"：机器睡眠、窗口最小化后浏览器把 60s 定时器节流，
+ *    都会让那一分钟没 tick，那一刻应用其实开着。）
  * 3. **invoke 只代表"请求已受理"**：Rust 的 `ai_chat` 是 spawn 后立刻返回会话号，
  *    流式帧异步到达 —— 所以"跑完"以 `done` 帧为准（或出错帧 / 超时），不是以 await 为准。
  */
@@ -50,7 +52,7 @@ export interface CronOptions {
   now?: () => Date
   /** 执行时解析模型服务（读启动时 hydrate 的 ai-settings 镜像，零 IO） */
   providers?: () => { id: string }[]
-  /** 桌面壳才有 ai_chat 通道；网页版 start() 不开定时器（界面也不渲染这一节） */
+  /** 桌面壳才有 ai_chat 通道；网页版 start() 不开定时器（定时页整片不渲染这套） */
   canRun?: () => boolean
   /**
    * 「智囊笔」（第三十九笔）：定时任务请求的只读版面简报。给了才带 system 块，
@@ -77,6 +79,13 @@ export interface CronApi {
   start(): void
   stop(): void
 }
+
+/**
+ * 界面层可见的窄口（2026-11-30 security 复审后收窄）：**不含 tick / start / stop**。
+ * 「协调层与 UI 层不得持执行工具」由类型兜住，不再只靠源码文本守卫 ——
+ * 面板只该看清单、加/删/启停任务；对表与起停定时器是 App 单例的事。
+ */
+export type CronViewApi = Pick<CronApi, 'tasks' | 'runs' | 'add' | 'remove' | 'toggle'>
 
 export function createCron(opts: CronOptions = {}): CronApi {
   const clock = opts.now ?? (() => new Date())
@@ -214,7 +223,7 @@ export function createCron(opts: CronOptions = {}): CronApi {
     if (toMiss.length) {
       for (const t of toMiss) {
         sched.value.missed.push(t.id)
-        record(t.id, 'missed', undefined, `错过了（${t.time}，应用当时没在跑）—— 不补跑，要看就手动跑一次`)
+        record(t.id, 'missed', undefined, `错过了（${t.time}，到点那一刻没跑成）—— 不补跑，这次没跑成`)
       }
     }
     const started: CronTask[] = []

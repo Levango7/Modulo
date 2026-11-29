@@ -8,8 +8,8 @@
  * - `chat` / `workbench` 是**真目的地**：写穿到既有 `view`（复用 onSelectView），
  *   会话栏与顶栏分段器照旧工作，零新增切换路径。
  * - `settings` 不占页：它开既有 SettingsPanel（七组设置一不动）。
- * - `knowledge` 是**真实页面**：有自己的宿主组件（KnowledgePage），
- *   既不占画布，也不是占位页。
+ * - `knowledge` / `cron` 是**真实页面**：有自己的宿主组件（KnowledgePage /
+ *   CronPage），既不占画布，也不是占位页。
  * - 其余是**诚实占位页**：真实内容待迁移，占位页顶部第一句就如实说
  *   「这一页还在建设中」，数据口径写在页面上（PLACEHOLDER_NOTE），
  *   不摆假列表假状态；远程页更进一步，如实标「未立项」。
@@ -42,7 +42,7 @@ export function isCanvasPage(p: PageId): p is 'chat' | 'workbench' {
  * 逐页把「诚实占位」换成真页面；每迁进一页从这里加一个 id，
  * 并在 App.vue 给它一个宿主分支。
  */
-export type RealPageId = 'knowledge'
+export type RealPageId = 'knowledge' | 'cron'
 
 /**
  * 真实页 id 的**运行时常量形态**（`RealPageId` 是类型，编译期就擦掉了）。
@@ -56,7 +56,7 @@ export type RealPageId = 'knowledge'
  * - App.vue 的 `Record<RealPageId, Component>` 要求每个 id 都有宿主组件
  *   （组件侧由类型检查兜住，见 `REAL_PAGE_COMPONENTS`）。
  */
-export const REAL_PAGE_FLAGS = { knowledge: true } as const satisfies Record<RealPageId, true>
+export const REAL_PAGE_FLAGS = { knowledge: true, cron: true } as const satisfies Record<RealPageId, true>
 
 /** 真实页的 id 清单（`Object.keys` 保序） */
 export const REAL_PAGE_IDS = Object.keys(REAL_PAGE_FLAGS) as RealPageId[]
@@ -93,7 +93,6 @@ export const PAGE_LABEL: Record<PageId, string> = {
 /** 占位页的数据口径说明（每条都写清「真东西现在住在哪」与「为什么这里没有」） */
 export const PLACEHOLDER_NOTE: Partial<Record<PageId, string>> = {
   tasks: '任务数据现住「今日待办」卡与本地待办源；任务列表页待迁移，这里不摆假任务。',
-  cron: '定时的真实能力在引擎 cron 与 AI 设置（有单测、有运行时）；页面待迁移，不虚构运行记录。',
   agent: 'Agent 编排页的形态还没定；本会话的 agent 体系还在建，不摆假 agent 列表。',
   plugins: 'MCP 服务配置真实存在（mcp.ts 与设置面板的 MCP 组）；页面待迁移，不摆假插件卡。',
   docs: '文档生成的真实链路是织布机（设置面板里的 LoomSection 与 MCP 工具）；页面待迁移。',

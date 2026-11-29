@@ -10,9 +10,9 @@ import {
 } from '../../src/vue/pages'
 
 /**
- * 目的地三分类（视觉刀 2·二 → 刀 2b 知识库页迁出）。
+ * 目的地三分类（视觉刀 2·二 → 刀 2b 知识库页迁出 → 刀 3 定时页迁出）。
  *
- * 这一页的产物只有一个「知识库」真实页，但它改的是**整张导航表的分类口径**：
+ * 这一页的产物有「知识库」「定时」两个真实页，但它们改的是**整张导航表的分类口径**：
  * 每个目的地必须恰好落在「画布页 / 真实页 / 占位页 / 设置面板」四选一里。
  * 落进两个集合 = 同一页被两套渲染分支抢；一个都没落 = App 舞台渲染出空白。
  * 两条都是「页面白了但没人报错」的那种坏，所以在这里钉死。
@@ -35,18 +35,23 @@ const ALL: readonly PageId[] = [
   'settings',
 ]
 
-describe('知识库是真实页，不再是占位页', () => {
+describe('知识库与定时是真实页，不再是占位页', () => {
   it('知识库三分类各归其位：既不占画布，也不是占位页', () => {
     expect(isRealPage('knowledge')).toBe(true)
     expect(isCanvasPage('knowledge')).toBe(false)
     expect(isPlaceholderPage('knowledge')).toBe(false)
   })
 
-  it('占位页集合恰好少一个 —— 知识库迁走后剩九个', () => {
+  it('定时三分类各归其位：既不占画布，也不是占位页', () => {
+    expect(isRealPage('cron')).toBe(true)
+    expect(isCanvasPage('cron')).toBe(false)
+    expect(isPlaceholderPage('cron')).toBe(false)
+  })
+
+  it('占位页集合恰好少两个 —— 知识库与定时迁走后剩八个', () => {
     const placeholders = ALL.filter((p) => isPlaceholderPage(p))
     expect(placeholders).toEqual([
       'tasks',
-      'cron',
       'agent',
       'plugins',
       'docs',
@@ -57,8 +62,9 @@ describe('知识库是真实页，不再是占位页', () => {
     ])
   })
 
-  it('占位说明表里不再有知识库（留着就是自相矛盾：这页已经不是占位页了）', () => {
+  it('占位说明表里不再有知识库与定时（留着就是自相矛盾：这两页已经不是占位页了）', () => {
     expect(PLACEHOLDER_NOTE.knowledge).toBeUndefined()
+    expect(PLACEHOLDER_NOTE.cron).toBeUndefined()
   })
 })
 
@@ -77,7 +83,10 @@ describe('三分类互斥且覆盖全部可渲染目的地', () => {
   it('真实页的 id 清单与类型守卫是同一份（reviewer I-2）', () => {
     // 清单（REAL_PAGE_IDS）与守卫（isRealPage）各写一份时，新增一个真实页只改一处
     // ⇒ 那一页落进「谁都不收」的黑洞：白屏且类型检查照样全绿。
-    expect(ALL.filter(isRealPage)).toEqual([...REAL_PAGE_IDS])
+    // 顺序也钉死：清单顺序 = REAL_PAGE_FLAGS 的声明顺序（知识库先、定时后）；
+    // 不按 ALL 的顺序比 —— ALL 是导航表顺序，与清单顺序本来就不是一回事。
+    expect([...REAL_PAGE_IDS]).toEqual(['knowledge', 'cron'])
+    expect([...ALL.filter(isRealPage)].sort()).toEqual([...REAL_PAGE_IDS].sort())
   })
 
   it('画布页只有对话与工作台（它们写穿到既有 view，不另开宿主）', () => {

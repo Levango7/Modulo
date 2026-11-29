@@ -1113,6 +1113,10 @@ onBeforeUnmount(() => {
         <button v-if="!full" class="link" data-chat-collapse title="收起（Esc）" @click="collapse">收起</button>
       </header>
 
+      <!-- 会话层错误也要在坞上看得见（reviewer I-2）：读某次对话失败时用户人被切到这一页，
+           而会显示 `sessions.error` 的会话栏在真实页上整块 `v-show` 隐藏 ⇒ 不在这儿说就等于没说 -->
+      <p v-if="sessions.error.value" class="err" data-chat-load-error>{{ sessions.error.value }}</p>
+
       <div ref="threadEl" class="thread" data-chat-thread>
         <ChatEmpty v-if="!turns.length" @pick="pickIdea" />
         <div
