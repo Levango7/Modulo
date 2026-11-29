@@ -534,7 +534,8 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     await page.click('[data-appdock-more]')
     await page.waitForSelector('[data-pagesheet]', { timeout: 10000 })
     await page.click('[data-pagesheet-item="knowledge"]')
-    await page.waitForSelector('[data-placeholder-page="knowledge"]', { timeout: 10000 })
+    // 知识库现在是**真页面**（不再是占位卡）⇒ 等的是它自己的宿主，不是占位页的标记
+    await page.waitForSelector('[data-knowledge-page]', { timeout: 10000 })
     expect(await has(page, '[data-pagesheet]'), '抽屉点完自己关').toBe(false)
     expect(await has(page, '[data-page="knowledge"][data-active="true"]'), '侧栏 active 跟着走').toBe(true)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])

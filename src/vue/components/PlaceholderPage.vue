@@ -10,13 +10,12 @@ import {
   FileOutput,
   Monitor,
   Plug,
-  Server,
   type LucideIcon,
 } from 'lucide-vue-next'
 import { PAGE_LABEL, PLACEHOLDER_NOTE, type PlaceholderPageId } from '../pages'
 
 /**
- * 诚实占位页（视觉刀 2·二）。**十个占位目的地**此刻没有真实内容，
+ * 诚实占位页（视觉刀 2·二）。**九个占位目的地**此刻没有真实内容，
  * 这页就如实说三件事：
  *
  * 1. 顶部第一句讲产品现状——「这一页还在建设中」（远程页更直接：未立项）；
@@ -39,7 +38,6 @@ const ICONS: Record<PlaceholderPageId, LucideIcon> = {
   plugins: Plug,
   docs: FileOutput,
   minutes: Clock,
-  knowledge: Server,
   remote: Monitor,
   user: CircleUserRound,
   notify: Bell,

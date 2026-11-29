@@ -238,6 +238,19 @@ async function ask(page: Page, q: string): Promise<void> {
   await page.keyboard.press('Enter')
 }
 
+/**
+ * 进「知识库」页（资料住在那里，2026-11-29 从会话栏整段迁出）。
+ *
+ * 为什么要专门一跳：资料清单现在**只有一个 DOM 宿主**（知识库页），会话栏上那份
+ * 已经迁走 —— 还在会话栏上等 `[data-doc]` 会一直等到超时。
+ * 侧栏「知识库」是九项一级 IA 之一（`[data-page="knowledge"]`，唯一宿主），点得到。
+ */
+async function gotoKnowledge(page: Page): Promise<void> {
+  await page.waitForSelector('[data-page="knowledge"]', { timeout: 15000 })
+  await click(page, '[data-page="knowledge"]')
+  await page.waitForSelector('[data-knowledge-page]', { timeout: 15000 })
+}
+
 describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
   it('默认收起成一条输入条；点开 → 面板；Esc 收起；Ctrl+J 开合', async () => {
     const errs: string[] = []
@@ -1009,10 +1022,12 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
-  it('资料（PR-F1）：导入 → 左栏列出且**重启还在** → `@` 引用进 system → 两步移除', async () => {
+  it('资料（PR-F1）：导入 → 知识库页列出且**重启还在** → `@` 引用进 system → 两步移除', async () => {
     const errs: string[] = []
-    // 资料节在会话栏里，而栏只在容器宽口径下常驻（`clientW ≥ 1712`）—— 这条用例必须开宽屏
+    // 资料住在「知识库」页（2026-11-29 从会话栏整段迁出）：会话栏只留会话与技能。
+    // 知识库是**一级目的地**，不再受会话栏那条 `clientW ≥ 1712` 的常驻口径约束。
     const page = await open({ wide: true }, errs)
+    await gotoKnowledge(page)
     await page.waitForSelector('[data-doc-file]', { timeout: 10000 })
     const dir = mkdtempSync(join(tmpdir(), 'modulo-kb-'))
     const file = join(dir, '验收清单.md')
@@ -1026,12 +1041,22 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     await page.waitForSelector('[data-doc]', { timeout: 10000 })
     expect(await text(page, '[data-doc]')).toContain('验收清单.md')
 
+    // **唯一宿主**断言（reviewer I-3，2026-11-29）：资料在 DOM 里只能有一份。
+    // 会话栏若还留着资料节，它用 v-show 隐藏 —— `querySelector` 照样命中那一枚隐藏副本，
+    // Chrome 取 display:none 元素的 innerText 会回退到 textContent（仍有字）⇒ 断言假绿。
+    // 这一条把「同选择器一义多主」钉死。
+    expect(await page.evaluate(() => document.querySelectorAll('[data-doc]').length)).toBe(1)
+    expect(await exists(page, '.rail [data-doc]'), '会话栏里不该还有资料节点').toBe(false)
+
     // 点开看到的就是喂给模型的那一段（不是全文的另一种样子）
     await click(page, '[data-doc]')
     await page.waitForSelector('[data-doc-preview]', { timeout: 5000 })
     expect(await text(page, '[data-doc-preview]')).toContain('交付 A')
 
     // 聊天里 @ 到它：候选里资料排在最前，第一条就是
+    //（坞只在**画布页**在场 —— 知识库页上没有对话坞，先回工作台）
+    await enterWorkbench(page)
+    await page.waitForSelector('[data-chat-bar], [data-chat-panel]', { timeout: 15000 })
     await expand(page)
     await page.type('[data-chat-input]', '@')
     await page.waitForSelector('[data-chat-picker] [data-pick]', { timeout: 10000 })
@@ -1056,7 +1081,7 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     // ★ 这一条是"资料库"与"一次性附件"的分界：落盘了，reload 之后还在
     //（漏登记 DATA_KEYS 的症状就是这里写着一份、重启后一份都不见）
     await page.reload({ waitUntil: 'networkidle2' })
-    await enterWorkbench(page)
+    await gotoKnowledge(page)
     await page.waitForSelector('[data-doc]', { timeout: 15000 })
     expect(await text(page, '[data-doc]'), '重启后资料还在').toContain('验收清单.md')
 
@@ -1067,6 +1092,29 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(await exists(page, '[data-doc]'), '第一次点击不删').toBe(true)
     await click(page, '[aria-label^="移除资料"]')
     await page.waitForFunction(() => !document.querySelector('[data-doc]'), { timeout: 5000 })
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
+
+  it('资料（PR-F1）：非 UTF-8 的文件当场拒收 —— 不静默入库一屏乱码', async () => {
+    const errs: string[] = []
+    const page = await open({ wide: true }, errs)
+    await gotoKnowledge(page)
+    await page.waitForSelector('[data-doc-file]', { timeout: 10000 })
+    const dir = mkdtempSync(join(tmpdir(), 'modulo-kb-'))
+    const file = join(dir, 'gbk-note.txt')
+    // GBK 的「中文」四个字节：D6 D0 B9 FA。按 UTF-8 解码时每个坏字节都变成 U+FFFD，
+    // `File.text()` **不抛错** —— 不设这道闸门，入库的就是一屏「�」，
+    // 而界面全程显示「这是你的文件内容」。
+    writeFileSync(file, Buffer.from([0xd6, 0xd0, 0xb9, 0xfa]))
+
+    const input = (await page.waitForSelector('[data-doc-file]', { timeout: 10000 })) as
+      | ElementHandle<HTMLInputElement>
+      | null
+    expect(input, '文件框在').toBeTruthy()
+    await input!.uploadFile(file)
+    await page.waitForSelector('[data-doc-notice]', { timeout: 10000 })
+    expect(await text(page, '[data-doc-notice]')).toContain('不是 UTF-8 文本')
+    expect(await exists(page, '[data-doc]'), '没入库').toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -1751,12 +1799,20 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
       },
       { timeout: 15000 },
     )
-    // 刷新还在：从盘上读回来并在左栏列出来（不是只在内存里）
+    // 刷新还在：从盘上读回来并**列出来**（不是只在内存里）。
+    // 资料住在知识库页、技能住在会话栏 —— 两处分别断言，别让一处去等另一处的 DOM。
     await page.reload({ waitUntil: 'domcontentloaded' })
+    await gotoKnowledge(page)
     await page.waitForFunction(
-      () =>
-        [...document.querySelectorAll('[data-doc] .t')].some((el) => el.textContent === '读书清单') &&
-        [...document.querySelectorAll('[data-skill] .t')].some((el) => el.textContent === '复盘模板'),
+      () => [...document.querySelectorAll('[data-doc] .t')].some((el) => el.textContent === '读书清单'),
+      { timeout: 15000 },
+    )
+    // 唯一宿主（reviewer I-3）：AI 动手写进去的资料也只能有一处 DOM 宿主
+    expect(await page.evaluate(() => document.querySelectorAll('[data-doc]').length)).toBe(1)
+    expect(await exists(page, '.rail [data-doc]'), '会话栏里不该还有资料节点').toBe(false)
+    await enterWorkbench(page)
+    await page.waitForFunction(
+      () => [...document.querySelectorAll('[data-skill] .t')].some((el) => el.textContent === '复盘模板'),
       { timeout: 15000 },
     )
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, type Component } from 'vue'
 import { useElementSize } from './vue/useElementSize'
 import { useProjection } from './vue/useProjection'
 import { measureWantedRows } from './vue/useDensity'
@@ -52,8 +52,9 @@ import SessionRail from './vue/components/SessionRail.vue'
 import AppSidebar from './vue/components/AppSidebar.vue'
 import AppDock from './vue/components/AppDock.vue'
 import PlaceholderPage from './vue/components/PlaceholderPage.vue'
+import KnowledgePage from './vue/components/KnowledgePage.vue'
 import PageSheet from './vue/components/PageSheet.vue'
-import { isCanvasPage, isPlaceholderPage, type PageId } from './vue/pages'
+import { isCanvasPage, isPlaceholderPage, isRealPage, type PageId, type RealPageId } from './vue/pages'
 import {
   ART_DOC_KEY,
   artLayout,
@@ -219,6 +220,17 @@ const activePage = computed<PageId>(() => {
   if (placeholderPage.value) return placeholderPage.value
   return view.value === 'chat' ? 'chat' : 'workbench'
 })
+/**
+ * 真实页的**穷尽映射**：目的地 id → 组件。
+ *
+ * 为什么是穷尽映射，而不是模板里 `activePage === 'knowledge'` 那种硬编码：
+ * 那样第二个真实页漏进来时，类型检查照样全绿，运行时却是白屏且无人报错
+ * （reviewer Important 1，2026-11-29）。这里 `Record<RealPageId, Component>`
+ * 让 `pages.ts` 里新增一个真实页却忘了在这里登记，直接变成**类型错误**。
+ */
+const REAL_PAGE_COMPONENTS: Record<RealPageId, Component> = {
+  knowledge: KnowledgePage,
+}
 /** 当前是否在真目的地（对话 / 工作台）：占位页不摆会话栏、底栏与画布 */
 const onCanvasPage = computed(() => isCanvasPage(activePage.value))
 /**
@@ -981,6 +993,7 @@ const onGlobalKey = useGlobalKeys({
       <StackEditor v-else />
       </template>
       <PlaceholderPage v-else-if="isPlaceholderPage(activePage)" :page="activePage" />
+      <component :is="REAL_PAGE_COMPONENTS[activePage]" v-else-if="isRealPage(activePage)" />
     </main>
 
     <!--
