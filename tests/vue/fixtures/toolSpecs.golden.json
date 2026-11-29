@@ -1,0 +1,317 @@
+[
+  {
+    "name": "add_card",
+    "description": "把一张卡摆上版面；moduleId 必须是已装卡片的 id，variant 可选；也可以用 title 按标题定点。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "按标题定点（标签从 context.read 的清单里抄，要一字不差；与 id 类参数只能给一个）"
+        },
+        "moduleId": {
+          "type": "string",
+          "description": "要摆的卡 id（必须是已装卡片）"
+        },
+        "variant": {
+          "type": "string",
+          "description": "卡片变体（可选，卡侧不认识就自己兜底）"
+        }
+      },
+      "required": [
+        "moduleId"
+      ]
+    }
+  },
+  {
+    "name": "todo_add",
+    "description": "往待办里加一条；正文最多 200 字；多实例可用 instanceId 定点，也可以用 title 按标题定点。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "待办正文"
+        },
+        "instanceId": {
+          "type": "string",
+          "description": "卡实例 id（多实例时定点到某一实例；从 context.read 的清单里抄）"
+        },
+        "title": {
+          "type": "string",
+          "description": "按标题定点（标签从 context.read 的清单里抄，要一字不差；与 id 类参数只能给一个）"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "ledger_add",
+    "description": "记一笔账；金额用正整数分（12.34 元写成 1234），分类必填、日期写 YYYY-MM-DD，缺省今天；多实例可用 instanceId 定点，也可以用 title 按标题定点。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "cents": {
+          "type": "integer",
+          "description": "金额，正整数分（12.34 元 = 1234）"
+        },
+        "category": {
+          "type": "string",
+          "description": "分类，最多 20 字"
+        },
+        "note": {
+          "type": "string",
+          "description": "备注（可选，最多 200 字）"
+        },
+        "date": {
+          "type": "string",
+          "description": "日期 YYYY-MM-DD（可选，缺省今天）"
+        },
+        "instanceId": {
+          "type": "string",
+          "description": "卡实例 id（多实例时定点到某一实例；从 context.read 的清单里抄）"
+        },
+        "title": {
+          "type": "string",
+          "description": "按标题定点（标签从 context.read 的清单里抄，要一字不差；与 id 类参数只能给一个）"
+        }
+      },
+      "required": [
+        "cents",
+        "category"
+      ]
+    }
+  },
+  {
+    "name": "sticky_append",
+    "description": "往便签里追加一段（不覆盖原有内容）；正文最多 200 字；多实例可用 instanceId 定点，也可以用 title 按标题定点。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "要追加的那一段"
+        },
+        "instanceId": {
+          "type": "string",
+          "description": "卡实例 id（多实例时定点到某一实例；从 context.read 的清单里抄）"
+        },
+        "title": {
+          "type": "string",
+          "description": "按标题定点（标签从 context.read 的清单里抄，要一字不差；与 id 类参数只能给一个）"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "countdown_set",
+    "description": "设一张倒数日；名字最多 20 字，日期必须写成 YYYY-MM-DD；多实例可用 instanceId 定点，也可以用 title 按标题定点。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "倒数日名字，最多 20 字"
+        },
+        "date": {
+          "type": "string",
+          "description": "目标日期 YYYY-MM-DD"
+        },
+        "instanceId": {
+          "type": "string",
+          "description": "卡实例 id（多实例时定点到某一实例；从 context.read 的清单里抄）"
+        },
+        "title": {
+          "type": "string",
+          "description": "按标题定点（标签从 context.read 的清单里抄，要一字不差；与 id 类参数只能给一个）"
+        }
+      },
+      "required": [
+        "label",
+        "date"
+      ]
+    }
+  },
+  {
+    "name": "habit_check",
+    "description": "给习惯卡打上今天的卡；多实例用 instanceId 定点，不给就写第一张；也可以用 title 按标题定点。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "description": "卡实例 id（多实例时定点到某一实例；从 context.read 的清单里抄）"
+        },
+        "title": {
+          "type": "string",
+          "description": "按标题定点（标签从 context.read 的清单里抄，要一字不差；与 id 类参数只能给一个）"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "memory_add",
+    "description": "记住一件关于用户的事（跨对话有效，用户可在设置里删）；正文最多 200 字。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "要记住的那件事"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "knowledge_add",
+    "description": "新建一份资料（只增不改；名字最多 40 字、正文最多 2000 字；资料库里已有同名会被拒收）。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "资料名，最多 40 字（与已有资料同名会被拒收）"
+        },
+        "text": {
+          "type": "string",
+          "description": "资料正文，最多 2000 字"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "skill_add",
+    "description": "存一条技能（可复用的提示词模板；只增不改；名字最多 40 字、正文最多 1200 字；已有同名会被拒收）。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "技能名，最多 40 字（与已有技能同名会被拒收）"
+        },
+        "text": {
+          "type": "string",
+          "description": "技能正文（提示词模板），最多 1200 字"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ]
+    }
+  },
+  {
+    "name": "context_read",
+    "description": "只读地看一眼版面清单 / 某张卡 / 一份资料 / 一条技能（moduleId / instanceId / moduleIds / query / docId / skillId / full），不改任何东西；也可以用 title 按标题定点到一张卡。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "moduleId": {
+          "type": "string",
+          "description": "看这张卡（可选）"
+        },
+        "instanceId": {
+          "type": "string",
+          "description": "卡实例 id（多实例时定点到某一实例；从 context.read 的清单里抄）"
+        },
+        "query": {
+          "type": "string",
+          "description": "按内容找（可选，与读某一张互斥）"
+        },
+        "moduleIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "一次看一组卡（最多 5 张）"
+        },
+        "docId": {
+          "type": "string",
+          "description": "看这一份资料（可选，与读卡 / 搜索互斥；id 从 context.read 的清单抄）"
+        },
+        "skillId": {
+          "type": "string",
+          "description": "看这一条技能（可选，与读卡 / 搜索互斥；id 从 context.read 的清单抄）"
+        },
+        "full": {
+          "type": "boolean",
+          "description": "读全卡不截断（要配 moduleId / moduleIds / instanceId / docId / skillId）"
+        },
+        "title": {
+          "type": "string",
+          "description": "按标题定点（标签从 context.read 的清单里抄，要一字不差；与 id 类参数只能给一个）"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "todo_done",
+    "description": "勾掉一条待办；不给 id 就勾第一张上的；也可以用 title 按标题定点（要与 id 二选一）。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string",
+          "description": "卡实例 id（多实例时定点到某一实例；从 context.read 的清单里抄）"
+        },
+        "title": {
+          "type": "string",
+          "description": "按标题定点（标签从 context.read 的清单里抄，要一字不差；与 id 类参数只能给一个）"
+        }
+      },
+      "required": []
+    }
+  },
+  {
+    "name": "todo_done_many",
+    "description": "一次勾掉多条待办：给一组标题（titles，每个一字不差、≤ 8 个）—— 有一个对不上就整条不执行，不猜。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "titles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "要勾掉的待办标题（每张一字不差，≤ 8 个；有一个对不上整条不执行，不猜）"
+        }
+      },
+      "required": [
+        "titles"
+      ]
+    }
+  },
+  {
+    "name": "habit_check_many",
+    "description": "一次给多个习惯打上今天的卡：给一组标题（titles，每个一字不差、≤ 8 个）—— 有一个对不上就整条不执行，不猜。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "titles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "要打卡的习惯标题（每张一字不差，≤ 8 个；有一个对不上整条不执行，不猜）"
+        }
+      },
+      "required": [
+        "titles"
+      ]
+    }
+  }
+]

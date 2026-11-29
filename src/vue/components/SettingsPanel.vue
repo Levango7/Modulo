@@ -15,6 +15,7 @@ import SyncSection from './SyncSection.vue'
 import SchemesSection from './SchemesSection.vue'
 import AiLabSection from './AiLabSection.vue'
 import McpSection from './McpSection.vue'
+import ToolRegistrySection from './ToolRegistrySection.vue'
 import VersionSection from './VersionSection.vue'
 import type { AppearanceApi } from '../useAppearance'
 import type { RemindersApi } from '../useReminders'
@@ -274,6 +275,8 @@ onBeforeUnmount(stopRecord)
           <template v-else-if="active === 'lab' && isDesktop">
             <AiLabSection />
             <McpSection />
+            <!-- 能力清单（2026-11-30，通用 agent 转型 C1）：只读列出内置工具与风险分类 -->
+            <ToolRegistrySection />
           </template>
 
           <template v-else-if="active === 'about'">

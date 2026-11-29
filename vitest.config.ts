@@ -78,6 +78,10 @@ const GATED_VUE_MODULES = [
   // β1 织布机运行时（可选组件）：清单清洗 / 路径守卫 / 校验人话 / 可删列表 / MCP 配置片段
   // 全是纯判定 —— 真正 invoke 的下载 / 解压 / 切版本在 Rust（loom.rs），组件那半留给真机冒烟。
   'src/vue/loomRuntime.ts',
+  // 工具注册表（通用 agent 应用转型 C1，2026-11-30）：13 条内置工具的元数据唯一真相 ——
+  // `toolSpecs()` 与 `TOOL_LABELS` 都从它投影。纯数据 + 两个查表入口，锁满的语义同 openUI：
+  // 以后这里长出分类分支而没测，当场红。**wire 逐字节不变**由黄金夹具另钉（不在覆盖率里）。
+  'src/vue/toolRegistry.ts',
   // 模块库搜索（F-09，2026-10-26）：判定层单独成文件就是为了能被断言 —— 本仓**没有组件测试
   // 设施**（无 @vue/test-utils / jsdom），判定留在组件里就只剩 E2E 一层兜底。
   'src/vue/moduleFilter.ts',
@@ -192,7 +196,7 @@ export default defineConfig({
         // 聚合值上完全看不出来。75 不是拍的，是 2026-10-13 实测的最低值。
         'packages/engine/src/**/*.ts': { perFile: { branches: 75 } },
 
-        // ── 逐文件棘轮：27 个受单测门禁的 src/vue 模块（其中 18 个锁 100）──────────
+        // ── 逐文件棘轮：28 个受单测门禁的 src/vue 模块（其中 19 个锁 100）──────────
         // chord / keyboard 锁 100 才是那句话的本意：加一条没测到的分支，当场红。
         'src/vue/appearance.ts': { branches: 95 },
         // AI 配置（F-12 一期）：表驱动覆盖地址判据七行 + 黑名单 + 本机豁免，文档清洗的
@@ -265,6 +269,9 @@ export default defineConfig({
         // 逐文件分支数可从留存产物 `coverage/coverage-summary.json` 的逐文件条目复核
         // （coverage-final.json 会被跑后清理删掉，summary 不会）。
         'src/vue/openUI.ts': { branches: 100 },
+        // 工具注册表（通用 agent 应用转型 C1，2026-11-30）：纯数据 + 两个查表入口，
+        // 13 条的风险/审批分类与覆盖穷尽全有用例，隔离跑实测分支 100%，锁满。
+        'src/vue/toolRegistry.ts': { branches: 100 },
         'src/vue/outsideClick.ts': { branches: 100 },
         // 模块库搜索（F-09，2026-10-26）：6/6 分支全满 —— 两个 `??`（缺 blurb / 缺 group 的模块，
         // 用例里刻意留了一个两样都没有的「便签」）+ 空查询早退的两侧。锁 100 的语义同 openUI：
