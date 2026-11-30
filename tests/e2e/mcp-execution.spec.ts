@@ -370,9 +370,11 @@ describe.skipIf(skip)('对话坞消费 MCP 工具（J1 执行半）', () => {
       { timeout: 15000 },
     )
     const detail = await text(page, '[data-tool-step] .detail')
-    // 桩照 Rust `humanize` 那句抄：`调用「x」失败：…`。用户据此知道该去查自己的 server
-    expect(detail).toContain(`调用「${TOOL}」失败`)
-    expect(detail).toContain('stub 按配置拒绝')
+    // C2.2（security I-2）：RPC 层的异常原文可能带本机命令路径 / 用户名，而这条会进回喂与
+    // 历史 —— 现在只给稳定文案，明细不再上时间线。名字仍要在，用户知道是哪一个 server。
+    expect(detail).toContain(TOOL)
+    expect(detail).toContain('没能连上 MCP 服务')
+    expect(detail, '异常原文不该再回喂').not.toContain('stub 按配置拒绝')
     // ★ 与「工具跑了但失败」的文案形状（`名：失败（原因）`）分开 —— 混成一句就分不清该修哪头
     expect(detail, 'RPC 失败不该套用工具失败那句').not.toContain('失败（')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])

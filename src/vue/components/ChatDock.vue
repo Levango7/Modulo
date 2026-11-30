@@ -90,7 +90,7 @@ import { isDesktop } from '../useShell'
 import { localDay } from '../reminders'
 import { habitOf, stickyOf, todosOf, writeCountdown, writeHabit, writeSticky } from '../instanceData'
 import ChatTimeline from './ChatTimeline.vue'
-import { createToolExecutor, TOOL_DENY_TEXT } from '../toolExec'
+import { createToolExecutor, type ToolAsk } from '../toolExec'
 import type { TasksApi } from '../useTasks'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
@@ -679,29 +679,31 @@ async function runToolPhase(
     if (executed.has(s.id)) continue
     executed.add(s.id)
     /**
-     * C2 审批闸门（2026-11-30）：**写与外部逐次确认**（判定在 `toolExec.needsApproval`）。
+     * C2 / C2.2 审批闸门（2026-11-30 / 12-01）：**写与外部逐次确认**。
+     * 判定与执行都在 `toolExec`：`runStep(step, ask)` 自己按注册表判断要不要点头，
+     * 需要时**必定**先 `await ask`（拒绝 / 撤回一律不执行）。这里只负责「怎么问」：
+     * 落 pending、等用户按钮、批准后回 running。**不能跳过问的环节** —— 执行器不给那条路。
+     *
      * 只读工具（`context.read`）照旧自动执行 —— 用户不该为看一眼点五次。
-     *
      * 拒绝**不终止**这一批：拒绝结果照常回灌（与工具失败同一条通道），模型可以换个做法。
-     * 这与 `@@act` 批量「首败即停」是两种语义，别混。
-     *
+     * 这与 `@@act` 批量「首败即停」是两种语义，别混；
      * `@@act` 那条路（`runActs`）不经这里：用户点过「照做」= 整批批准，不二次弹确认。
      */
-    let r: ToolResult
-    if (toolRunner.needsApproval(s.name)) {
+    let askedAborted = false
+    const ask = async (): Promise<boolean> => {
       setToolStepState(idx, s.id, 'pending')
       const ok = await waitApproval(s.id)
-      if (token !== streamToken) break
-      if (aborted) break
-      if (ok) {
-        setToolStepState(idx, s.id, 'running')
-        r = await executeToolStep(s)
-      } else {
-        r = { id: s.id, name: s.name, ok: false, result: null, error: TOOL_DENY_TEXT, truncated: false }
+      // 等答案期间被顶掉 / 按了停止：既不执行，也不补 ToolEnd（收尾统一由 stop 路径结算）
+      if (token !== streamToken || aborted) {
+        askedAborted = true
+        return false
       }
-    } else {
-      r = await executeToolStep(s)
+      if (ok) setToolStepState(idx, s.id, 'running')
+      return ok
     }
+    const r = await executeToolStep(s, ask)
+    if (token !== streamToken) break
+    if (askedAborted) break
     /**
      * `executeToolStep` 现在会 `await`（MCP 调用是一次真 IPC，可能几秒）—— **回来之后
      * 世界可能已经变了**，两种变化要分开处理，混成一条判据会各自错一半：
@@ -770,10 +772,10 @@ function finishToolPhase(idx: number, status: 'failed' | null = null): void {
  *
  * C2.1 起这里只是**委托**：分流（MCP / 本地 / 未知名）、校验闸门、参数快照、截断与人话
  * 失败全在 `toolExec.createToolExecutor` 的唯一路由里 —— 组件不再直调写入口或 MCP 通道。
- * 判定（要不要点头）在 `runToolPhase` 里经 `toolRunner.needsApproval` 先过一遍。
+ * C2.2 起审批也在这条路由里：`runStep(step, ask)` 需要点头时必定先 `await ask`。
  */
-async function executeToolStep(s: ToolStep): Promise<ToolResult> {
-  return toolRunner.runStep(s)
+async function executeToolStep(s: ToolStep, ask: ToolAsk): Promise<ToolResult> {
+  return toolRunner.runStep(s, ask)
 }
 
 async function send(): Promise<void> {
@@ -1042,15 +1044,16 @@ function writeAction(a: AiAction): string | undefined {
 }
 
 /**
- * **唯一执行路由**（C2.1，reviewer I-2）：组件只在这里把「写入口」与「MCP 通道」
- * 交给执行层一次 —— 之后不再有写入口 / MCP 通道的直调（源码守卫钉住）。
- * 判定（要不要点头）与执行都在 `toolExec` 里，组件只剩 `await` 与界面。
+ * **唯一执行路由**（C2.1，reviewer I-2；C2.2 审批成为入口前置条件）：组件只在这里把
+ * 「写入口」与「MCP 通道」交给执行层一次 —— 之后不再有写入口 / MCP 通道的直调。
+ * 判定、审批、执行、结算都在 `toolExec` 里，组件只剩 `await` 与界面。
  */
+const localToolNames = toolSpecs().map((t) => t.name)
 const toolRunner = createToolExecutor({
-  route: (name) => routeToolCall(name, toolSpecs().map((t) => t.name), turnIndex),
+  route: (name) => routeToolCall(name, localToolNames, turnIndex),
   actionCtx,
   apply: writeAction,
-  mcpCall: mcpExec.callTool.bind(mcpExec),
+  mcpCall: mcpExec.callTool,
 })
 
 /** 提议块顶上一句话（按状态变；只有坏行时单独一句 —— 别写成"等你点头"） */
