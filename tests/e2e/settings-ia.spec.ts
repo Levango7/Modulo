@@ -142,6 +142,22 @@ describe.skipIf(skip)('F-10 设置分组（桌面形态）', () => {
     expect(await has(page, '.panel [data-loom-section]')).toBe(true)
     expect(await has(page, '.panel [data-loom-url]')).toBe(true)
 
+    // 能力清单（通用 agent 转型 C1，2026-11-30）：只读列出 13 个内置工具与风险分类 ——
+    // 用户有权知道 AI 能做什么、哪一个是写入；这一块**没有任何开关**（点不动的按钮不摆）
+    expect(await has(page, '.panel [data-tool-registry]')).toBe(true)
+    expect(
+      await page.evaluate(() => document.querySelectorAll('.panel [data-tool-registry-item]').length),
+      '13 个内置工具都要列出来',
+    ).toBe(13)
+    expect(await has(page, '.panel [data-tool-registry-item="context_read"][data-risk="read"]')).toBe(true)
+    expect(await has(page, '.panel [data-tool-registry-item="todo_add"][data-risk="write"]')).toBe(true)
+    expect(
+      await page.evaluate(
+        () => document.querySelectorAll('.panel [data-tool-registry] button, .panel [data-tool-registry] input').length,
+      ),
+      '能力清单是只读的，不该有任何控件',
+    ).toBe(0)
+
     // 关于：版本 + 重播引导
     await clickGroup(page, 'about')
     expect(await has(page, '.panel [data-replay-onboarding]')).toBe(true)

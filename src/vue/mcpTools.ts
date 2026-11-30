@@ -15,6 +15,10 @@
  *    —— 一律 skip 并说人话，宁可少列也不给模型一个会炸的名字。
  * 3. **结果回喂与本地工具同族**：`mcpResultLine` 与 `actionResultLines` / `toolResultText`
  *    同一形状（`名：结果`），界面与回喂复用同一条渲染规则。
+ *
+ * 工具注册表（2026-11-30，C1）：本层产出的动态工具在注册表里的元数据是
+ * `MCP_TOOL_META`（`toolRegistry.ts`：source mcp / executor mcp / risk unknown /
+ * approval always）。那组取值**不进下发形状**，所以这里的输出与引入注册表之前逐字相同。
  */
 
 import type { ToolSpecLite } from './aiActions'

@@ -30,6 +30,7 @@ import type {
   StoredBirthday,
   Todo,
 } from './cardDataTypes'
+import { TOOL_ENTRIES } from './toolRegistry'
 import { actionPrompt, stripActionLines, type ActStep, type AiAction } from './aiActions'
 import { memoryBlock, type MemoryEntry } from './aiMemory'
 import { countdownOf, elapsedOf, habitOf, ledgerEntriesOf, matrixOf, notesOf, stickyOf, todosOf } from './instanceData'
@@ -336,35 +337,14 @@ export const TOOL_STATE_EMPTY: ToolState = { round: 1, steps: [] }
  * 所以这张表就是那套命名的镜像；**查不到不编**，落回「调用工具「xxx」」——
  * 多一种工具时界面上最差也是一句真话。
  */
-const TOOL_LABELS: Record<string, string> = {
-  add_card: '摆一张卡',
-  addCard: '摆一张卡',
-  todo_add: '加一条待办',
-  'todo.add': '加一条待办',
-  ledger_add: '记一笔账',
-  'ledger.add': '记一笔账',
-  sticky_append: '往便签里加一段',
-  'sticky.append': '往便签里加一段',
-  countdown_set: '设一张倒数日',
-  'countdown.set': '设一张倒数日',
-  habit_check: '给习惯卡打卡',
-  'habit.check': '给习惯卡打卡',
-  // 第四十一笔「跨卡批处理」
-  todo_done: '勾掉一条待办',
-  'todo.done': '勾掉一条待办',
-  todo_done_many: '一次勾掉多条待办',
-  'todo.done_many': '一次勾掉多条待办',
-  habit_check_many: '一次给多个习惯打卡',
-  'habit.check_many': '一次给多个习惯打卡',
-  memory_add: '记住一件事',
-  'memory.add': '记住一件事',
-  knowledge_add: '新建一份资料',
-  'knowledge.add': '新建一份资料',
-  skill_add: '存一条技能',
-  'skill.add': '存一条技能',
-  context_read: '看一眼卡片',
-  'context.read': '看一眼卡片',
-}
+const TOOL_LABELS: Record<string, string> = Object.fromEntries(
+  // 2026-11-30（C1）：人话由工具注册表投影 —— wire 名与动作类型两个键都收，
+  // 老调用点（`toolLabel('ledger.add')`）与时间线上的 `ledger_add` 都还能查到。
+  TOOL_ENTRIES.flatMap((e) => [
+    [e.wireName, e.label],
+    [e.actionType, e.label],
+  ]),
+)
 
 /**
  * 工具名 → 人话；**查不到返回 `null`**。

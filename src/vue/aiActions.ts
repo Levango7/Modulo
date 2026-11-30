@@ -22,6 +22,10 @@
  */
 
 import { MEMORY_TEXT_MAX } from './aiMemory'
+import { builtinToolSpecs, TOOL_ENTRIES, type ToolSpecLite } from './toolRegistry'
+
+/** 下发形状的真身在注册表；老调用方继续从本文件 import（类型只此一处定义） */
+export type { ToolSpecLite } from './toolRegistry'
 
 /** 动作行的前缀（行首；前后允许空白与代码围栏的 `` ` ``） */
 export const ACTION_PREFIX = '@@act'
@@ -527,22 +531,13 @@ function parseLine(raw: string, ctx: ActionContext): AiAction | { bad: string } 
   return actionFromObject(o, ctx, raw.trim())
 }
 
-/** 动作类型 → 工具名。约束是 OpenAI 的 `^[a-zA-Z0-9_-]{1,64}$`，所以点换成下划线 */
-const TOOL_NAME_OF: Record<AiAction['type'], string> = {
-  addCard: 'add_card',
-  'todo.add': 'todo_add',
-  'ledger.add': 'ledger_add',
-  'sticky.append': 'sticky_append',
-  'countdown.set': 'countdown_set',
-  'habit.check': 'habit_check',
-  'memory.add': 'memory_add',
-  'context.read': 'context_read',
-  'knowledge.add': 'knowledge_add',
-  'skill.add': 'skill_add',
-  'todo.done': 'todo_done',
-  'todo.done_many': 'todo_done_many',
-  'habit.check_many': 'habit_check_many',
-}
+/**
+ * 动作类型 → 工具名（**由注册表投影**，2026-11-30 C1）。约束是 OpenAI 的
+ * `^[a-zA-Z0-9_-]{1,64}$`，所以点换成下划线；顺序与下发清单同一份（注册表）。
+ */
+const TOOL_NAME_OF = Object.fromEntries(
+  TOOL_ENTRIES.map((e) => [e.actionType as AiAction['type'], e.wireName]),
+) as Record<AiAction['type'], string>
 
 /** 反查表（工具名 → 动作类型）。`actionFromToolCall` 用它，不靠遍历猜 */
 const TYPE_OF_TOOL: Record<string, AiAction['type']> = Object.fromEntries(
@@ -555,148 +550,12 @@ export function toolNameOf(type: AiAction['type']): string {
 }
 
 /**
- * 工具名 → 一句给人看的话。`aiChat.ts` 的 `TOOL_LABELS` 是这张表的镜像，两处都改。
- * 只用于**描述工具**，不参与执行；界面上的"这一步在干什么"走 `TOOL_LABELS`。
- */
-const TOOL_DESC_OF: Record<AiAction['type'], string> = {
-  addCard: '把一张卡摆上版面；moduleId 必须是已装卡片的 id，variant 可选；也可以用 title 按标题定点。',
-  'todo.add': '往待办里加一条；正文最多 200 字；多实例可用 instanceId 定点，也可以用 title 按标题定点。',
-  'ledger.add': '记一笔账；金额用正整数分（12.34 元写成 1234），分类必填、日期写 YYYY-MM-DD，缺省今天；多实例可用 instanceId 定点，也可以用 title 按标题定点。',
-  'sticky.append': '往便签里追加一段（不覆盖原有内容）；正文最多 200 字；多实例可用 instanceId 定点，也可以用 title 按标题定点。',
-  'countdown.set': '设一张倒数日；名字最多 20 字，日期必须写成 YYYY-MM-DD；多实例可用 instanceId 定点，也可以用 title 按标题定点。',
-  'habit.check': '给习惯卡打上今天的卡；多实例用 instanceId 定点，不给就写第一张；也可以用 title 按标题定点。',
-  'memory.add': '记住一件关于用户的事（跨对话有效，用户可在设置里删）；正文最多 200 字。',
-  'knowledge.add': '新建一份资料（只增不改；名字最多 40 字、正文最多 2000 字；资料库里已有同名会被拒收）。',
-  'skill.add': '存一条技能（可复用的提示词模板；只增不改；名字最多 40 字、正文最多 1200 字；已有同名会被拒收）。',
-  'context.read': '只读地看一眼版面清单 / 某张卡 / 一份资料 / 一条技能（moduleId / instanceId / moduleIds / query / docId / skillId / full），不改任何东西；也可以用 title 按标题定点到一张卡。',
-  'todo.done': '勾掉一条待办；不给 id 就勾第一张上的；也可以用 title 按标题定点（要与 id 二选一）。',
-  'todo.done_many': '一次勾掉多条待办：给一组标题（titles，每个一字不差、≤ 8 个）—— 有一个对不上就整条不执行，不猜。',
-  'habit.check_many': '一次给多个习惯打上今天的卡：给一组标题（titles，每个一字不差、≤ 8 个）—— 有一个对不上就整条不执行，不猜。',
-}
-
-/** 这次提供给模型的工具清单（OpenAI `tools[].function` 的本地形状） */
-export interface ToolSpecLite {
-  name: string
-  description: string
-  parameters: Record<string, unknown>
-}
-
-/**
- * 工具清单。**与 `@@act` 白名单是同一份**：加一个动作，这里也要加一行，
- * 否则模型永远调不到它（而文字那条路还能用）—— 两处必须一起动。
+ * 工具清单。**与 `@@act` 白名单是同一份** —— 2026-11-30（C1）起这唯一的一份在
+ * `toolRegistry.ts` 的 `TOOL_ENTRIES`；这里只做投影，wire 名称 / 顺序 / 描述 / schema
+ * 逐字节不变（`tests/vue/fixtures/toolSpecs.golden.json` 钉住）。
  */
 export function toolSpecs(): ToolSpecLite[] {
-  const id = { type: 'string', description: '卡实例 id（多实例时定点到某一实例；从 context.read 的清单里抄）' }
-  const title = { type: 'string', description: '按标题定点（标签从 context.read 的清单里抄，要一字不差；与 id 类参数只能给一个）' }
-  const spec = (type: AiAction['type'], properties: Record<string, unknown>, required: string[] = []): ToolSpecLite => ({
-    name: TOOL_NAME_OF[type],
-    description: TOOL_DESC_OF[type],
-    parameters: { type: 'object', properties, required },
-  })
-  return [
-    spec(
-      'addCard',
-      {
-        title,
-        moduleId: { type: 'string', description: '要摆的卡 id（必须是已装卡片）' },
-        variant: { type: 'string', description: '卡片变体（可选，卡侧不认识就自己兜底）' },
-      },
-      ['moduleId'],
-    ),
-    spec(
-      'todo.add',
-      {
-        text: { type: 'string', description: '待办正文' },
-        instanceId: id,
-        title,
-      },
-      ['text'],
-    ),
-    spec(
-      'ledger.add',
-      {
-        cents: { type: 'integer', description: '金额，正整数分（12.34 元 = 1234）' },
-        category: { type: 'string', description: '分类，最多 20 字' },
-        note: { type: 'string', description: '备注（可选，最多 200 字）' },
-        date: { type: 'string', description: '日期 YYYY-MM-DD（可选，缺省今天）' },
-        instanceId: id,
-        title,
-      },
-      ['cents', 'category'],
-    ),
-    spec(
-      'sticky.append',
-      {
-        text: { type: 'string', description: '要追加的那一段' },
-        instanceId: id,
-        title,
-      },
-      ['text'],
-    ),
-    spec(
-      'countdown.set',
-      {
-        label: { type: 'string', description: '倒数日名字，最多 20 字' },
-        date: { type: 'string', description: '目标日期 YYYY-MM-DD' },
-        instanceId: id,
-        title,
-      },
-      ['label', 'date'],
-    ),
-    // 没有必填字段：打今天的卡不需要参数
-    spec('habit.check', { instanceId: id, title }),
-    spec('memory.add', { text: { type: 'string', description: '要记住的那件事' } }, ['text']),
-    spec(
-      'knowledge.add',
-      {
-        name: { type: 'string', description: '资料名，最多 40 字（与已有资料同名会被拒收）' },
-        text: { type: 'string', description: '资料正文，最多 2000 字' },
-      },
-      ['name', 'text'],
-    ),
-    spec(
-      'skill.add',
-      {
-        name: { type: 'string', description: '技能名，最多 40 字（与已有技能同名会被拒收）' },
-        text: { type: 'string', description: '技能正文（提示词模板），最多 1200 字' },
-      },
-      ['name', 'text'],
-    ),
-    spec('context.read', {
-      moduleId: { type: 'string', description: '看这张卡（可选）' },
-      instanceId: id,
-      query: { type: 'string', description: '按内容找（可选，与读某一张互斥）' },
-      moduleIds: { type: 'array', items: { type: 'string' }, description: '一次看一组卡（最多 5 张）' },
-      docId: { type: 'string', description: '看这一份资料（可选，与读卡 / 搜索互斥；id 从 context.read 的清单抄）' },
-      skillId: { type: 'string', description: '看这一条技能（可选，与读卡 / 搜索互斥；id 从 context.read 的清单抄）' },
-      full: { type: 'boolean', description: '读全卡不截断（要配 moduleId / moduleIds / instanceId / docId / skillId）' },
-      title,
-    }),
-    // 第四十一笔「跨卡批处理」：批量只收 titles（不收 id/title，避免半标题半 id 的歧义面）
-    spec('todo.done', { instanceId: id, title }),
-    spec(
-      'todo.done_many',
-      {
-        titles: {
-          type: 'array',
-          items: { type: 'string' },
-          description: '要勾掉的待办标题（每张一字不差，≤ 8 个；有一个对不上整条不执行，不猜）',
-        },
-      },
-      ['titles'],
-    ),
-    spec(
-      'habit.check_many',
-      {
-        titles: {
-          type: 'array',
-          items: { type: 'string' },
-          description: '要打卡的习惯标题（每张一字不差，≤ 8 个；有一个对不上整条不执行，不猜）',
-        },
-      },
-      ['titles'],
-    ),
-  ]
+  return builtinToolSpecs()
 }
 
 /**
