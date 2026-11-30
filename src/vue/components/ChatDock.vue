@@ -49,7 +49,6 @@ import {
   stripMention,
   summaryText,
   toolResultLine,
-  truncateResult,
   turnsFromHistory,
   type CardChoice,
   type ChatTurn,
@@ -69,7 +68,6 @@ import {
   ACTION_READ_MAX,
   ACTION_SEARCH_MAX,
   ACTION_SEARCH_RADIUS,
-  actionFromToolCall,
   actionLabel,
   actionResultLines,
   actionResultText,
@@ -77,7 +75,6 @@ import {
   isActionResult,
   parseActions,
   runActions,
-  runOneAction,
   timelineRows,
   toolResultText,
   toolSpecs,
@@ -88,12 +85,12 @@ import {
 } from '../aiActions'
 import type { McpApi } from '../useMcp'
 import type { McpExecutionApi } from '../useMcpExecution'
-import { mcpResultLine, mergeToolLists, routeToolCall } from '../mcpTools'
+import { mergeToolLists, routeToolCall } from '../mcpTools'
 import { isDesktop } from '../useShell'
 import { localDay } from '../reminders'
 import { habitOf, stickyOf, todosOf, writeCountdown, writeHabit, writeSticky } from '../instanceData'
 import ChatTimeline from './ChatTimeline.vue'
-import { needsApproval, TOOL_DENY_TEXT } from '../toolExec'
+import { createToolExecutor, TOOL_DENY_TEXT } from '../toolExec'
 import type { TasksApi } from '../useTasks'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
@@ -690,21 +687,20 @@ async function runToolPhase(
      *
      * `@@act` 那条路（`runActs`）不经这里：用户点过「照做」= 整批批准，不二次弹确认。
      */
-    const route = routeToolCall(s.name, toolSpecs().map((t) => t.name), turnIndex)
     let r: ToolResult
-    if (needsApproval(s.name, route)) {
+    if (toolRunner.needsApproval(s.name)) {
       setToolStepState(idx, s.id, 'pending')
       const ok = await waitApproval(s.id)
       if (token !== streamToken) break
       if (aborted) break
       if (ok) {
         setToolStepState(idx, s.id, 'running')
-        r = await executeToolStep(s, route)
+        r = await executeToolStep(s)
       } else {
         r = { id: s.id, name: s.name, ok: false, result: null, error: TOOL_DENY_TEXT, truncated: false }
       }
     } else {
-      r = await executeToolStep(s, route)
+      r = await executeToolStep(s)
     }
     /**
      * `executeToolStep` 现在会 `await`（MCP 调用是一次真 IPC，可能几秒）—— **回来之后
@@ -770,76 +766,14 @@ function finishToolPhase(idx: number, status: 'failed' | null = null): void {
 }
 
 /**
- * 执行一步工具调用 → 一步的结算。**不抛**（异常一律折成 `ok:false`，见不变量 2）。
+ * 执行一步工具调用 → 一步的结算。**不抛**（异常一律折成 `ok:false`）。
  *
- * 两条路（J1 执行半起），判定全在 `routeToolCall` 里：
- * - **MCP**：工具名在这一轮的路由表里 ⇒ `mcpExec.callTool`（真 spawn 子进程说 JSON-RPC）。
- * - **本地 / 未知名**：走 `actionFromToolCall` —— 与 `@@act` 那几条**完全同一套闸门**：
- *   白名单、字段、上限、实例定点。模型换一条路进来，门槛不许跟着变低。
- *   这一支**一个字节都没改**，本笔不碰本地工具的任何语义。
+ * C2.1 起这里只是**委托**：分流（MCP / 本地 / 未知名）、校验闸门、参数快照、截断与人话
+ * 失败全在 `toolExec.createToolExecutor` 的唯一路由里 —— 组件不再直调写入口或 MCP 通道。
+ * 判定（要不要点头）在 `runToolPhase` 里经 `toolRunner.needsApproval` 先过一遍。
  */
-async function executeToolStep(s: ToolStep, route: ReturnType<typeof routeToolCall>): Promise<ToolResult> {
-  if (route.kind === 'mcp') return callMcpStep(s, route.serverId, route.tool)
-  const one = actionFromToolCall(s.name, s.args, actionCtx())
-  if ('bad' in one) {
-    return { id: s.id, name: s.name, ok: false, result: null, error: one.bad, truncated: false }
-  }
-  const run = runOneAction(one, applyAction)
-  if (!run.ok) {
-    return { id: s.id, name: s.name, ok: false, result: null, error: run.error ?? '原因未知', truncated: false }
-  }
-  const cut = truncateResult(run.value ?? '')
-  return { id: s.id, name: s.name, ok: true, result: cut.text || null, error: null, truncated: cut.truncated }
-}
-
-/**
- * 一次 MCP 工具调用 → 时间线的一步结算。
- *
- * **两类失败必须分开**，这是本笔最容易混掉的一处：
- * - **工具跑了但报错**（返回值 `isError` 为真）⇒ `ok:false`，人话行来自 `mcpResultLine`
- *   （`名：失败（原因）`）。用户的下一步动作是去看自己那个 server。
- * - **连都没连上**（`callTool` 抛出：RPC 层失败，或非桌面壳的 `MCP_OFFLINE`）⇒ `ok:false`，
- *   `error` 是异常原文。用户的下一步动作是先把进程 / 桌面壳弄起来。
- * 两句混成一句「失败」的话，用户根本不知道该修哪一头。
- *
- * 成功时**不再**用 `truncateResult` 二次截断：`mcpResultLine` 内部已按 8000 码点截过，
- * 并如实缀了「原文共 N 字 / 服务端已截断 / notice」。两段式截断会让字数对不上，所以这里的
- * `truncated` 恒为 false —— 那件事已经写在文案里了，不必再让回灌补一句。
- */
-async function callMcpStep(s: ToolStep, serverId: string, tool: string): Promise<ToolResult> {
-  const args = snapshotArgs(s.args)
-  try {
-    const r = await mcpExec.callTool(serverId, tool, args)
-    const line = mcpResultLine(s.name, r)
-    if (r.isError) return { id: s.id, name: s.name, ok: false, result: null, error: line, truncated: false }
-    return { id: s.id, name: s.name, ok: true, result: line, error: null, truncated: false }
-  } catch (err) {
-    return { id: s.id, name: s.name, ok: false, result: null, error: String(err), truncated: false }
-  }
-}
-
-/**
- * 模型给的参数 → **一份脱离响应式状态的纯 JSON 快照**。
- *
- * 两个理由，都不是洁癖：
- * 1. `s.args` 是从 `turns`（深响应式）里取出来的，读到手就是一个 **Proxy**。跨 IPC 传 Proxy
- *    是可复制性最差的东西 —— 结构化克隆会直接抛 `DataCloneError`，而桩里它会被安静地
- *    序列化成 `{}`（更难发现）。参数本身是 Rust 侧 `toolStart` 解析出来的 JSON，一定 JSON 安全，
- *    所以一次 JSON 往返既是最窄的深拷贝，也是最窄的清洗。
- * 2. `callTool` 是**异步**的：发出去那一刻的入参就是它了。拿一份快照，才不会出现
- *    "IPC 在路上，而这次对话的状态已经变了"这种中间态。
- *
- * 形状不对（不是对象 / 类型不可序列化）一律按「没给参数」处理 —— Rust 侧是 `Option<Value>`，
- * 给 `{}` 与不给等价。
- */
-function snapshotArgs(raw: unknown): Record<string, unknown> {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
-  try {
-    const copy: unknown = JSON.parse(JSON.stringify(raw))
-    return copy && typeof copy === 'object' && !Array.isArray(copy) ? (copy as Record<string, unknown>) : {}
-  } catch {
-    return {}
-  }
+async function executeToolStep(s: ToolStep): Promise<ToolResult> {
+  return toolRunner.runStep(s)
 }
 
 async function send(): Promise<void> {
@@ -1041,7 +975,7 @@ function actionCtx(): ActionContext {
  * 失败一律 `throw`（不返回错误值）：调用方是 `runActions` / `runOneAction`，
  * 它俩把异常转成 `ok:false` 并继续/中止，那是它们的事。
  */
-function applyAction(a: AiAction): string | undefined {
+function writeAction(a: AiAction): string | undefined {
   // 多实例定点：instanceId 先解析成板上那个 item 的 (module, instance)，找不到就如实报错
   const instId = 'instanceId' in a ? a.instanceId : undefined
   const inst = instId ? store.doc.value.items.find((it) => it.id === instId) : undefined
@@ -1070,7 +1004,7 @@ function applyAction(a: AiAction): string | undefined {
     if (open) cardDataApi.toggleTodo(open.id, mId, instId)
   } else if (a.type === 'todo.done_many' || a.type === 'habit.check_many') {
     // 批量：titles 已在纯层折成 instanceIds（标题对不上的整条都被拒了，到这里每条都有效）。
-    // id 可能是实例 id 也可能是模块 id（单实例折叠的产物）—— 逐条解，与 applyAction 头部同口径。
+    // id 可能是实例 id 也可能是模块 id（单实例折叠的产物）—— 逐条解，与写入口头部同口径。
     const today = localDay(new Date())
     for (const cardId of a.instanceIds) {
       const it = store.doc.value.items.find((x) => x.id === cardId)
@@ -1107,6 +1041,18 @@ function applyAction(a: AiAction): string | undefined {
   return undefined
 }
 
+/**
+ * **唯一执行路由**（C2.1，reviewer I-2）：组件只在这里把「写入口」与「MCP 通道」
+ * 交给执行层一次 —— 之后不再有写入口 / MCP 通道的直调（源码守卫钉住）。
+ * 判定（要不要点头）与执行都在 `toolExec` 里，组件只剩 `await` 与界面。
+ */
+const toolRunner = createToolExecutor({
+  route: (name) => routeToolCall(name, toolSpecs().map((t) => t.name), turnIndex),
+  actionCtx,
+  apply: writeAction,
+  mcpCall: mcpExec.callTool.bind(mcpExec),
+})
+
 /** 提议块顶上一句话（按状态变；只有坏行时单独一句 —— 别写成"等你点头"） */
 function actsHead(t: Turn): string {
   if (!t.actions?.length) {
@@ -1119,13 +1065,13 @@ function actsHead(t: Turn): string {
 }
 
 /**
- * 「照做」：顺次执行（首败即停），全部走 `applyAction` —— `store.add` 进版面历史、
+ * 「照做」：顺次执行（首败即停），全部走唯一执行路由的写入口 —— `store.add` 进版面历史、
  * `cardData` 的写进内容历史 ⇒ **Ctrl+Z 撤得掉**。往哪写在那里，"能不能做"在纯层。
  */
 function runActs(i: number): void {
   const t = turns.value[i]
   if (!t?.actions?.length || t.actionsState !== 'pending') return
-  const r = runActions(t.actions, applyAction)
+  const r = runActions(t.actions, toolRunner.apply)
   const note = r.ok
     ? '做完了 —— Ctrl+Z 可以撤销'
     : r.done > 0

@@ -1,7 +1,16 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { approvalFor, needsApproval, TOOL_DENY_TEXT, type ToolRouteLike } from '../../src/vue/toolExec'
+import {
+  approvalFor,
+  createToolExecutor,
+  needsApproval,
+  snapshotArgs,
+  TOOL_DENY_TEXT,
+  type ToolRouteLike,
+} from '../../src/vue/toolExec'
+import type { ActionContext, AiAction } from '../../src/vue/aiActions'
+import type { McpCallResult } from '../../src/vue/mcpTools'
 import { MCP_TOOL_META, TOOL_ENTRIES } from '../../src/vue/toolRegistry'
 
 /**
@@ -72,18 +81,24 @@ describe('拒绝文案', () => {
   })
 })
 
-describe('组件侧：闸门真的接在执行之前（源码守卫）', () => {
+describe('组件侧：闸门与执行都收在 toolExec（源码守卫）', () => {
   const DOCK = readFileSync(resolve(__dirname, '../../src/vue/components/ChatDock.vue'), 'utf8')
 
-  it('needsApproval 恰好调用一处、且只传两个参数（多一个参数就是给闸门开后门）', () => {
-    // C2 复审 M-2：钉**精确形状**，不是"文件里出现过"。改参 / 加 bypass / 挪走都会红。
-    const calls = DOCK.match(/needsApproval\([^)]*\)/g) ?? []
-    expect(calls).toEqual(['needsApproval(s.name, route)'])
+  it('C2.1：执行器**恰好装配一处**（`createToolExecutor(` 只出现一次）', () => {
+    const hits = DOCK.match(/createToolExecutor\(/g) ?? []
+    expect(hits).toHaveLength(1)
   })
 
-  it('执行调用在闸门之后（顺序判据：先判后跑，不许先跑再判）', () => {
-    const gate = DOCK.indexOf('needsApproval(s.name, route)')
-    const exec = DOCK.indexOf('await executeToolStep(s, route)')
+  it('C2.1：组件里不再直调写入口 / MCP 通道 / 校验器（都搬进 toolExec）', () => {
+    for (const gone of ['applyAction(', 'mcpExec.callTool(', 'runOneAction(', 'actionFromToolCall(', 'mcpResultLine(', 'snapshotArgs']) {
+      expect(DOCK, `组件不该再出现 ${gone}`).not.toContain(gone)
+    }
+  })
+
+  it('闸门在组件里经执行器走（不是裸函数），且执行调用在闸门之后', () => {
+    expect(DOCK).toContain('toolRunner.needsApproval(')
+    const gate = DOCK.indexOf('toolRunner.needsApproval(')
+    const exec = DOCK.indexOf('await executeToolStep(s)')
     expect(gate, '闸门要在 runToolPhase 里').toBeGreaterThan(-1)
     expect(exec, '执行调用要在闸门之后').toBeGreaterThan(gate)
   })
@@ -95,5 +110,136 @@ describe('组件侧：闸门真的接在执行之前（源码守卫）', () => {
   it('等待审批的状态用 pending，且在等之前落、批准之后回 running', () => {
     expect(DOCK, '等之前把这一步落到 pending').toMatch(/setToolStepState\(idx, s\.id, 'pending'\)/)
     expect(DOCK, '批准之后回到 running 再执行').toMatch(/setToolStepState\(idx, s\.id, 'running'\)/)
+  })
+})
+
+describe('唯一执行路由（C2.1）：判定 → 执行 → 结算都在这一层', () => {
+  type Apply = (a: AiAction) => string | void | undefined
+  const step = (name: string, args: unknown = { text: '买牛奶' }) => ({ id: 'c1', name, args })
+  const MCP_ECHO = async () => ({ text: '回声：你好', isError: false, truncated: false })
+
+  function makeRunner(over: {
+    route?: ToolRouteLike
+    apply?: Apply
+    mcp?: (serverId: string, tool: string, args: Record<string, unknown>) => Promise<McpCallResult>
+  } = {}) {
+    const applied: AiAction[] = []
+    const runner = createToolExecutor({
+      route: () => over.route ?? { kind: 'local' },
+      actionCtx: () => ({}) as ActionContext,
+      apply: (a) => {
+        applied.push(a)
+        return (over.apply ?? (() => '已加：买牛奶'))(a)
+      },
+      mcpCall: over.mcp ?? MCP_ECHO,
+    })
+    return { runner, applied }
+  }
+
+  it('本地：走同一道校验闸门 + 写入口，结果截断后回填', async () => {
+    const { runner, applied } = makeRunner()
+    const r = await runner.runStep(step('todo_add'))
+    expect(r).toMatchObject({ id: 'c1', name: 'todo_add', ok: true, error: null })
+    expect(r.result).toContain('已加：买牛奶')
+    expect(applied).toHaveLength(1)
+    expect(applied[0]).toMatchObject({ type: 'todo.add', text: '买牛奶' })
+  })
+
+  it('本地：校验不过（未知工具）⇒ 人话失败，**写入口一次都不调**', async () => {
+    const { runner, applied } = makeRunner()
+    const r = await runner.runStep(step('nope'))
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('没有提供')
+    expect(applied).toHaveLength(0)
+  })
+
+  it('本地：写入口抛错 ⇒ 折成失败（不冒出异常）', async () => {
+    const { runner } = makeRunner({
+      apply: () => {
+        throw new Error('版面上没有这张卡')
+      },
+    })
+    const r = await runner.runStep(step('todo_add'))
+    expect(r).toMatchObject({ ok: false })
+    expect(r.error).toContain('版面上没有这张卡')
+  })
+
+  it('本地：写入口不返回文案（void）⇒ 成功行但没有结果文本', async () => {
+    const { runner } = makeRunner({ apply: () => undefined })
+    const r = await runner.runStep(step('todo_add'))
+    expect(r).toMatchObject({ ok: true, result: null, error: null, truncated: false })
+  })
+
+  it('MCP：参数先做纯 JSON 快照（不是 Proxy），成功走 mcpResultLine 的同一句话', async () => {
+    let seen: Record<string, unknown> | null = null
+    const { runner } = makeRunner({
+      route: { kind: 'mcp', serverId: 's1', tool: 'echo' },
+      mcp: async (_s, _t, args) => {
+        seen = args
+        return { text: '回声：你好', isError: false, truncated: false }
+      },
+    })
+    const args = { text: '在途调用' }
+    const r = await runner.runStep(step('echo', args))
+    expect(r).toMatchObject({ ok: true, error: null })
+    expect(r.result).toContain('回声：你好')
+    expect(seen).toEqual({ text: '在途调用' })
+    // 快照与入参不是同一个对象（模型对象后续怎么变都不影响已发出的这次调用）
+    expect(seen).not.toBe(args)
+  })
+
+  it('MCP：工具自己报错（isError）⇒ 失败行是「名：失败（原因）」', async () => {
+    const { runner } = makeRunner({
+      route: { kind: 'mcp', serverId: 's1', tool: 'echo' },
+      mcp: async () => ({ text: 'boom', isError: true, truncated: false }),
+    })
+    const r = await runner.runStep(step('echo'))
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('失败')
+    expect(r.error).toContain('boom')
+  })
+
+  it('MCP：连不上（抛）⇒ 失败行是异常原文（与工具报错不是同一句）', async () => {
+    const { runner } = makeRunner({
+      route: { kind: 'mcp', serverId: 's1', tool: 'echo' },
+      mcp: async () => {
+        throw new Error('MCP_OFFLINE')
+      },
+    })
+    const r = await runner.runStep(step('echo'))
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('MCP_OFFLINE')
+  })
+
+  it('needsApproval 按路由判定（本地读自动 / 本地写与 MCP 要点）', () => {
+    expect(makeRunner({ route: { kind: 'local' } }).runner.needsApproval('context_read')).toBe(false)
+    expect(makeRunner({ route: { kind: 'local' } }).runner.needsApproval('todo_add')).toBe(true)
+    expect(makeRunner({ route: { kind: 'mcp', serverId: 's', tool: 't' } }).runner.needsApproval('echo')).toBe(true)
+  })
+
+  it('apply 原样转交（@@act 批处理走同一写入口，首败即停由 runActions 保证）', () => {
+    const apply = () => 'ok'
+    const runner = createToolExecutor({
+      route: () => ({ kind: 'local' }),
+      actionCtx: () => ({}) as ActionContext,
+      apply,
+      mcpCall: MCP_ECHO,
+    })
+    expect(runner.apply).toBe(apply)
+  })
+
+  it('snapshotArgs：非对象 / 循环引用 / 序列化后不是对象一律 {}；嵌套对象是深拷贝', () => {
+    expect(snapshotArgs(null)).toEqual({})
+    expect(snapshotArgs('文本')).toEqual({})
+    expect(snapshotArgs([1, 2])).toEqual({})
+    // JSON 往返后是字符串（不是对象）—— 不在早期 guard 里，走的是"解析完再判一次"那条
+    expect(snapshotArgs(new Date(0))).toEqual({})
+    const circular: Record<string, unknown> = {}
+    circular.self = circular
+    expect(snapshotArgs(circular)).toEqual({})
+    const src = { a: { b: 1 } }
+    const snap = snapshotArgs(src)
+    src.a.b = 2
+    expect(snap).toEqual({ a: { b: 1 } })
   })
 })

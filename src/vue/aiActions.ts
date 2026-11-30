@@ -738,12 +738,14 @@ export function toolResultText(lines: readonly string[]): string {
   ].join('\n')
 }
 
-/** 单步执行的结果（`ok:false` 时 `error` 一定非空） */
-export interface OneAction {
-  ok: boolean
-  value?: string
-  error?: string
-}
+/**
+ * 单步执行的结果（判别联合，2026-11-30 C2.1）：失败**必有** `error`、成功**不背** `error`。
+ * 写成联合而不是三个可选字段，是为了让调用方读 `error` 前必须过 `!ok` —— 可选字段曾逼出
+ * `run.error ?? '原因未知'` 这种永远走不到的兜底分支（分支覆盖率把这类死防御当缺口）。
+ */
+export type OneAction =
+  | { ok: true; value?: string }
+  | { ok: false; error: string }
 
 /**
  * 执行一步。**不抛** —— 异常在这里转成 `ok:false`，调用方据此继续或中止。
