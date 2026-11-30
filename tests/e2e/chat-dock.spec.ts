@@ -279,6 +279,18 @@ async function gotoCron(page: Page): Promise<void> {
   await page.waitForSelector('[data-cron-page]', { timeout: 15000 })
 }
 
+/** C3：读任务账本（桌面 stub 的落地点）—— 状态机断言从这里看，比看 DOM 唯一 */
+async function taskLedger(page: Page): Promise<{ id: string; status: string; runs: unknown[] }[]> {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? ''
+    try {
+      return (JSON.parse(raw).tasks ?? []) as { id: string; status: string; runs: unknown[] }[]
+    } catch {
+      return []
+    }
+  })
+}
+
 /** C3（2026-11-30）：任务真实页 —— 侧栏点进去，等宿主挂上 */
 async function gotoTasks(page: Page): Promise<void> {
   await page.waitForSelector('[data-page="tasks"]', { timeout: 15000 })
@@ -516,6 +528,10 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(bubbles.join('')).toContain('加好了。')
     // 工具结果渲染成小条，不是用户气泡 —— 用户没说过这句话
     expect(await exists(page, '[data-chat-tool-note]')).toBe(true)
+    // C3（reviewer I-5）：工具续轮**不重复建任务** —— 一条消息仍然只有一条任务，且已结算
+    const led = await taskLedger(page)
+    expect(led, '续轮不建第二条任务').toHaveLength(1)
+    expect(led[0]!.status).toBe('done')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -606,6 +622,8 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
       () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0),
     )
     expect(n, '停止后不再回灌续跑').toBe(1)
+    // C3（reviewer I-5）：按停止 ⇒ 任务记「已停止」，不能留在运行中
+    expect((await taskLedger(page))[0]!.status).toBe('cancelled')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 
@@ -662,6 +680,16 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 
+  it('任务页（C3.1）：网页版如实说明这里不会有任务 —— 不指向不存在的入口', async () => {
+    const errs: string[] = []
+    const page = await open({ desktop: false }, errs)
+    await gotoTasks(page)
+    expect(await exists(page, '[data-task-web-note]'), '网页版有诚实说明').toBe(true)
+    expect(await text(page, '[data-task-web-note]')).toContain('桌面版')
+    expect(await exists(page, '[data-task-empty]'), '不摆「开一段对话」这种网页版走不到的引导').toBe(false)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 45_000)
+
   it('任务页（C3）：没有任务时如实说没有 —— 不摆假列表、也不撒谎说「全部运行都在这里」', async () => {
     const errs: string[] = []
     const page = await open({}, errs)
@@ -697,6 +725,10 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     // 上限提示：说清"到上限了、做过的都留着" —— 静默停下会让用户以为模型自己决定不干了
     await page.waitForSelector('[data-chat-notice]', { timeout: 30000 })
     expect(await text(page, '[data-chat-notice]')).toContain('上限')
+    // C3.1（reviewer C-1）：轮次用尽这条**正常终止**路径也必须结算任务 —— 不能留在运行中
+    const limited = await taskLedger(page)
+    expect(limited).toHaveLength(1)
+    expect(limited[0]!.status, '轮次用尽 = 这次委托没走到收尾 ⇒ failed').toBe('failed')
     // 工具行全结了（没有永远转的）
     await page.waitForFunction(
       () => Array.from(document.querySelectorAll('[data-tool-step]')).every((el) => el.getAttribute('data-tool-step') !== 'running'),

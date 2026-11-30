@@ -153,6 +153,28 @@ export function newTask(goal: string, id: string, at: number): Task {
   }
 }
 
+/**
+ * 同一条任务里**再跑一次**（同一会话的后续消息）：追加一次 run、状态回 `running`。
+ *
+ * 这是「1 条任务 = 1 个主会话 + N 次 runs」的落地点（reviewer I-3）：不追加 run 的话，
+ * 任务一旦终态，后续消息里的 stop / error 全是 no-op —— 页面会一直显示「完成」。
+ */
+export function startRun(tasks: readonly Task[], id: string, at: number): Task[] {
+  return tasks.map((t) => {
+    if (t.id !== id) return t
+    const runs = [
+      ...t.runs,
+      { conversationId: t.conversationId, startedAt: at, endedAt: null, status: 'running' as const },
+    ].slice(-TASK_RUNS_MAX)
+    return { ...t, runs, status: 'running', updatedAt: at }
+  })
+}
+
+/** 排序 + 封顶的不变量（每次变更后都过一遍：页面读的是内存里的这一份） */
+export function normalizeTasks(tasks: readonly Task[]): Task[] {
+  return [...tasks].sort(byRecent).slice(0, TASKS_MAX)
+}
+
 /** 回填会话 id：任务与它最近一次「还没挂上会话」的 run 一起写 */
 export function attachConversation(tasks: readonly Task[], id: string, conversationId: string, at: number): Task[] {
   return tasks.map((t) => {

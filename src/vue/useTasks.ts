@@ -11,10 +11,12 @@ import {
   attachConversation,
   findTaskByConversation,
   newTask,
+  normalizeTasks,
   parseTasksDoc,
   removeTask,
   serializeTasks,
   settleTask,
+  startRun,
   TASKS_DOC_KEY,
   type Task,
   type TaskEndStatus,
@@ -30,6 +32,8 @@ export interface TasksApi {
   settle(id: string, status: TaskEndStatus): void
   /** 按会话 id 反查任务（「这条会话属于哪条任务」） */
   findByConversation(conversationId: string): Task | undefined
+  /** 同一会话的后续消息：追加一次运行、状态回 running（C3.1，reviewer I-3） */
+  reopen(id: string): void
   /** 两步删除的第二下 */
   remove(id: string): void
 }
@@ -41,16 +45,22 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
   /**
    * **上次运行留下的 `running` 一律收为「已停止」**（C3）：流只活在内存里，这次启动时
    * 不可能还有一轮在跑 —— 留着它只会让任务页永远显示「运行中」（对用户撒谎）。
-   * 只在前端这里收，不改写历史；真要有节点权威时，这一条让位给节点状态。
+   * 只在前端这里收，不改写历史；**带节点归属的（`owner` / `externalRunId`）跳过** ——
+   * 那种任务的权威在节点，前端不该替它下结论（reviewer M-13）。
    */
   let stale = false
   for (const t of list) {
-    if (t.status !== 'running') continue
+    if (t.status !== 'running' || t.owner || t.externalRunId) continue
     list = settleTask(list, t.id, 'cancelled', stamp())
     stale = true
   }
-  const tasks = ref<Task[]>(list)
+  const tasks = ref<Task[]>(normalizeTasks(list))
   const save = (): void => storage.set(TASKS_DOC_KEY, serializeTasks(tasks.value))
+  /** 每次变更后都过一遍「排序 + 封顶」—— 页面读的内存这一份必须与盘上同口径（reviewer M-10） */
+  const commit = (next: Task[]): void => {
+    tasks.value = normalizeTasks(next)
+    save()
+  }
   if (stale) save()
   let seq = 0
 
@@ -58,27 +68,26 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     tasks,
     start(goal) {
       const at = stamp()
-      // 同毫秒内连建两条也不会撞 id（seq 兜底）
-      const id = `t${at.toString(36)}${(seq++).toString(36)}`
+      // 秒级时间戳 + 自增序 + 随机后缀：同秒内连建两条不会撞，两个实例同秒也不会撞
+      const id = `t${at.toString(36)}${(seq++).toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
       const t = newTask(goal, id, at)
-      tasks.value = [t, ...tasks.value]
-      save()
+      commit([t, ...tasks.value])
       return t
     },
     attachRun(id, conversationId) {
-      tasks.value = attachConversation(tasks.value, id, conversationId, stamp())
-      save()
+      commit(attachConversation(tasks.value, id, conversationId, stamp()))
     },
     settle(id, status) {
-      tasks.value = settleTask(tasks.value, id, status, stamp())
-      save()
+      commit(settleTask(tasks.value, id, status, stamp()))
+    },
+    reopen(id) {
+      commit(startRun(tasks.value, id, stamp()))
     },
     findByConversation(conversationId) {
       return findTaskByConversation(tasks.value, conversationId)
     },
     remove(id) {
-      tasks.value = removeTask(tasks.value, id)
-      save()
+      commit(removeTask(tasks.value, id))
     },
   }
 }

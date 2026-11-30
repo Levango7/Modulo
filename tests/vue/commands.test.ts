@@ -308,12 +308,14 @@ describe('命令层：补上棘轮咬出来的缺口', () => {
     expect(at(wb, 'view.workbench').enabled, '已经在工作台').toBe(false)
     expect(at(wb, 'view.edit').enabled, '工作台可以进编辑').toBe(true)
 
-    const tasks = ctx({ activePage: ref<PageId>('tasks') })
-    expect(at(tasks, 'view.workbench').enabled, '占位页上「切到工作台」必须可用（否则面板在说谎）').toBe(true)
-    expect(at(tasks, 'view.edit').enabled, '占位页上没有版面可编辑').toBe(false)
-    expect(at(tasks, 'view.edit').reason, '不可用必须给诚实的原因').toBe('这一页没有版面可编辑')
+    // 示例用 Agent：它是**剩下的**占位页之一（tasks 自 C3 起是真实页，但判据对任何
+    // 非画布页都该成立 —— 下面那条全表用例逐个覆盖）
+    const placeholder = ctx({ activePage: ref<PageId>('agent') })
+    expect(at(placeholder, 'view.workbench').enabled, '占位页上「切到工作台」必须可用（否则面板在说谎）').toBe(true)
+    expect(at(placeholder, 'view.edit').enabled, '占位页上没有版面可编辑').toBe(false)
+    expect(at(placeholder, 'view.edit').reason, '不可用必须给诚实的原因').toBe('这一页没有版面可编辑')
 
-    const bus = createCommandBus(tasks)
+    const bus = createCommandBus(placeholder)
     const r = bus.dispatch('view.edit')
     expect(r.ok).toBe(false)
     if (!r.ok) {
@@ -325,7 +327,8 @@ describe('命令层：补上棘轮咬出来的缺口', () => {
   /**
    * 视觉刀 2b 补针（verifier 终裁 Minor 第 4 条，2026-11-29）：
    * 「切到布局编辑」在**知识库这种真实页**上的行为此前没有钉住 ——
-   * 既有断言只断占位页 'tasks'。知识库迁成真实页后，它不再算占位页，
+   * 既有断言只断占位页（当时用的是 'tasks'；C3 起 tasks 也成了真实页，示例改为 'agent'）。
+   * 知识库迁成真实页后，它不再算占位页，
    * 于是判据若从「这一页有没有画布」退回「是不是占位页」，
    * **全部既有单测与 E2E 仍全绿**，而知识库页会重新出现可点的「切到布局编辑」。
    *
@@ -333,7 +336,7 @@ describe('命令层：补上棘轮咬出来的缺口', () => {
    * **改回刀 2b 之前的写法** —— `when` / `why` 里把 `!isCanvasPage(c.activePage.value)`
    * 换回 `isPlaceholderPage(c.activePage.value)`（即 `git show 9acae8b^:src/vue/commands.ts`
    * 那一行），实跑结果 = **本用例与下面那条 knowledge 专项转红**（knowledge 判成可编辑），
-   * 本文件里其余 53 条单测（含只断占位页 'tasks' 的那条）与 `tests/e2e/appshell.spec.ts`
+   * 本文件里其余单测（含只断占位页 'tasks' 的那条；当时 tasks 还是占位页）与 `tests/e2e/appshell.spec.ts`
    * 里其余 18 条 E2E 全绿 ⇒ 缺口确实只有这两条判据能看见，现已钉住。
    *
    * 注意：**不是**把 `isCanvasPage` 这个 token 换成 `isPlaceholderPage`（那会变成
