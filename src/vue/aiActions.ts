@@ -569,8 +569,10 @@ export function actionFromToolCall(
   args: unknown,
   ctx: ActionContext,
 ): AiAction | { bad: string } {
-  const type = TYPE_OF_TOOL[name]
-  if (!type) return { bad: `模型调了一个这次没有提供的工具「${clip(name, 24)}」` }
+  // C2 安全复审 M-6：工具名来自模型，是不可信字符串 —— 查表不许走原型链
+  // （`TYPE_OF_TOOL['constructor']` 会命中原型上的函数，`if (!type)` 挡不住）。
+  const type = Object.hasOwn(TYPE_OF_TOOL, name) ? TYPE_OF_TOOL[name] : undefined
+  if (typeof type !== 'string') return { bad: `模型调了一个这次没有提供的工具「${clip(name, 24)}」` }
   if (!isRec(args)) return { bad: `工具「${clip(name, 24)}」的参数不是一个对象` }
   return actionFromObject({ ...args, type }, ctx)
 }
@@ -730,7 +732,7 @@ export function isActionResult(content: string): boolean {
  */
 export function toolResultText(lines: readonly string[]): string {
   return [
-    `${ACTION_RESULT_MARK}你刚才调用的工具已经执行完了：`,
+    `${ACTION_RESULT_MARK}已处理完，结果如下：`,
     ...lines.map((l) => `- ${l}`),
     '如果还要继续调用工具，照常调用（不要重复已经做过的）；都完成了就用一两句话收尾。',
   ].join('\n')

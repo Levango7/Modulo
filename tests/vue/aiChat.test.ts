@@ -29,6 +29,8 @@ import {
   THINKING_LEVELS,
   thinkingLabel,
   TOOL_DETAIL_MAX,
+  toolArgsHint,
+  ARGS_HINT_MAX,
   toolLabel,
   TOOL_RESULT_MAX,
   toolResultLine,
@@ -284,6 +286,9 @@ describe('工具时间线（toolStart / toolEnd / round 的归并点）', () => 
     expect(toolLabel('')).toBe('调用工具「（没写名字）」')
     // 下划线与点号两种写法都认（P1b 从动作白名单生成工具名时两种都可能出现）
     expect(toolLabel('ledger.add')).toBe('记一笔账')
+    // C2 复审 M-6：原型链上的名字不许被人话表命中（名字是模型可控字符串）
+    expect(toolLabel('constructor')).toBe('调用工具「constructor」')
+    expect(toolLabel('__proto__')).toBe('调用工具「__proto__」')
   })
 
   it('round：先记下轮次，其后的步骤挂在它下面；缺省就是第 1 轮', () => {
@@ -333,6 +338,20 @@ describe('工具时间线（toolStart / toolEnd / round 的归并点）', () => 
     expect(settled.steps[0]).toBe(mixed.steps[0])
   })
 
+  it('settleToolSteps：C2 的 pending（等你允许）也结掉，且不冒充「跑过没结果」', () => {
+    const wait: ToolState = {
+      round: 1,
+      steps: [{ id: 'w1', name: 'todo_add', label: '加一条待办', round: 1, step: 'pending', result: null, error: null, args: {} }],
+    }
+    const out = settleToolSteps(wait)
+    expect(out.steps[0]).toMatchObject({ step: 'fail', error: '没等到你的允许，这一步没执行' })
+    // 行上已经有原因就留着（重挂后补进来的状态不覆盖）
+    const kept: ToolState = { round: 1, steps: [{ ...wait.steps[0], error: '之前记下的' }] }
+    expect(settleToolSteps(kept).steps[0].error).toBe('之前记下的')
+    // 已经结完的 pending 不再产生新引用（幂等）
+    expect(settleToolSteps(out)).toBe(out)
+  })
+
   it('toolRows：失败给原因、成功给结果、空值给 null；超长截到 80 字加省略号', () => {
     let st = applyToolEvent(undefined, { t: 'toolStart', id: 'c1', name: 'todo_add', args: {} })
     st = applyToolEvent(st, { t: 'toolEnd', id: 'c1', ok: true, result: '已加：交周报', error: null })
@@ -354,6 +373,26 @@ describe('工具时间线（toolStart / toolEnd / round 的归并点）', () => 
     blank = applyToolEvent(blank, { t: 'toolEnd', id: 'c4', ok: true, result: '   ', error: null })
     expect(toolRows(blank)[0].detail).toBeNull()
     expect(toolRows(undefined)).toEqual([])
+  })
+
+  it('toolArgsHint：审批行看得见要写什么（三个标量 / 超长截断 / 疑似密钥打码）', () => {
+    expect(toolArgsHint({ text: '买牛奶', instanceId: 'sticky-2' })).toBe('text=买牛奶；instanceId=sticky-2')
+    // 第 4 个字段不进摘要（一行放不下，取前三个）
+    expect(toolArgsHint({ a: 1, b: 2, c: 3, d: 4 })).toBe('a=1；b=2；c=3')
+    // 超长按码点截到 ARGS_HINT_MAX 加省略号
+    const long = toolArgsHint({ text: 'x'.repeat(200) })
+    expect(Array.from(long ?? '')).toHaveLength(ARGS_HINT_MAX + 1)
+    expect(long?.endsWith('…')).toBe(true)
+    // 疑似密钥的键只显示打码（工具参数里不该有一眼可读的凭据）
+    expect(toolArgsHint({ apiKey: 'sk-123', query: 'q' })).toBe('apiKey=（已隐藏）；query=q')
+    // 数组用「、」连接；对象不递归（只显示"（对象）"，不把整份文档倒到审批行）
+    expect(toolArgsHint({ titles: ['甲', '乙'] })).toBe('titles=甲、乙')
+    expect(toolArgsHint({ payload: { deep: 1 } })).toBe('payload=（对象）')
+    // 没有可读参数：不画
+    expect(toolArgsHint(null)).toBeNull()
+    expect(toolArgsHint([1, 2])).toBeNull()
+    expect(toolArgsHint({})).toBeNull()
+    expect(toolArgsHint({ n: null })).toBeNull()
   })
 
   it('toolStart 的参数留在状态里 —— 执行发生在流结束之后，那时已经拿不到那一帧了', () => {

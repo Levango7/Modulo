@@ -93,6 +93,7 @@ import { isDesktop } from '../useShell'
 import { localDay } from '../reminders'
 import { habitOf, stickyOf, todosOf, writeCountdown, writeHabit, writeSticky } from '../instanceData'
 import ChatTimeline from './ChatTimeline.vue'
+import { needsApproval, TOOL_DENY_TEXT } from '../toolExec'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
 
@@ -147,6 +148,53 @@ const stoppable = ref(false)
 const notice = ref<string | null>(null)
 /** 每次发送/新对话自增：上一轮的迟到帧按 token 丢弃，不会写进新会话 */
 let streamToken = 0
+
+/**
+ * C2 审批：挂起中的等待者（工具步骤 id → resolve）。
+ *
+ * 为什么必须有它：原生 tool-calling 的写工具要等用户点「允许」，那是一个 `await`；
+ * 用户此时可以按停止、可以新开对话、可以切会话、组件也可以卸载 —— 这些都会让
+ * **这一轮作废**，而作废的那一轮里那个 await 还在挂着。不主动收尾，`busy` 永远是 true，
+ * 界面就出现「在转但没人干活」。所以 `bumpToken()` 里统一按「拒绝」清空。
+ */
+const approvalWaiters = new Map<string, (ok: boolean) => void>()
+
+/** 挂着的审批一律按「拒绝」收尾（token 前移 / 停止 / 卸载共用） */
+function flushApprovals(): void {
+  for (const fn of approvalWaiters.values()) fn(false)
+  approvalWaiters.clear()
+}
+
+/** 作废旧的这一轮：token 前移 + 清挂起的审批（顺序不能反 —— 先清再前移也行，但不许只前移） */
+function bumpToken(): number {
+  flushApprovals()
+  return ++streamToken
+}
+
+/** 等用户点「允许 / 拒绝」。resolve 的时机只有两处：用户点了，或者这一轮被作废（`flushApprovals`）。 */
+function waitApproval(id: string): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    approvalWaiters.set(id, resolve)
+  })
+}
+
+/** 时间线上的「允许 / 拒绝」按钮走这里（`ChatTimeline` 的 `tool-allow` / `tool-deny`） */
+function resolveToolApproval(id: string, ok: boolean): void {
+  const fn = approvalWaiters.get(id)
+  if (!fn) return
+  approvalWaiters.delete(id)
+  fn(ok)
+}
+
+/** 把某一步的时间线状态改掉（审批前先落 `pending`，批准后回 `running`） */
+function setToolStepState(idx: number, id: string, step: ActStep): void {
+  const cur = turns.value[idx]
+  if (!cur?.tools) return
+  turns.value[idx] = {
+    ...cur,
+    tools: { ...cur.tools, steps: cur.tools.steps.map((x) => (x.id === id ? { ...x, step } : x)) },
+  }
+}
 /**
  * 用户按了「停止」。F4c-1 起工具是在**流结束之后**才执行的，那时 `ai_chat_cancel`
  * 已经没有在跑的请求可取消 —— 光靠它拦不住执行与续跑，所以单独记一个标志。
@@ -245,7 +293,7 @@ watch(sessions.lastLoaded, (v) => {
   turns.value = turnsFromHistory(v.messages)
   chips.value = []
   files.value = []
-  streamToken++
+  bumpToken()
   busy.value = false
   streamConv.value = null
   stoppable.value = false
@@ -440,7 +488,7 @@ async function streamTurn(
     { role: 'assistant', content: '', status: 'streaming', error: null, usedChips },
   ]
   busy.value = true
-  const token = ++streamToken
+  const token = bumpToken()
   let streamEnded = false // 流事件可能早于 ai_chat 的响应 Promise
   const idx = turns.value.length - 1
   scrollDown()
@@ -561,7 +609,31 @@ async function runToolPhase(
     if (token !== streamToken || aborted) break
     if (executed.has(s.id)) continue
     executed.add(s.id)
-    const r = await executeToolStep(s)
+    /**
+     * C2 审批闸门（2026-11-30）：**写与外部逐次确认**（判定在 `toolExec.needsApproval`）。
+     * 只读工具（`context.read`）照旧自动执行 —— 用户不该为看一眼点五次。
+     *
+     * 拒绝**不终止**这一批：拒绝结果照常回灌（与工具失败同一条通道），模型可以换个做法。
+     * 这与 `@@act` 批量「首败即停」是两种语义，别混。
+     *
+     * `@@act` 那条路（`runActs`）不经这里：用户点过「照做」= 整批批准，不二次弹确认。
+     */
+    const route = routeToolCall(s.name, toolSpecs().map((t) => t.name), turnIndex)
+    let r: ToolResult
+    if (needsApproval(s.name, route)) {
+      setToolStepState(idx, s.id, 'pending')
+      const ok = await waitApproval(s.id)
+      if (token !== streamToken) break
+      if (aborted) break
+      if (ok) {
+        setToolStepState(idx, s.id, 'running')
+        r = await executeToolStep(s, route)
+      } else {
+        r = { id: s.id, name: s.name, ok: false, result: null, error: TOOL_DENY_TEXT, truncated: false }
+      }
+    } else {
+      r = await executeToolStep(s, route)
+    }
     /**
      * `executeToolStep` 现在会 `await`（MCP 调用是一次真 IPC，可能几秒）—— **回来之后
      * 世界可能已经变了**，两种变化要分开处理，混成一条判据会各自错一半：
@@ -628,8 +700,7 @@ function finishToolPhase(idx: number): void {
  *   白名单、字段、上限、实例定点。模型换一条路进来，门槛不许跟着变低。
  *   这一支**一个字节都没改**，本笔不碰本地工具的任何语义。
  */
-async function executeToolStep(s: ToolStep): Promise<ToolResult> {
-  const route = routeToolCall(s.name, toolSpecs().map((t) => t.name), turnIndex)
+async function executeToolStep(s: ToolStep, route: ReturnType<typeof routeToolCall>): Promise<ToolResult> {
   if (route.kind === 'mcp') return callMcpStep(s, route.serverId, route.tool)
   const one = actionFromToolCall(s.name, s.args, actionCtx())
   if ('bad' in one) {
@@ -1035,7 +1106,7 @@ async function summarize(): Promise<void> {
   picker.value = []
   notice.value = ''
   busy.value = true
-  const token = ++streamToken
+  const token = bumpToken()
   const idx = turns.value.length - 1
   scrollDown()
 
@@ -1060,6 +1131,8 @@ async function stop(): Promise<void> {
   // 先立牌子再取消：F4c-1 起工具是在流结束之后执行的，那时已经没有在跑的请求可取消，
   // 只有这个标志能拦住「执行下一步」和「回灌续跑」（`runToolPhase` 每步都查它）。
   aborted = true
+  // C2：正停在「等你允许」的那一步也要收尾 —— 不主动 resolve，那个 await 会一直挂着
+  flushApprovals()
   const id = streamConv.value
   if (!id) return
   try {
@@ -1071,7 +1144,7 @@ async function stop(): Promise<void> {
 
 function newConversation(): void {
   if (busy.value) void stop()
-  streamToken++
+  bumpToken()
   turns.value = []
   chips.value = []
   // 附件属于"这次对话"：新开一条就该清空（思考档位是偏好，留着）
@@ -1087,7 +1160,7 @@ function newConversation(): void {
 onBeforeUnmount(() => {
   // 组件被撤掉（切视图/开设置）还在流式：**不自动取消** —— 用户只是打开了设置，
   // 回来时回答应该还在。迟到的帧由 token 挡住写入。
-  streamToken++
+  bumpToken()
 })
 </script>
 
@@ -1146,6 +1219,8 @@ onBeforeUnmount(() => {
             :note="t.actionsNote"
             @run="runActs(i)"
             @skip="skipActs(i)"
+            @tool-allow="resolveToolApproval($event, true)"
+            @tool-deny="resolveToolApproval($event, false)"
           />
         </div>
       </div>

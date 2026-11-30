@@ -765,6 +765,13 @@ describe('F4c-1：工具调用走与 @@act 同一道闸门', () => {
     }
   })
 
+  it('原型链上的名字（constructor / toString）也当未知工具（C2 复审 M-6）', () => {
+    for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      const r = actionFromToolCall(name, {}, ctx())
+      expect('bad' in r, `${name} 不许经原型链命中`).toBe(true)
+    }
+  })
+
   it('参数不是对象（null / 数组 / 基本类型）⇒ bad', () => {
     for (const args of [null, [1, 2], 'x', 3]) {
       const r = actionFromToolCall('todo_add', args, ctx())
@@ -828,7 +835,7 @@ describe('F4c-1：工具调用走与 @@act 同一道闸门', () => {
     const t = toolResultText(['a：成功', 'b：失败（原因）'])
     expect(t.startsWith(ACTION_RESULT_MARK)).toBe(true)
     expect(t.split('\n')).toEqual([
-      `${ACTION_RESULT_MARK}你刚才调用的工具已经执行完了：`,
+      `${ACTION_RESULT_MARK}已处理完，结果如下：`,
       '- a：成功',
       '- b：失败（原因）',
       '如果还要继续调用工具，照常调用（不要重复已经做过的）；都完成了就用一两句话收尾。',

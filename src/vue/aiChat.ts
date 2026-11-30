@@ -354,7 +354,9 @@ const TOOL_LABELS: Record<string, string> = Object.fromEntries(
  * 套娃 —— 所以拼句子的地方要能得到"没有这个名字"这个事实本身。
  */
 export function knownToolLabel(name: string): string | null {
-  return TOOL_LABELS[name] ?? null
+  // C2 安全复审 M-6：名字是**模型可控的不可信字符串**，不许走原型链 ——
+  // `TOOL_LABELS['constructor']` 会命中原型上的函数，审批行就会把函数源码当人话渲染。
+  return Object.hasOwn(TOOL_LABELS, name) ? TOOL_LABELS[name]! : null
 }
 
 export function toolLabel(name: string): string {
@@ -405,12 +407,19 @@ export function applyToolEvent(state: ToolState | undefined, ev: AiEvent): ToolS
  */
 export function settleToolSteps(state: ToolState | undefined): ToolState {
   const st = state ?? TOOL_STATE_EMPTY
-  if (!st.steps.some((x) => x.step === 'running')) return st
+  if (!st.steps.some((x) => x.step === 'running' || x.step === 'pending')) return st
   return {
     ...st,
-    steps: st.steps.map((x) =>
-      x.step === 'running' ? { ...x, step: 'fail', error: x.error ?? '这一轮结束了，但这一步没拿到结果' } : x,
-    ),
+    steps: st.steps.map((x) => {
+      // 2026-11-30（C2）：`pending` 是「等你允许」的那一步。轮次结束时它没等到点头
+      // —— 如实说「没等到允许」，不冒充「跑过了没结果」。
+      if (x.step === 'pending') {
+        return { ...x, step: 'fail', error: x.error ?? '没等到你的允许，这一步没执行' }
+      }
+      return x.step === 'running'
+        ? { ...x, step: 'fail', error: x.error ?? '这一轮结束了，但这一步没拿到结果' }
+        : x
+    }),
   }
 }
 
@@ -421,17 +430,50 @@ export interface ToolRow {
   label: string
   step: ActStep
   detail: string | null
+  /**
+   * 参数摘要（C2 安全复审 I-1）：审批行必须让人看见**它要写什么**再决定点不点允许。
+   * 只取前三个标量字段、值超长截断、疑似密钥的键打码；没有可读参数时为 null。
+   */
+  argsHint: string | null
 }
 
 /** 结果 / 失败原因压到一行能放下的长度（详情全文仍在 `ToolStep` 里，回喂时用得到） */
 export const TOOL_DETAIL_MAX = 80
+
+/** 参数摘要的字数帽（审批行一行放得下） */
+export const ARGS_HINT_MAX = 80
+/** 疑似密钥的键（参数值不落界面、也不进回喂以外的任何地方） */
+const SECRET_ARG_KEY = /key|token|secret|password|passwd/i
+
+/**
+ * 工具参数 → 一行可读摘要（C2，安全复审 I-1）。
+ *
+ * 只取前三个标量字段（`key=值`），数组用「、」连起来，疑似密钥的键显示「（已隐藏）」，
+ * 超过 `ARGS_HINT_MAX` 按码点截断加省略号。**不做深递归**：参数在一层里够读，
+ * 递归既难截断也容易把整份文档倒到审批行上。
+ */
+export function toolArgsHint(args: unknown): string | null {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return null
+  const parts: string[] = []
+  for (const [k, v] of Object.entries(args as Record<string, unknown>)) {
+    if (parts.length >= 3) break
+    if (v === null || v === undefined) continue
+    const raw = Array.isArray(v) ? v.map((x) => String(x)).join('、') : typeof v === 'object' ? '（对象）' : String(v)
+    const shown = SECRET_ARG_KEY.test(k) ? '（已隐藏）' : raw
+    parts.push(`${k}=${shown}`)
+  }
+  if (!parts.length) return null
+  const text = parts.join('；')
+  const chars = Array.from(text)
+  return chars.length <= ARGS_HINT_MAX ? text : `${chars.slice(0, ARGS_HINT_MAX).join('')}…`
+}
 
 export function toolRows(state: ToolState | undefined): ToolRow[] {
   const st = state ?? TOOL_STATE_EMPTY
   return st.steps.map((x) => {
     const raw = x.step === 'fail' ? x.error : x.result
     const detail = raw && raw.trim() ? (raw.trim().length > TOOL_DETAIL_MAX ? `${raw.trim().slice(0, TOOL_DETAIL_MAX)}…` : raw.trim()) : null
-    return { id: x.id, round: x.round, label: x.label, step: x.step, detail }
+    return { id: x.id, round: x.round, label: x.label, step: x.step, detail, argsHint: toolArgsHint(x.args) }
   })
 }
 

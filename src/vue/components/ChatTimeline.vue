@@ -29,7 +29,13 @@ const props = defineProps<{
   /** 「已照做」那行的说明（含"做了一半"的实况） */
   note?: string | null
 }>()
-const emit = defineEmits<{ (e: 'run'): void; (e: 'skip'): void }>()
+const emit = defineEmits<{
+  (e: 'run'): void
+  (e: 'skip'): void
+  /** C2（2026-11-30）：时间线上「等你允许」那一步的两个动作，`id` 是工具步骤 id */
+  (e: 'tool-allow', id: string): void
+  (e: 'tool-deny', id: string): void
+}>()
 
 /** 状态点的人话。**执行完才显示**（见文件头第 3 条） */
 const STEP_LABEL: Record<ActStep, string> = {
@@ -119,7 +125,16 @@ const toolGroups = computed(() => {
         >
           <span class="dot" aria-hidden="true" />
           <span class="txt" data-tool-act>{{ r.label }}</span>
+          <!-- C2 安全复审 I-1：等你点头的那一行必须让人看见**它要写什么**（参数摘要、密钥打码） -->
+          <span v-if="r.step === 'pending' && r.argsHint" class="args" :data-tool-args="r.id" :title="r.argsHint">
+            {{ r.argsHint }}
+          </span>
           <span v-if="r.detail" class="detail" :title="r.detail">{{ r.detail }}</span>
+          <!-- C2：写与外部工具要用户点头才执行；拒绝也回喂给模型（与失败同一条通道） -->
+          <span v-if="r.step === 'pending'" class="ap">
+            <button type="button" class="btn" :data-tool-allow="r.id" @click="emit('tool-allow', r.id)">允许</button>
+            <button type="button" class="btn ghost" :data-tool-deny="r.id" @click="emit('tool-deny', r.id)">拒绝</button>
+          </span>
           <span class="st" :data-tool-step-word="r.step">{{ STEP_LABEL[r.step] }}</span>
         </li>
       </ul>
@@ -264,6 +279,27 @@ const toolGroups = computed(() => {
 }
 .round {
   margin: var(--space-1) 0 0;
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+/* C2：时间线上的「允许 / 拒绝」—— 只出现在等你点头的那一步 */
+.ap {
+  display: inline-flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.ap .btn {
+  padding: 1px 8px;
+  font-size: 11px;
+}
+/* 参数摘要（审批行专用）：一行放不下就省略，全文在 title 里 */
+.args {
+  flex: 0 1 auto;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11px;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;

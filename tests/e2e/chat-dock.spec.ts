@@ -17,7 +17,7 @@ import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import puppeteer from 'puppeteer-core'
 import type { Browser, ElementHandle, Page } from 'puppeteer-core'
-import { chromePath, enterWorkbench, gotoWorkbench } from './chrome'
+import { allowPendingTools, chromePath, enterWorkbench, gotoWorkbench } from './chrome'
 
 const EXE = chromePath()
 const skip = !EXE
@@ -460,6 +460,8 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     )
     await expand(page)
     await ask(page, '帮我加一条待办：买牛奶')
+    // C2：写工具先要点头（这一步就是「AI 永不直接写」在原生工具那条路上的落地）
+    await allowPendingTools(page, 1)
 
     // 时间线出现，且那一行**结了** —— 永远转下去是骗人（`settleToolSteps` 的整条理由）
     await page.waitForSelector('[data-tool-steps]', { timeout: 15000 })
@@ -511,6 +513,96 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
   })
 
   /**
+   * C2 审批闸门（2026-11-30）：**未允许不写、拒绝不写**。
+   *
+   * 之前 `done{tool}` 之后是**直接执行**的，没有第二个点头 —— 与 F-13「AI 永不直接写」
+   * 只在 `@@act` 那条路成立。这条测三件：
+   * ① 待确认期间存储一动不动；② 拒绝不写、且时间线标成失败（不是成功、也不是"没拿到结果"）；
+   * ③ 拒绝理由作为工具结果回喂给模型（它下一轮能换个做法）。
+   */
+  it('工具审批（C2）：未允许不写；拒绝后不落数据，且理由回喂给模型', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        reply: '好。',
+        aiTools: true,
+        toolLoop: [{ id: 'call-1', name: 'todo_add', args: { text: '不该写的那条' } }],
+      },
+      errs,
+    )
+    await expand(page)
+    await ask(page, '加一条待办：不该写的那条')
+
+    // ① 待确认：按钮在、行停在 pending、存储里没有那条
+    await page.waitForSelector('[data-tool-allow="call-1"]', { timeout: 15000 })
+    expect(
+      await page.$eval('[data-tool-id="call-1"]', (el) => el.getAttribute('data-tool-step')),
+      '点允许之前必须是待确认',
+    ).toBe('pending')
+    const hasText = (t: string) =>
+      page.evaluate((x) => (localStorage.getItem('modulo.__stubdoc.modulo.carddata.v1') ?? '').includes(x), t)
+    expect(await hasText('不该写的那条'), '没点允许，不能写').toBe(false)
+
+    // ② 拒绝：不写，且这一步记失败
+    await page.evaluate(() => document.querySelector<HTMLElement>('[data-tool-deny="call-1"]')?.click())
+    await page.waitForFunction(
+      () => document.querySelector('[data-tool-id="call-1"]')?.getAttribute('data-tool-step') !== 'pending',
+      { timeout: 15000 },
+    )
+    expect(await hasText('不该写的那条'), '拒绝了就不能写').toBe(false)
+    expect(await page.$eval('[data-tool-id="call-1"]', (el) => el.getAttribute('data-tool-step'))).toBe('fail')
+
+    // ③ 拒绝理由回喂：第 2 轮 ai_chat 的 messages 里带那句话
+    await page.waitForFunction(
+      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 2,
+      { timeout: 15000 },
+    )
+    const fed = await page.evaluate(() =>
+      ((window as unknown as { __STUB_AI_LAST_MSGS__?: { content: string }[] }).__STUB_AI_LAST_MSGS__ ?? [])
+        .map((m) => m.content)
+        .join('\n'),
+    )
+    expect(fed).toContain('用户拒绝了这次工具调用')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  /**
+   * C2 补充（安全复审 M-5）：**等用户点头时按停止**。
+   *
+   * 这条是新状态（await + 外部停止）的唯一钉子：不处理它，`busy` 会永远为真、
+   * 界面一直转 —— 而"永远转下去是骗人"就是这个仓的老规矩。
+   */
+  it('工具审批（C2）：等你点头时按停止 —— 不执行、不落数据、不续跑，行结为「没等到允许」', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        reply: '好。',
+        aiTools: true,
+        toolLoop: [{ id: 'call-1', name: 'todo_add', args: { text: '停止后不该写' } }],
+      },
+      errs,
+    )
+    await expand(page)
+    await ask(page, '加一条待办：停止后不该写')
+
+    await page.waitForSelector('[data-tool-allow="call-1"]', { timeout: 15000 })
+    await page.click('[data-chat-stop]')
+    await page.waitForFunction(() => !document.querySelector('[data-chat-stop]'), { timeout: 15000 })
+    await page.waitForFunction(
+      () => document.querySelector('[data-tool-id="call-1"]')?.getAttribute('data-tool-step') === 'fail',
+      { timeout: 15000 },
+    )
+    expect(await text(page, '[data-tool-id="call-1"] .detail')).toContain('没等到你的允许')
+    const stored = await page.evaluate(() => localStorage.getItem('modulo.__stubdoc.modulo.carddata.v1') ?? '')
+    expect(stored, '停止后不能写').not.toContain('停止后不该写')
+    const n = await page.evaluate(
+      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0),
+    )
+    expect(n, '停止后不再回灌续跑').toBe(1)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  /**
    * F4c-1 轮次上限：`net-policy.json` 的 `limits.mcpMaxRounds` = 4（单源，ChatDock 由生成物读）。
    * 桩**给足 5 轮** —— 上限若失守，第 5 次 ai_chat 会发生、`__STUB_AI_CALL_N__` 会到 5；
    * 所以"停在 4"必须是前端那行 `round >= MAX_TOOL_ROUNDS` 拦下的，不是桩自己用完。
@@ -524,6 +616,8 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     )
     await expand(page)
     await ask(page, '连着加几条待办')
+    // C2：每一轮写工具都要点一次允许（上限用例要跑满 4 轮 ⇒ 4 次点头）
+    await allowPendingTools(page, 4)
     // 跑满 4 次 ai_chat（首问 + 3 次续跑）
     await page.waitForFunction(
       () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 4,
@@ -564,6 +658,8 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     )
     await expand(page)
     await ask(page, '加待办；不行就换个法子')
+    // C2：两个工具各要一次点头（未知工具按最严处理，也要点一次才走到"失败"）
+    await allowPendingTools(page, 2)
     await page.waitForSelector('[data-tool-steps]', { timeout: 15000 })
     await page.waitForFunction(
       () => {

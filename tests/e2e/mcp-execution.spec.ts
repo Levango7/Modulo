@@ -30,7 +30,7 @@ import { resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import puppeteer from 'puppeteer-core'
 import type { Browser, Page } from 'puppeteer-core'
-import { chromePath, gotoWorkbench } from './chrome'
+import { allowPendingTools, chromePath, gotoWorkbench } from './chrome'
 
 const EXE = chromePath()
 const skip = !EXE
@@ -287,6 +287,8 @@ describe.skipIf(skip)('对话坞消费 MCP 工具（J1 执行半）', () => {
     )
     await expand(page)
     await ask(page, '用一下回声工具')
+    // C2：MCP 工具逐次确认（server 已确认也要点这一次）
+    await allowPendingTools(page, 1)
 
     // 时间线：那一行**结了**（永远转下去是骗人）。成功态由 `toolEnd{ok:true}` 驱动
     await page.waitForSelector('[data-tool-steps]', { timeout: 15000 })
@@ -360,6 +362,8 @@ describe.skipIf(skip)('对话坞消费 MCP 工具（J1 执行半）', () => {
     )
     await expand(page)
     await ask(page, '用一下回声工具')
+    // C2：MCP 工具逐次确认（server 已确认也要点这一次）
+    await allowPendingTools(page, 1)
 
     await page.waitForFunction(
       () => document.querySelector('[data-tool-step]')?.getAttribute('data-tool-step') === 'fail',
@@ -385,6 +389,8 @@ describe.skipIf(skip)('对话坞消费 MCP 工具（J1 执行半）', () => {
     )
     await expand(page)
     await ask(page, '用一下回声工具')
+    // C2：MCP 工具逐次确认（server 已确认也要点这一次）
+    await allowPendingTools(page, 1)
 
     await page.waitForFunction(
       () => document.querySelector('[data-tool-step]')?.getAttribute('data-tool-step') === 'fail',
@@ -449,6 +455,9 @@ describe.skipIf(skip)('对话坞消费 MCP 工具（J1 执行半）', () => {
     )
     await expand(page)
     await ask(page, '先调回声工具，再加一条待办')
+    // C2：先点掉第一步（MCP）的允许，让调用真的起程；第二步（todo_add）故意不批 ——
+    // 这条用例测的是「执行中按停止」：在途结果记账、后续不执行、不续跑。
+    await allowPendingTools(page, 1)
 
     await page.waitForFunction(
       () => {
