@@ -11,6 +11,24 @@
 
 ## 未发布
 
+### 通用 agent 应用转型 C1：工具注册表（2026-11-30）
+
+- **一笔只做一件事**：把散在三处的工具元数据（`aiActions` 的 `TOOL_NAME_OF` /
+  `TOOL_DESC_OF` / `toolSpecs`、`aiChat` 的 `TOOL_LABELS`、`mcpTools` 的动态工具）收成
+  唯一注册表 `src/vue/toolRegistry.ts`；13 条内置工具各带
+  `source` / `executor` / `risk` / `approval`，MCP 动态工具用常量 `MCP_TOOL_META`
+  （mcp / mcp / unknown / always）。**零行为变化**。
+- **wire 逐字节不变**：`toolSpecs()` 的序列化与**重构前**抓的黄金夹具
+  `tests/vue/fixtures/toolSpecs.golden.json` 完全相等 —— 名称顺序、描述、schema
+  一个字都不能动（抄错一处当场红）。
+- **判据**：13 个动作 ↔ 13 条注册表项一一对应、无孤儿 wire 名；风险分类穷尽
+  （`context.read` 唯一只读，其余写入）；审批取值与风险同步（read → auto /
+  write → always）；`toolRegistry.ts` 隔离跑分支覆盖 100%（棘轮锁满）。
+- **界面**：设置 → 实验室新增只读「能力清单」块，列出 13 个工具与「只读 / 写入」，
+  **没有任何开关**（点不动的控件不摆）。
+- **没做的就写没做**：不做启用 / 停用、不做审批闸门（C2）、不接新执行通道、
+  不改 `@@act` 文案与校验、不改 MCP 输出形状、不重命名任何 wire 名。
+
 ### 通用 agent 应用转型：立项与第一切片计划（2026-11-30）
 
 - **产品决策**：用户 2026-11-30 定「把本项目朝**通用 agent 应用**转型」。正本
