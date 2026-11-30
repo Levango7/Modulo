@@ -28,16 +28,14 @@ import type { ActionContext, AiAction } from './aiActions'
 import { actionFromToolCall, runOneAction } from './aiActions'
 import type { McpCallResult } from './mcpTools'
 import { mcpResultLine } from './mcpTools'
+import type { ToolRoute } from './mcpTools'
 import type { ToolResult } from './aiChat'
 import { truncateResult } from './aiChat'
 import type { ToolApproval, ToolRisk } from './toolRegistry'
 import { MCP_TOOL_META, toolEntryOf } from './toolRegistry'
 
-/** 路由形状（与 `mcpTools.routeToolCall` 的返回值一致；这里只声明用得到的部分） */
-export type ToolRouteLike =
-  | { kind: 'local' }
-  | { kind: 'mcp'; serverId: string; tool: string }
-  | { kind: 'unknown' }
+/** 路由形状（`mcpTools.routeToolCall` 的返回值；这里只是为调用方起个别名，不再重复声明） */
+export type ToolRouteLike = ToolRoute
 
 export interface ApprovalDecision {
   risk: ToolRisk
@@ -76,7 +74,24 @@ export function needsApproval(name: string, route: ToolRouteLike): boolean {
  */
 export const TOOL_DENY_TEXT = '用户拒绝了这次工具调用（没有允许执行），不要重复调用同一工具'
 
-/* ───────────────────────── 唯一执行路由（C2.1） ───────────────────────── */
+/* ───────────────────────── 唯一执行路由（C2.1 / C2.2） ───────────────────────── */
+
+/** 一步工具调用的最小形状（组件与执行器共用） */
+export interface ToolStepLike {
+  id: string
+  name: string
+  args: unknown
+}
+
+/**
+ * 「问用户」的回调（C2.2）。
+ *
+ * **它是 `runStep` 的必填参数**：执行器不可能自己在没有答案的情况下决定要不要问 ——
+ * 调用方必须交出「怎么问」。这就把 C2 复审 I-2 的「执行前查一次只是一段 if」堵在
+ * 类型层面：唯一执行入口 `runStep(step, ask)` 自己判断风险，需要点头时**一定**会 `await ask`。
+ * 回调返回 `true` = 允许，`false` = 拒绝或调用方撤回（两种情况都不得执行）。
+ */
+export type ToolAsk = (step: ToolStepLike) => Promise<boolean>
 
 /** 执行器需要的宿主能力 —— **一处装配**，组件之后不再直接碰写入口 / MCP 通道。 */
 export interface ToolRunnerDeps {
@@ -90,44 +105,79 @@ export interface ToolRunnerDeps {
   mcpCall: (serverId: string, tool: string, args: Record<string, unknown>) => Promise<McpCallResult>
 }
 
-/** MCP 参数快照：Rust 侧拿到的必须是**拷贝**，不受模型对象后续改动影响 */
-export function snapshotArgs(raw: unknown): Record<string, unknown> {
+/** 发往 Rust 之前的参数上限（与 Rust 侧 `MCP_ARGS_MAX` 同值：64 KiB）；超了直接不发 */
+export const MCP_ARGS_MAX_BYTES = 64 * 1024
+
+/** 快照失败的人话：**不发 IPC**。失败即不执行，绝不拿空参数蒙混过去。 */
+export const MCP_ARGS_BAD_TEXT = '这次 MCP 调用的参数没法安全发出去（超过 64 KiB 或含无法序列化的内容），没有执行'
+
+/**
+ * MCP 传输失败的人话（C2.2，security I-2）：**不回喂本机细节**。
+ * Rust 的启动错误里带着命令绝对路径与用户名；`String(err)` 一路进回喂消息与历史，
+ * 就等于把本机路径送给了远端模型。细节留在本机，对话里只留稳定的一句话。
+ */
+export const MCP_TRANSPORT_FAIL_TEXT = '没能连上 MCP 服务（本机细节没有回喂给模型）'
+
+/**
+ * MCP 参数快照：Rust 侧拿到的必须是**拷贝**，不受模型对象后续改动影响。
+ *
+ * 返回 `null` = 快照失败（循环引用 / 序列化后不是对象 / 超过 `MCP_ARGS_MAX_BYTES`）。
+ * 调用方必须按失败处理 —— **不许回落到 `{}`**：那会让工具拿一份用户没批准过的参数执行。
+ * 非对象入参（`undefined` / 数组）仍按「没给参数」处理（Rust 侧是 `Option<Value>`，与 `{}` 等价）。
+ */
+export function snapshotArgs(raw: unknown): Record<string, unknown> | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
   try {
-    const copy: unknown = JSON.parse(JSON.stringify(raw))
-    return copy && typeof copy === 'object' && !Array.isArray(copy) ? (copy as Record<string, unknown>) : {}
+    const text = JSON.stringify(raw)
+    if (new TextEncoder().encode(text).length > MCP_ARGS_MAX_BYTES) return null
+    const copy: unknown = JSON.parse(text)
+    return copy && typeof copy === 'object' && !Array.isArray(copy) ? (copy as Record<string, unknown>) : null
   } catch {
-    return {}
+    return null
   }
 }
 
 export interface ToolRunner {
-  /** 这一步要不要用户点头（判定在 `needsApproval`） */
-  needsApproval(name: string): boolean
-  /** 就地执行一步：MCP → `mcpCall`；本地 → 校验闸门 + 写入口；未知 → 人话失败 */
-  runStep(step: { id: string; name: string; args: unknown }): Promise<ToolResult>
+  /**
+   * 执行一步。**`ask` 是必填参数**（C2.2）：要不要点头由执行器按 `needsApproval` 判定，
+   * 需要时一定先 `await ask(step)`；拒绝 / 撤回（`false` 或回调抛错）一律不执行。
+   * 调用方只负责「怎么问用户」，不能自己决定跳过问的环节。
+   */
+  runStep(step: ToolStepLike, ask: ToolAsk): Promise<ToolResult>
   /** `@@act` 批处理的单条执行（原样转交给 `runActions`，首败即停仍由它保证） */
   apply: (a: AiAction) => string | void | undefined
 }
 
 /**
- * 造一个执行器（C2.1，reviewer I-2）。
+ * 造一个执行器（C2.1，reviewer I-2；C2.2 把审批变成入口的前置条件）。
  *
  * 意义不是"多一层"，而是把**判定 → 执行 → 结算**收进同一个地方：组件只负责 `await`
- * 与界面。C2 只做到"执行前查一次"；执行本身仍散在组件里，重构时把执行挪到检查之前/
- * 之外没有任何结构性拦截 —— 现在没有那条路可挪。
+ * 与界面。C2 只做到"执行前查一次"；C2.1 执行收进来但审批仍是调用点约定；C2.2 起
+ * `runStep` 自己判定、需要点头时必定先 `await ask` —— 不存在一条"忘了查"的执行路。
  */
 export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
   const applyOne = (a: AiAction) => runOneAction(a, deps.apply)
   return {
-    needsApproval(name) {
-      return needsApproval(name, deps.route(name))
-    },
     apply: deps.apply,
-    async runStep(step) {
+    async runStep(step, ask) {
       const route = deps.route(step.name)
+      if (needsApproval(step.name, route)) {
+        let ok = false
+        try {
+          ok = await ask(step)
+        } catch {
+          ok = false
+        }
+        if (!ok) {
+          // 与工具失败同一条通道回喂；主语写给模型看，别让它下一轮重复同一个调用
+          return { id: step.id, name: step.name, ok: false, result: null, error: TOOL_DENY_TEXT, truncated: false }
+        }
+      }
       if (route.kind === 'mcp') {
         const args = snapshotArgs(step.args)
+        if (!args) {
+          return { id: step.id, name: step.name, ok: false, result: null, error: MCP_ARGS_BAD_TEXT, truncated: false }
+        }
         try {
           const r = await deps.mcpCall(route.serverId, route.tool, args)
           const line = mcpResultLine(step.name, r)
@@ -135,8 +185,17 @@ export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
             return { id: step.id, name: step.name, ok: false, result: null, error: line, truncated: false }
           }
           return { id: step.id, name: step.name, ok: true, result: line, error: null, truncated: false }
-        } catch (err) {
-          return { id: step.id, name: step.name, ok: false, result: null, error: String(err), truncated: false }
+        } catch {
+          // 传输失败（spawn / RPC）：只给稳定文案。`String(err)` 可能带本机命令路径 / 用户名，
+          // 而这条 error 会随回喂与历史出机器 —— 细节留在本机，不进对话。
+          return {
+            id: step.id,
+            name: step.name,
+            ok: false,
+            result: null,
+            error: `${step.name}：${MCP_TRANSPORT_FAIL_TEXT}`,
+            truncated: false,
+          }
         }
       }
       // 本地 / 未知名：与 `@@act` 完全同一套校验闸门（模型换条路进来，门槛不许跟着变低）
