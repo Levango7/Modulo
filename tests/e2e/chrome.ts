@@ -71,3 +71,24 @@ export async function gotoWorkbench(page: Page, url: string): Promise<void> {
   await page.goto(url, { waitUntil: 'networkidle2', timeout: 30000 })
   await enterWorkbench(page)
 }
+
+/**
+ * C2（2026-11-30）：**写与外部工具要用户点头才执行**。
+ *
+ * 原生 tool-calling / MCP 的每一步先落到「待确认」，点「允许」才跑 —— 工具执行类用例
+ * 测的是执行本身，所以由它替用户把该点的点掉。`want` = 这一组用例会冒几次审批。
+ *
+ * 用 `el.click()` 而不是 `page.click()`：与 `enterWorkbench` 同一条理由 ——
+ * 浮层可能盖在上面，这里要的是"这一步可批准"，不是"此刻有没有人挡着"。
+ */
+export async function allowPendingTools(page: Page, want = 1): Promise<void> {
+  for (let i = 0; i < want; i++) {
+    await page.waitForFunction(() => !!document.querySelector('[data-tool-allow]'), {
+      timeout: 15000,
+      polling: 100,
+    })
+    await page.evaluate(() => document.querySelector<HTMLElement>('[data-tool-allow]')?.click())
+    // 让 UI 把这一帧画完（批准 → running → 执行 → ToolEnd），下一个审批才会出现
+    await new Promise((r) => setTimeout(r, 200))
+  }
+}
