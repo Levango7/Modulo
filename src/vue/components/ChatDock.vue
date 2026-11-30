@@ -94,6 +94,7 @@ import { localDay } from '../reminders'
 import { habitOf, stickyOf, todosOf, writeCountdown, writeHabit, writeSticky } from '../instanceData'
 import ChatTimeline from './ChatTimeline.vue'
 import { needsApproval, TOOL_DENY_TEXT } from '../toolExec'
+import type { TasksApi } from '../useTasks'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
 
@@ -195,6 +196,43 @@ function setToolStepState(idx: number, id: string, step: ActStep): void {
     tools: { ...cur.tools, steps: cur.tools.steps.map((x) => (x.id === id ? { ...x, step } : x)) },
   }
 }
+
+/**
+ * 任务账本（C3，2026-11-30）：对话坞是**任务的唯一创建者**。
+ *
+ * 一条委托 = 一段对话的第一条消息；这里只记目标（那一句）与状态，
+ * 不复制消息正文 —— 全文在那次对话自己的历史里。
+ *
+ * `currentTaskId` 是"这一轮记在哪条任务上"：由 `runTurn` 立、由结算清。
+ * 迟到的帧不会误结算 —— 那几条路都在前面有 token 守卫。
+ */
+const tasks = inject<TasksApi | null>('tasks', null)
+let currentTaskId: string | null = null
+
+/** 这一轮开始：老对话挂已有任务（没有就补建一条），新对话建一条 */
+function beginTask(goal: string): void {
+  if (!tasks) return
+  const conv = conversationId.value
+  if (conv) {
+    const found = tasks.findByConversation(conv)
+    currentTaskId = found ? found.id : tasks.start(goal).id
+    return
+  }
+  currentTaskId = tasks.start(goal).id
+}
+
+/** `ai_chat` 返回会话 id 后，把它挂到这条任务的这次运行上 */
+function attachTaskConversation(convId: string): void {
+  if (!tasks || !currentTaskId) return
+  tasks.attachRun(currentTaskId, convId)
+}
+
+/** 结算这一轮的任务（幂等：已终态的任务在 `settleTask` 里原样返回） */
+function settleCurrentTask(status: 'done' | 'failed' | 'cancelled'): void {
+  if (!tasks || !currentTaskId) return
+  tasks.settle(currentTaskId, status)
+  currentTaskId = null
+}
 /**
  * 用户按了「停止」。F4c-1 起工具是在**流结束之后**才执行的，那时 `ai_chat_cancel`
  * 已经没有在跑的请求可取消 —— 光靠它拦不住执行与续跑，所以单独记一个标志。
@@ -293,6 +331,8 @@ watch(sessions.lastLoaded, (v) => {
   turns.value = turnsFromHistory(v.messages)
   chips.value = []
   files.value = []
+  // C3：切会话 = 上一轮对前端作废 —— 任务如实记「已停止」，不能永远挂着「运行中」
+  settleCurrentTask('cancelled')
   bumpToken()
   busy.value = false
   streamConv.value = null
@@ -482,6 +522,9 @@ async function streamTurn(
   round: number,
 ): Promise<void> {
   if (missingProvider()) return
+  // C3：**只在第一轮建任务**（续跑轮复用同一条）。放在 provider 闸门之后 ——
+  // 没有可用模型服务时这一轮根本没发生，不能留一条永远「运行中」的任务。
+  if (round === 1) beginTask(text)
   turns.value = [
     ...turns.value,
     { role: 'user', content: text, status: 'done', error: null },
@@ -529,6 +572,8 @@ async function streamTurn(
       // 反了就会拿着解析前的 `t` 覆盖回去，把刚解出来的动作行静默吃掉。
       turns.value[idx] = { ...t, tools: settleToolSteps(t.tools) }
       if (t.status !== 'error') attachActions(idx)
+      // C3：一轮走完 —— 任务按显式事件结算（模型输出改不了状态）
+      settleCurrentTask(t.status === 'error' ? 'failed' : 'done')
       busy.value = false
       streamConv.value = null
       stoppable.value = false
@@ -567,6 +612,8 @@ async function streamTurn(
     })
     if (token !== streamToken) return
     conversationId.value = r.conversationId
+    // C3：把这次会话挂到任务的那次运行上（任务页的「查看会话」靠这条链接）
+    attachTaskConversation(r.conversationId)
     if (!streamEnded) {
       streamConv.value = r.conversationId
       stoppable.value = true
@@ -574,6 +621,8 @@ async function streamTurn(
   } catch (err) {
     if (token !== streamToken) return
     turns.value[idx] = { ...turns.value[idx], status: 'error', error: String(err) }
+    // C3：发都没发出去 / 通道炸了 —— 任务记失败
+    settleCurrentTask('failed')
     busy.value = false
     streamConv.value = null
     stoppable.value = false
@@ -1133,6 +1182,8 @@ async function stop(): Promise<void> {
   aborted = true
   // C2：正停在「等你允许」的那一步也要收尾 —— 不主动 resolve，那个 await 会一直挂着
   flushApprovals()
+  // C3：用户主动停下 = 任务记「已停止」（不是失败：失败是通道 / 服务的问题）
+  settleCurrentTask('cancelled')
   const id = streamConv.value
   if (!id) return
   try {
@@ -1145,6 +1196,8 @@ async function stop(): Promise<void> {
 function newConversation(): void {
   if (busy.value) void stop()
   bumpToken()
+  // C3：新对话 = 下一条任务；旧任务已经在上一轮结算过（没结算的由 stop 收）
+  currentTaskId = null
   turns.value = []
   chips.value = []
   // 附件属于"这次对话"：新开一条就该清空（思考档位是偏好，留着）
@@ -1161,6 +1214,8 @@ onBeforeUnmount(() => {
   // 组件被撤掉（切视图/开设置）还在流式：**不自动取消** —— 用户只是打开了设置，
   // 回来时回答应该还在。迟到的帧由 token 挡住写入。
   bumpToken()
+  // C3：但任务不能永远挂着「运行中」—— 这一轮对前端到此结束，如实记「已停止」
+  settleCurrentTask('cancelled')
 })
 </script>
 

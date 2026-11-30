@@ -48,10 +48,9 @@ describe('知识库与定时是真实页，不再是占位页', () => {
     expect(isPlaceholderPage('cron')).toBe(false)
   })
 
-  it('占位页集合恰好少两个 —— 知识库与定时迁走后剩八个', () => {
+  it('占位页集合：知识库 / 定时 / 任务迁走后剩七个', () => {
     const placeholders = ALL.filter((p) => isPlaceholderPage(p))
     expect(placeholders).toEqual([
-      'tasks',
       'agent',
       'plugins',
       'docs',
@@ -62,9 +61,16 @@ describe('知识库与定时是真实页，不再是占位页', () => {
     ])
   })
 
-  it('占位说明表里不再有知识库与定时（留着就是自相矛盾：这两页已经不是占位页了）', () => {
+  it('占位说明表里不再有知识库 / 定时 / 任务（留着就是自相矛盾：它们已经不是占位页）', () => {
     expect(PLACEHOLDER_NOTE.knowledge).toBeUndefined()
     expect(PLACEHOLDER_NOTE.cron).toBeUndefined()
+    expect(PLACEHOLDER_NOTE.tasks).toBeUndefined()
+  })
+
+  it('任务也归真实页：既不占画布，也不是占位页（C3）', () => {
+    expect(isRealPage('tasks')).toBe(true)
+    expect(isCanvasPage('tasks')).toBe(false)
+    expect(isPlaceholderPage('tasks')).toBe(false)
   })
 })
 
@@ -85,7 +91,7 @@ describe('三分类互斥且覆盖全部可渲染目的地', () => {
     // ⇒ 那一页落进「谁都不收」的黑洞：白屏且类型检查照样全绿。
     // 顺序也钉死：清单顺序 = REAL_PAGE_FLAGS 的声明顺序（知识库先、定时后）；
     // 不按 ALL 的顺序比 —— ALL 是导航表顺序，与清单顺序本来就不是一回事。
-    expect([...REAL_PAGE_IDS]).toEqual(['knowledge', 'cron'])
+    expect([...REAL_PAGE_IDS]).toEqual(['knowledge', 'cron', 'tasks'])
     expect([...ALL.filter(isRealPage)].sort()).toEqual([...REAL_PAGE_IDS].sort())
   })
 

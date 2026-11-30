@@ -1,0 +1,191 @@
+<script setup lang="ts">
+/**
+ * 「任务」面板（通用 agent 应用转型 C3，2026-11-30）。
+ *
+ * 这是一条**主线的展示层**：你和 AI 的每一次委托在这里是一条任务 ——
+ * 目标（你那条消息）、状态、时间、以及它对应哪次对话。
+ *
+ * 四条纪律：
+ * 1. **零执行、零 invoke、零计时器**：这一页只读账本与跳会话（与定时页同一条边界）。
+ * 2. **不复制消息正文**：任务只存目标一行 + `conversationId`；全文在那次对话里。
+ * 3. **如实说清没并入的东西**：定时 / 工作流的运行**没有**变成任务（v1），页面上写明，
+ *    不让用户以为这里能看到全部运行。
+ * 4. **删除两步**：与记忆 / 资料 / 定时同款（第一下变「确认删除」）。
+ */
+import { computed, inject, nextTick, ref } from 'vue'
+import type { AiSessionsApi } from '../useAiSessions'
+import type { CommandBus } from '../commandBus'
+import type { TasksApi } from '../useTasks'
+import type { Task, TaskStatus } from '../tasks'
+
+const api = inject<TasksApi | null>('tasks', null)
+const sessions = inject<AiSessionsApi | null>('aiSessions', null)
+const bus = inject<CommandBus | null>('commandBus', null)
+
+const list = computed(() => api?.tasks.value ?? [])
+const confirm = ref<string | null>(null)
+const notice = ref<string | null>(null)
+
+const STATUS_TEXT: Record<TaskStatus, string> = {
+  running: '运行中',
+  done: '完成',
+  failed: '失败',
+  cancelled: '已停止',
+}
+
+function when(at: number): string {
+  const d = Math.floor((Date.now() - at * 1000) / 60000)
+  if (d < 1) return '刚刚'
+  if (d < 60) return `${d} 分钟前`
+  if (d < 1440) return `${Math.floor(d / 60)} 小时前`
+  return `${Math.floor(d / 1440)} 天前`
+}
+
+function drop(id: string): void {
+  if (confirm.value !== id) {
+    confirm.value = id
+    return
+  }
+  confirm.value = null
+  api?.remove(id)
+}
+
+/**
+ * 看那次对话：**先切页、再 load**（与定时页同一顺序 —— ChatDock 的 watcher 没有
+ * `immediate`，先 load 后切页会打开一页空对话）。
+ */
+async function openConversation(t: Task): Promise<void> {
+  const convId = t.conversationId
+  if (!convId || !bus || !sessions) return
+  notice.value = null
+  const r = bus.dispatch('view.chat')
+  if (!r.ok) return
+  await nextTick()
+  try {
+    await sessions.load(convId)
+  } catch {
+    // 会话可能已被删除：会话层的错误会在对话坞上显示（C2 起 `data-chat-load-error`），
+    // 这里再补一句"任务还在、对话没了"，免得用户以为任务坏了。
+    notice.value = '那次对话取不到了（可能已被删除）；任务本身还在。'
+  }
+}
+</script>
+
+<template>
+  <section class="tp" aria-label="任务">
+    <p class="tp-note" data-task-scope>
+      这里记的是你和 AI 的每一次委托：目标（你那条消息）、状态、时间，以及对应哪次对话。
+      定时任务与工作流的运行暂未并进来。
+    </p>
+    <p v-if="notice" class="tp-err" data-task-notice>{{ notice }}</p>
+    <p v-if="!list.length" class="tp-empty" data-task-empty>
+      还没有任务。开一段对话、说出你想让它做的事，这里就会多一条。
+    </p>
+    <ul v-else class="tp-list">
+      <li v-for="t in list" :key="t.id" :data-task="t.id" :data-task-status="t.status">
+        <div class="tp-line">
+          <span class="goal">{{ t.goal }}</span>
+          <span class="meta">{{ STATUS_TEXT[t.status] }} · {{ when(t.updatedAt) }}</span>
+        </div>
+        <div class="tp-actions">
+          <button
+            v-if="t.conversationId"
+            class="link"
+            :data-task-open="t.id"
+            @click="openConversation(t)"
+          >
+            查看会话
+          </button>
+          <button
+            class="link del"
+            :data-task-del="t.id"
+            :data-confirm="confirm === t.id"
+            :title="confirm === t.id ? '再点一次确认删除' : '删除这条任务（不删那次对话）'"
+            @click="drop(t.id)"
+          >
+            {{ confirm === t.id ? '确认删除' : '删除' }}
+          </button>
+        </div>
+      </li>
+    </ul>
+  </section>
+</template>
+
+<style scoped>
+.tp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.tp-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-3);
+}
+.tp-empty {
+  margin: 0;
+  font-size: 12.8px;
+  line-height: 1.7;
+  color: var(--text-2);
+}
+.tp-err {
+  margin: 0;
+  font-size: 12px;
+  color: var(--c-red);
+}
+.tp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tp-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+.tp-list li:last-child {
+  border-bottom: none;
+}
+.tp-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.goal {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.8px;
+  color: var(--text-1);
+}
+.meta {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--text-3);
+}
+.tp-actions {
+  display: flex;
+  gap: 10px;
+}
+.link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 11.5px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.link:hover {
+  color: var(--text-1);
+}
+.link.del[data-confirm='true'] {
+  color: var(--c-red);
+}
+</style>
