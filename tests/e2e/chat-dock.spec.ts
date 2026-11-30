@@ -279,6 +279,13 @@ async function gotoCron(page: Page): Promise<void> {
   await page.waitForSelector('[data-cron-page]', { timeout: 15000 })
 }
 
+/** C3（2026-11-30）：任务真实页 —— 侧栏点进去，等宿主挂上 */
+async function gotoTasks(page: Page): Promise<void> {
+  await page.waitForSelector('[data-page="tasks"]', { timeout: 15000 })
+  await click(page, '[data-page="tasks"]')
+  await page.waitForSelector('[data-task-page]', { timeout: 15000 })
+}
+
 describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
   it('默认收起成一条输入条；点开 → 面板；Esc 收起；Ctrl+J 开合', async () => {
     const errs: string[] = []
@@ -601,6 +608,70 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(n, '停止后不再回灌续跑').toBe(1)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
+
+  /**
+   * C3（2026-11-30）：任务账本 + 任务真实页。
+   *
+   * 这条钉的是「委托」这条主线：一条消息 = 一条任务；状态按显式事件走完；
+   * 「查看会话」真的回到那次对话；删除是两步。
+   */
+  it('任务账本（C3）：一条消息 = 一条任务；完成态可回看；查看会话回得到；两步删除', async () => {
+    const errs: string[] = []
+    const page = await open({ reply: '整理好了。' }, errs)
+    await expand(page)
+    await ask(page, '把今天的待办整理成三句话')
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 20000 },
+    )
+
+    // 账本落盘（桌面 stub 的落地点：modulo.__stubdoc.<key>）
+    const doc = await page.evaluate(() => {
+      const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? ''
+      try {
+        return JSON.parse(raw) as { tasks?: { id: string; goal: string; status: string; conversationId: string | null }[] }
+      } catch {
+        return { tasks: [] }
+      }
+    })
+    expect(doc.tasks, '一条消息只建一条任务').toHaveLength(1)
+    expect(doc.tasks![0]).toMatchObject({ goal: '把今天的待办整理成三句话', status: 'done' })
+    expect(doc.tasks![0]!.conversationId, '任务挂上了那次会话').toBeTruthy()
+
+    // 任务页：一进就看得见，状态与目标都对
+    await gotoTasks(page)
+    expect(await page.evaluate(() => document.querySelectorAll('[data-task]').length)).toBe(1)
+    expect(await page.$eval('[data-task]', (el) => el.getAttribute('data-task-status'))).toBe('done')
+    expect(await text(page, '[data-task]')).toContain('把今天的待办整理成三句话')
+
+    // 「查看会话」真的回到那次对话（先切页、再 load 的顺序在源码里钉着）
+    await click(page, '[data-task-open]')
+    await page.waitForSelector('[data-chat-thread]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => document.querySelector('[data-chat-thread]')?.textContent?.includes('整理好了。') ?? false,
+      { timeout: 15000, polling: 500 },
+    )
+
+    // 回任务页，两步删除 → 空态
+    await gotoTasks(page)
+    await click(page, '[data-task-del]')
+    expect(await exists(page, '[data-task]'), '第一下只变确认，不真删').toBe(true)
+    await click(page, '[data-task-del]')
+    await page.waitForSelector('[data-task-empty]', { timeout: 10000 })
+    expect(await page.evaluate(() => document.querySelectorAll('[data-task]').length)).toBe(0)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('任务页（C3）：没有任务时如实说没有 —— 不摆假列表、也不撒谎说「全部运行都在这里」', async () => {
+    const errs: string[] = []
+    const page = await open({}, errs)
+    await gotoTasks(page)
+    expect(await text(page, '[data-task-empty]')).toContain('还没有任务')
+    expect(await page.evaluate(() => document.querySelectorAll('[data-task]').length)).toBe(0)
+    // 边界在页面上就说清：定时 / 工作流的运行没并进来
+    expect(await text(page, '[data-task-scope]')).toContain('暂未并进来')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 45_000)
 
   /**
    * F4c-1 轮次上限：`net-policy.json` 的 `limits.mcpMaxRounds` = 4（单源，ChatDock 由生成物读）。

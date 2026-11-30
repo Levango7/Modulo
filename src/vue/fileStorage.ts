@@ -13,6 +13,7 @@ import { WORKFLOW_DOC_KEY } from './workflow'
 import { MEMORY_DOC_KEY } from './aiMemory'
 import { MCP_DOC_KEY } from './mcp'
 import { ART_DOC_KEY } from './artifactPanel'
+import { TASKS_DOC_KEY } from './tasks'
 
 /**
  * 桌面壳的数据落盘。
@@ -100,6 +101,10 @@ export const DATA_KEYS: readonly string[] = [
   // 右栏产物面板（F-15 P0）：`{width, collapsed, view}`。**必须登记** ——
   // 漏登记的症状同样是"拖完了、重启回到 420"（用户在 P0 里唯一会自己调的尺寸）。
   ART_DOC_KEY,
+  // 「任务账本」（C3，2026-11-30）：一次委托的目标 / 状态 / 会话链接 / 运行。
+  // 同一条纪律：漏登记的症状是"任务页有记录、重启就没了"（而会话历史还在 —— 更迷惑）。
+  // 不进备份/同步（显式清单）：任务是这台机器上你跟它的委托记录，见 §12.118。
+  TASKS_DOC_KEY,
 ]
 
 

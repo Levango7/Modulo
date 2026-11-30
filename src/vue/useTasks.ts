@@ -1,0 +1,84 @@
+/**
+ * 任务账本的存储胶水（通用 agent 应用转型 C3，2026-11-30）。
+ *
+ * 与 `useMemory` 同一条纪律：构造时读档、每次变更落盘；清洗 / 限长 / 状态机全在 `tasks.ts`。
+ * App 级一份（`provide('tasks')`）：任务页与对话坞读的必须是**同一条**账本 ——
+ * 各 new 一份 ref 的症状是「聊天里建了任务、任务页看不见」。
+ */
+import { ref, type Ref } from 'vue'
+import type { StorageAdapter } from './store'
+import {
+  attachConversation,
+  findTaskByConversation,
+  newTask,
+  parseTasksDoc,
+  removeTask,
+  serializeTasks,
+  settleTask,
+  TASKS_DOC_KEY,
+  type Task,
+  type TaskEndStatus,
+} from './tasks'
+
+export interface TasksApi {
+  tasks: Ref<Task[]>
+  /** 起一条任务（新对话首条消息）；返回刚建的那条（id 由调用方要，UI 要拿它回填会话） */
+  start(goal: string): Task
+  /** `ai_chat` 返回会话 id 后回填 */
+  attachRun(id: string, conversationId: string): void
+  /** 结算（只在 running 上生效；重复结算幂等） */
+  settle(id: string, status: TaskEndStatus): void
+  /** 按会话 id 反查任务（「这条会话属于哪条任务」） */
+  findByConversation(conversationId: string): Task | undefined
+  /** 两步删除的第二下 */
+  remove(id: string): void
+}
+
+export function createTasks(storage: StorageAdapter, now: () => number = () => Date.now()): TasksApi {
+  const stamp = (): number => Math.floor(now() / 1000)
+  // 盘上的文档不可信：解析与逐条清洗都在 parseTasksDoc 里（坏条目丢弃，不整份报废）
+  let list = parseTasksDoc(storage.get(TASKS_DOC_KEY))
+  /**
+   * **上次运行留下的 `running` 一律收为「已停止」**（C3）：流只活在内存里，这次启动时
+   * 不可能还有一轮在跑 —— 留着它只会让任务页永远显示「运行中」（对用户撒谎）。
+   * 只在前端这里收，不改写历史；真要有节点权威时，这一条让位给节点状态。
+   */
+  let stale = false
+  for (const t of list) {
+    if (t.status !== 'running') continue
+    list = settleTask(list, t.id, 'cancelled', stamp())
+    stale = true
+  }
+  const tasks = ref<Task[]>(list)
+  const save = (): void => storage.set(TASKS_DOC_KEY, serializeTasks(tasks.value))
+  if (stale) save()
+  let seq = 0
+
+  return {
+    tasks,
+    start(goal) {
+      const at = stamp()
+      // 同毫秒内连建两条也不会撞 id（seq 兜底）
+      const id = `t${at.toString(36)}${(seq++).toString(36)}`
+      const t = newTask(goal, id, at)
+      tasks.value = [t, ...tasks.value]
+      save()
+      return t
+    },
+    attachRun(id, conversationId) {
+      tasks.value = attachConversation(tasks.value, id, conversationId, stamp())
+      save()
+    },
+    settle(id, status) {
+      tasks.value = settleTask(tasks.value, id, status, stamp())
+      save()
+    },
+    findByConversation(conversationId) {
+      return findTaskByConversation(tasks.value, conversationId)
+    },
+    remove(id) {
+      tasks.value = removeTask(tasks.value, id)
+      save()
+    },
+  }
+}

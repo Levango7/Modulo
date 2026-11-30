@@ -5,7 +5,6 @@ import {
   Bot,
   CircleUserRound,
   Clock,
-  ClipboardCheck,
   FileOutput,
   Monitor,
   Plug,
@@ -14,7 +13,7 @@ import {
 import { PAGE_LABEL, PLACEHOLDER_NOTE, type PlaceholderPageId } from '../pages'
 
 /**
- * 诚实占位页（视觉刀 2·二）。**八个占位目的地**此刻没有真实内容，
+ * 诚实占位页（视觉刀 2·二）。**七个占位目的地**此刻没有真实内容，
  * 这页就如实说三件事：
  *
  * 1. 顶部第一句讲产品现状——「这一页还在建设中」（远程页更直接：未立项）；
@@ -22,7 +21,7 @@ import { PAGE_LABEL, PLACEHOLDER_NOTE, type PlaceholderPageId } from '../pages'
  * 3. 不摆假列表、假状态、假计数。
  *
  * `chat` / `workbench` / `settings` 永不进这页（写穿既有 view 或开设置面板）；
- * 知识库与定时是**真实页**（有自己的宿主组件），也不进这页。
+ * 知识库、定时与任务是**真实页**（有自己的宿主组件），也不进这页。
  *
  * 文案纪律（reviewer M-4）：页面上**不出现内部代号**（如「刀 2b」）——
  * 用户看得见的句子只讲产品现状，不讲我们的施工批次名。
@@ -32,7 +31,6 @@ const props = defineProps<{
 }>()
 
 const ICONS: Record<PlaceholderPageId, LucideIcon> = {
-  tasks: ClipboardCheck,
   agent: Bot,
   plugins: Plug,
   docs: FileOutput,

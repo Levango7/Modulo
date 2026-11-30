@@ -85,6 +85,10 @@ const GATED_VUE_MODULES = [
   // 工具审批判定（通用 agent 应用转型 C2，2026-11-30）：哪一步要用户点头是**表驱动**的
   // 纯判定（写与 MCP/未知逐次、只读自动、bypass 语义边界），单测穷举；执行与 await 在组件（E2E）。
   'src/vue/toolExec.ts',
+  // 任务账本（通用 agent 应用转型 C3，2026-11-30）：文档清洗 / 状态机 / 上限 / 排序全是纯判定；
+  // 落盘与 provide 在 `useTasks` 胶水半（同样可断言，一起进受测层）。
+  'src/vue/tasks.ts',
+  'src/vue/useTasks.ts',
   // 模块库搜索（F-09，2026-10-26）：判定层单独成文件就是为了能被断言 —— 本仓**没有组件测试
   // 设施**（无 @vue/test-utils / jsdom），判定留在组件里就只剩 E2E 一层兜底。
   'src/vue/moduleFilter.ts',
@@ -199,7 +203,7 @@ export default defineConfig({
         // 聚合值上完全看不出来。75 不是拍的，是 2026-10-13 实测的最低值。
         'packages/engine/src/**/*.ts': { perFile: { branches: 75 } },
 
-        // ── 逐文件棘轮：29 个受单测门禁的 src/vue 模块（其中 20 个锁 100）──────────
+        // ── 逐文件棘轮：31 个受单测门禁的 src/vue 模块（其中 21 个锁 100）──────────
         // chord / keyboard 锁 100 才是那句话的本意：加一条没测到的分支，当场红。
         'src/vue/appearance.ts': { branches: 95 },
         // AI 配置（F-12 一期）：表驱动覆盖地址判据七行 + 黑名单 + 本机豁免，文档清洗的
@@ -278,6 +282,11 @@ export default defineConfig({
         // 工具审批判定（C2，2026-11-30）：路由 × 注册表 × bypass 的表驱动全覆盖，
         // 隔离跑实测分支 100%，锁满 —— 以后这里多一条"放行"分支而没测，当场红。
         'src/vue/toolExec.ts': { branches: 100 },
+        // 任务账本（C3，2026-11-30）：全量套件实测分支 100（文档清洗 / 状态机 / 上限 /
+        // 排序 / 回填全有用例），锁满 —— 以后这里多一条没测的分支，当场红。
+        'src/vue/tasks.ts': { branches: 100 },
+        // 任务账本的落盘胶水（C3）：读档 / 落盘 / 重开 / 坏档 / 默认时钟全覆盖，锁定 100。
+        'src/vue/useTasks.ts': { branches: 100 },
         'src/vue/outsideClick.ts': { branches: 100 },
         // 模块库搜索（F-09，2026-10-26）：6/6 分支全满 —— 两个 `??`（缺 blurb / 缺 group 的模块，
         // 用例里刻意留了一个两样都没有的「便签」）+ 空查询早退的两侧。锁 100 的语义同 openUI：

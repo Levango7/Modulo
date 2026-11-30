@@ -1,0 +1,264 @@
+import { describe, expect, it } from 'vitest'
+import {
+  attachConversation,
+  cutGoal,
+  findTaskByConversation,
+  newTask,
+  parseTasksDoc,
+  removeTask,
+  serializeTasks,
+  settleTask,
+  TASK_GOAL_MAX,
+  TASK_RUNS_MAX,
+  TASKS_MAX,
+  type Task,
+} from '../../src/vue/tasks'
+
+/**
+ * 任务账本纯层（C3，2026-11-30）。
+ *
+ * 三条主线：
+ * 1. 盘上的文档不可信 —— 坏条目**逐条丢弃**，不整份报废（与 aiMemory 同一条纪律）；
+ * 2. 状态机只认显式事件：`running → done / failed / cancelled`，重复结算幂等；
+ * 3. 基数：1 条任务 = 1 个主会话 + N 次 runs（回填会话只写最近一次未挂上的 run）。
+ */
+
+const T = (over: Partial<Task> = {}): Task => ({
+  id: 't1',
+  goal: '整理今天的待办',
+  createdAt: 100,
+  updatedAt: 100,
+  status: 'running',
+  conversationId: null,
+  runs: [{ conversationId: null, startedAt: 100, endedAt: null, status: 'running' }],
+  ...over,
+})
+
+describe('newTask：起一条 running + 一次未挂会话的 run', () => {
+  it('目标按码点截断；会话 id 先留空，等 ai_chat 返回再回填', () => {
+    const t = newTask('x'.repeat(TASK_GOAL_MAX + 50), 't9', 7)
+    expect(Array.from(t.goal)).toHaveLength(TASK_GOAL_MAX)
+    expect(t.status).toBe('running')
+    expect(t.conversationId).toBeNull()
+    expect(t.runs).toEqual([{ conversationId: null, startedAt: 7, endedAt: null, status: 'running' }])
+  })
+
+  it('cutGoal 去首尾空白（目标就是用户那句话，不存两头的空气）', () => {
+    expect(cutGoal('  你好  ')).toBe('你好')
+  })
+})
+
+describe('parseTasksDoc：坏档逐条丢弃', () => {
+  it('空 / 坏 JSON / tasks 不是数组 → 空清单（不整份报废，也不报错）', () => {
+    expect(parseTasksDoc(null)).toEqual([])
+    expect(parseTasksDoc('')).toEqual([])
+    expect(parseTasksDoc('{oops')).toEqual([])
+    expect(parseTasksDoc('{"tasks":{}}')).toEqual([])
+  })
+
+  it('逐条清洗：缺 id / 缺目标 / 状态不认识 → 丢那一条，其余照留', () => {
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      tasks: [
+        { ...T({ id: 'ok' }), id: 'ok' },
+        { ...T(), id: '' },
+        { ...T(), id: 'no-goal', goal: '   ' },
+        { ...T(), id: 'bad-status', status: 'weird' },
+      ],
+    })
+    const out = parseTasksDoc(raw)
+    expect(out.map((t) => t.id)).toEqual(['ok'])
+  })
+
+  it('runs 同样逐条清洗，且最多留 TASK_RUNS_MAX 次', () => {
+    const runs = Array.from({ length: TASK_RUNS_MAX + 5 }, (_, i) => ({
+      conversationId: `c${i}`,
+      startedAt: i,
+      endedAt: i + 1,
+      status: 'done',
+    }))
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      tasks: [{ ...T(), runs: [...runs, { bogus: true }] }],
+    })
+    const [t] = parseTasksDoc(raw)
+    expect(t.runs).toHaveLength(TASK_RUNS_MAX)
+    // 留的是最后 N 次（最近的运行才有用）
+    expect(t.runs.at(-1)?.conversationId).toBe(`c${TASK_RUNS_MAX + 4}`)
+  })
+
+  it('坏的 run 也是逐条丢：缺 startedAt / 状态不认识 / 不是对象', () => {
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      tasks: [
+        {
+          ...T(),
+          runs: [
+            { conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done' },
+            { conversationId: 'c2', endedAt: 2, status: 'done' },
+            { conversationId: 'c3', startedAt: 1, endedAt: 2, status: 'weird' },
+            'nope',
+            null,
+          ],
+        },
+      ],
+    })
+    const [t] = parseTasksDoc(raw)
+    expect(t.runs.map((r) => r.conversationId)).toEqual(['c1'])
+  })
+
+  it('目标不是字符串 / createdAt 缺失 / conversationId 不是字符串 → 按各自规则处理', () => {
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      tasks: [
+        { ...T(), goal: 42 },
+        { ...T({ id: 'no-created' }), createdAt: undefined },
+        { ...T({ id: 'conv-not-string' }), conversationId: 7 },
+        { ...T({ id: 'conv-empty' }), conversationId: '' },
+        'not-a-task',
+        42,
+      ],
+    })
+    const out = parseTasksDoc(raw)
+    expect(out.map((t) => t.id).sort()).toEqual(['conv-empty', 'conv-not-string'])
+    for (const t of out) expect(t.conversationId).toBeNull()
+  })
+
+  it('条数上限：超了丢最旧的（按 updatedAt 降序保留）', () => {
+    const tasks = Array.from({ length: TASKS_MAX + 3 }, (_, i) => ({ ...T(), id: `t${i}`, updatedAt: i }))
+    const out = parseTasksDoc(JSON.stringify({ schemaVersion: 1, tasks }))
+    expect(out).toHaveLength(TASKS_MAX)
+    expect(out[0]!.updatedAt).toBe(TASKS_MAX + 2)
+    expect(out.at(-1)!.updatedAt).toBe(3)
+  })
+
+  it('字段类型不对时按各自规则处理：id 非字符串丢掉 / 缺 updatedAt 回落 createdAt / runs 非数组当空', () => {
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      tasks: [
+        { ...T(), id: 123 },
+        { ...T({ id: 'no-updated' }), updatedAt: undefined },
+        { ...T({ id: 'runs-not-array' }), runs: 'oops' },
+        { ...T({ id: 'bad-owner' }), owner: 7, revision: Number.NaN, externalRunId: '' },
+      ],
+    })
+    const out = parseTasksDoc(raw)
+    expect(out.map((t) => t.id).sort()).toEqual(['bad-owner', 'no-updated', 'runs-not-array'])
+    const noUpd = out.find((t) => t.id === 'no-updated')!
+    expect(noUpd.updatedAt).toBe(noUpd.createdAt)
+    expect(out.find((t) => t.id === 'runs-not-array')!.runs).toEqual([])
+    const badOwner = out.find((t) => t.id === 'bad-owner')!
+    expect(badOwner.owner).toBeUndefined()
+    expect(badOwner.revision).toBeUndefined()
+    expect(badOwner.externalRunId).toBeUndefined()
+  })
+
+  it('节点权威预留字段原样往返（owner / revision / externalRunId）', () => {
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      tasks: [{ ...T(), owner: 'node-1', revision: 3, externalRunId: 'r-9' }],
+    })
+    const [t] = parseTasksDoc(raw)
+    expect(t).toMatchObject({ owner: 'node-1', revision: 3, externalRunId: 'r-9' })
+    expect(JSON.parse(serializeTasks([t!])).tasks[0]).toMatchObject({ owner: 'node-1', revision: 3, externalRunId: 'r-9' })
+  })
+})
+
+describe('serialize：排序稳定、schemaVersion 固定', () => {
+  it('新在前；同刻按 createdAt 降序；序列化可再解析', () => {
+    const a = T({ id: 'a', createdAt: 1, updatedAt: 2 })
+    const b = T({ id: 'b', createdAt: 2, updatedAt: 2 })
+    const c = T({ id: 'c', createdAt: 9, updatedAt: 1 })
+    const doc = JSON.parse(serializeTasks([c, a, b]))
+    expect(doc.schemaVersion).toBe(1)
+    expect(doc.tasks.map((t: Task) => t.id)).toEqual(['b', 'a', 'c'])
+    expect(parseTasksDoc(serializeTasks([c, a, b])).map((t) => t.id)).toEqual(['b', 'a', 'c'])
+  })
+})
+
+describe('状态机：只认显式事件', () => {
+  it('running → done：任务与最近一次 run 一起收尾', () => {
+    const out = settleTask([T()], 't1', 'done', 200)
+    expect(out[0]).toMatchObject({ status: 'done', updatedAt: 200 })
+    expect(out[0]!.runs[0]).toMatchObject({ status: 'done', endedAt: 200 })
+  })
+
+  it('重复结算幂等（已终态原样返回，不覆盖第一次的结论）', () => {
+    const once = settleTask([T()], 't1', 'done', 200)
+    const twice = settleTask(once, 't1', 'failed', 300)
+    expect(twice[0]!.status).toBe('done')
+    expect(twice[0]!.updatedAt).toBe(200)
+  })
+
+  it('只动指定的那条（别的任务一个字节都不动）', () => {
+    const other = T({ id: 't2', updatedAt: 50 })
+    const out = settleTask([T(), other], 't1', 'cancelled', 200)
+    expect(out[1]).toBe(other)
+  })
+
+  it('settle：最后一次 run 已经收过尾就不再动它（只结还在 running 的那次）', () => {
+    const doneRun: Task = {
+      ...T(),
+      runs: [{ conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done' }],
+    }
+    const out = settleTask([doneRun], 't1', 'failed', 300)
+    expect(out[0]!.status).toBe('failed')
+    expect(out[0]!.runs[0]).toMatchObject({ status: 'done', endedAt: 2 })
+  })
+
+  it('attachConversation：任务与最近一次未挂会话的 run 一起回填', () => {
+    const out = attachConversation([T()], 't1', 'conv-9', 150)
+    expect(out[0]!.conversationId).toBe('conv-9')
+    expect(out[0]!.runs[0]!.conversationId).toBe('conv-9')
+    expect(out[0]!.updatedAt).toBe(150)
+  })
+
+  it('attachConversation：更早的 run 不动；最后一次已挂过会话也不改它', () => {
+    const multi = T({
+      runs: [
+        { conversationId: 'old', startedAt: 1, endedAt: 2, status: 'cancelled' },
+        { conversationId: null, startedAt: 3, endedAt: null, status: 'running' },
+      ],
+    })
+    const out = attachConversation([multi], 't1', 'conv-new', 200)
+    expect(out[0]!.runs[0]!.conversationId).toBe('old')
+    expect(out[0]!.runs[1]!.conversationId).toBe('conv-new')
+
+    const already: Task = {
+      ...multi,
+      runs: [
+        { conversationId: 'old', startedAt: 1, endedAt: 2, status: 'cancelled' },
+        { conversationId: 'done-conv', startedAt: 3, endedAt: 4, status: 'done' },
+      ],
+    }
+    const keep = attachConversation([already], 't1', 'conv-ignored', 300)
+    expect(keep[0]!.runs[1]!.conversationId).toBe('done-conv')
+    expect(keep[0]!.conversationId).toBe('conv-ignored')
+
+    // 不是目标的那条原样返回（同一个引用：不许偷偷更新别人的时间戳）
+    const other = T({ id: 't2', updatedAt: 10 })
+    const mixed = attachConversation([T(), other], 't1', 'conv-x', 400)
+    expect(mixed[1]).toBe(other)
+  })
+})
+
+describe('按会话反查 / 删除', () => {
+  it('任务的主会话与任一 run 的会话都认', () => {
+    const a = T({ id: 'a', conversationId: 'conv-a' })
+    const b = T({
+      id: 'b',
+      conversationId: 'conv-b2',
+      runs: [
+        { conversationId: 'conv-b1', startedAt: 1, endedAt: 2, status: 'cancelled' },
+        { conversationId: 'conv-b2', startedAt: 3, endedAt: null, status: 'running' },
+      ],
+    })
+    expect(findTaskByConversation([a, b], 'conv-a')?.id).toBe('a')
+    expect(findTaskByConversation([a, b], 'conv-b1')?.id).toBe('b')
+    expect(findTaskByConversation([a, b], 'nope')).toBeUndefined()
+  })
+
+  it('删除只删那一条', () => {
+    expect(removeTask([T({ id: 'a' }), T({ id: 'b' })], 'a').map((t) => t.id)).toEqual(['b'])
+  })
+})

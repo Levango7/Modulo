@@ -54,6 +54,7 @@ import AppDock from './vue/components/AppDock.vue'
 import PlaceholderPage from './vue/components/PlaceholderPage.vue'
 import KnowledgePage from './vue/components/KnowledgePage.vue'
 import CronPage from './vue/components/CronPage.vue'
+import TaskPage from './vue/components/TaskPage.vue'
 import PageSheet from './vue/components/PageSheet.vue'
 import { isCanvasPage, isPlaceholderPage, isRealPage, type PageId, type RealPageId } from './vue/pages'
 import {
@@ -68,6 +69,7 @@ import { createAiSessions } from './vue/useAiSessions'
 import { createKnowledge } from './vue/useKnowledge'
 import { createMemory } from './vue/useMemory'
 import { createCron } from './vue/useCron'
+import { createTasks } from './vue/useTasks'
 import { createSkills } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
 import { createMcp } from './vue/useMcp'
@@ -232,6 +234,7 @@ const activePage = computed<PageId>(() => {
 const REAL_PAGE_COMPONENTS: Record<RealPageId, Component> = {
   knowledge: KnowledgePage,
   cron: CronPage,
+  tasks: TaskPage,
 }
 /** 当前是否在真目的地（对话 / 工作台）：占位页不摆会话栏、底栏与画布 */
 const onCanvasPage = computed(() => isCanvasPage(activePage.value))
@@ -600,6 +603,12 @@ provide('aiSessions', aiSessions)
  */
 const knowledge = createKnowledge(storage)
 provide('knowledge', knowledge)
+/**
+ * 「任务账本」的共享状态（C3）：对话坞建任务 / 结算，任务页读它 —— 两处同一份。
+ * 与资料 / 记忆同一形状（构造时读档、变更落盘）；落盘键已登记 DATA_KEYS。
+ */
+const tasks = createTasks(storage)
+provide('tasks', tasks)
 /**
 /**
  * 「AI 记忆」的共享状态（第十五笔）：dock 注入 system 块、设置面板列它删它 —— 两处同一份。

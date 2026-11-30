@@ -17,7 +17,7 @@
  *
  * **2026-11-29 reviewer 修复批（收尾批）补的五条**：
  * - I-1 序列：编辑态改版面 → 点侧栏 → Esc → 点顶栏「工作台」→ 放弃改动 ⇒ 落在**工作台**
- *   （修复前会落到上一次残留的「任务」占位页）；
+ *   （修复前会落到上一次残留的占位页）；
  * - I-2：侧栏**底部三枚**也要有 `.nav.on`（胶囊跟过去 + 不吃全局实心 brand 底）；
  * - I-3：占位页上命令面板的「切到工作台」**可点且真落地**，「切到布局编辑」灰显并写明原因；
  * - I-4：全目的地抽屉的焦点真进真还（进抽屉 / Tab 陷阱 / 关后归还「更多」）；
@@ -337,7 +337,7 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
-  it('点「任务」进诚实占位页：建设中说明 + 数据口径在页面上，会话栏与底栏让位，Dock 四枚接管底部', async () => {
+  it('点「Agent」进诚实占位页：建设中说明 + 数据口径在页面上，会话栏与底栏让位，Dock 四枚接管底部', async () => {
     const errs: string[] = []
     // 1760 宽：容器宽公式下课栏本该常驻（1760−212−224−64−4−8=1248≥1200），
     // 「占位页让栏走」才不是空断言（1440 下栏本来就收着）。
@@ -353,12 +353,12 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
       return clientW - side - 224 - 64 - 4 - 8 - 1200
     })
     expect(margin, '宽屏余量（容得下一根竖滚动条还剩 ≥24px）').toBeGreaterThanOrEqual(24)
-    await page.click('[data-page="tasks"]')
-    await page.waitForSelector('[data-placeholder-page="tasks"]', { timeout: 10000 })
-    const text = await page.evaluate(() => (document.querySelector('[data-placeholder-page="tasks"]') as HTMLElement).innerText)
+    await page.click('[data-page="agent"]')
+    await page.waitForSelector('[data-placeholder-page="agent"]', { timeout: 10000 })
+    const text = await page.evaluate(() => (document.querySelector('[data-placeholder-page="agent"]') as HTMLElement).innerText)
     expect(text, '占位页顶部第一句如实说「建设中」').toContain('这一页还在建设中')
     expect(text, '页面上不出现内部代号（施工批次名不是产品语言）').not.toContain('刀 2b')
-    expect(text, '数据口径写在页面上（真东西住哪）').toContain('今日待办')
+    expect(text, '数据口径写在页面上（真东西住哪）').toContain('形态还没定')
     expect(await visible(page, '.rail'), '占位页会话栏让位').toBe(false)
     expect(await has(page, '[data-chat-bar]'), '工作台底栏让位').toBe(false)
     expect(await has(page, '[data-appdock]'), 'Dock 接管底部导航').toBe(true)
@@ -366,15 +366,15 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     expect(await page.evaluate(() => document.querySelectorAll('[data-appdock-item]').length)).toBe(4)
     expect(await page.evaluate(() => document.querySelectorAll('[data-appdock] .dockitem').length)).toBe(5)
     expect(await has(page, '[data-appdock-more]'), '第 5 枚「更多」在位').toBe(true)
-    expect(await has(page, '[data-page="tasks"][data-active="true"]'), '侧栏 active 跟随').toBe(true)
+    expect(await has(page, '[data-page="agent"][data-active="true"]'), '侧栏 active 跟随').toBe(true)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
   it('占位页点 Dock「工作台」写穿回真画布', async () => {
     const errs: string[] = []
     const page = await open({}, errs)
-    await page.click('[data-page="tasks"]')
-    await page.waitForSelector('[data-placeholder-page="tasks"]', { timeout: 10000 })
+    await page.click('[data-page="agent"]')
+    await page.waitForSelector('[data-placeholder-page="agent"]', { timeout: 10000 })
     await page.click('[data-appdock-item="workbench"]')
     await page.waitForFunction(() => !!document.querySelector('.grid .cell'), { timeout: 10000 })
     expect(await has(page, '[data-appdock]'), '回工作台后 Dock 再让位').toBe(false)
@@ -407,7 +407,7 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     expect(cap0!.dH, '展开态：胶囊高度与 active 行齐').toBeLessThanOrEqual(2)
     await page.click('[data-fold-toggle]')
     expect(await sideW(page), '折叠后 66px 图标轨').toBe(66)
-    expect(await visible(page, '[data-page="tasks"] .lbl'), '折叠后文字收起').toBe(false)
+    expect(await visible(page, '[data-page="agent"] .lbl'), '折叠后文字收起').toBe(false)
     await waitCapsuleSettled(page)
     const cap1 = await capVsActive(page)
     expect(cap1, '折叠后胶囊与 active 行都在').not.toBeNull()
@@ -430,8 +430,8 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
   it('activePage 不落盘：占位页 reload 后回「对话」，不回占位页', async () => {
     const errs: string[] = []
     const page = await open({}, errs)
-    await page.click('[data-page="tasks"]')
-    await page.waitForSelector('[data-placeholder-page="tasks"]', { timeout: 10000 })
+    await page.click('[data-page="agent"]')
+    await page.waitForSelector('[data-placeholder-page="agent"]', { timeout: 10000 })
     await page.reload({ waitUntil: 'networkidle2' })
     await page.waitForSelector('[data-appsidebar]', { timeout: 15000 })
     expect(await has(page, '[data-page="chat"][data-active="true"]'), '冷启动回对话').toBe(true)
@@ -456,8 +456,8 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
   it('I-1：占位页点顶栏「工作台」不被弹走（activePage 由 view 派生，不脱钩）', async () => {
     const errs: string[] = []
     const page = await open({}, errs)
-    await page.click('[data-page="tasks"]')
-    await page.waitForSelector('[data-placeholder-page="tasks"]', { timeout: 10000 })
+    await page.click('[data-page="agent"]')
+    await page.waitForSelector('[data-placeholder-page="agent"]', { timeout: 10000 })
     // 顶栏分段器那枚「工作台」
     await page.evaluate(() => {
       const b = [...document.querySelectorAll<HTMLElement>('.bar .seg button')].find(
@@ -475,8 +475,8 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
   it('I-2：占位页上「布局编辑」禁用 —— 点了既不进编辑态，也不把人弹走', async () => {
     const errs: string[] = []
     const page = await open({}, errs)
-    await page.click('[data-page="tasks"]')
-    await page.waitForSelector('[data-placeholder-page="tasks"]', { timeout: 10000 })
+    await page.click('[data-page="agent"]')
+    await page.waitForSelector('[data-placeholder-page="agent"]', { timeout: 10000 })
     const btn = await page.evaluate(() => {
       const b = [...document.querySelectorAll<HTMLButtonElement>('.bar .seg button')].find((e) =>
         (e.textContent || '').includes('布局编辑'),
@@ -495,7 +495,7 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
       b?.click()
     })
     await new Promise((r) => setTimeout(r, 300))
-    expect(await has(page, '[data-placeholder-page="tasks"]'), '还在占位页（没被弹走）').toBe(true)
+    expect(await has(page, '[data-placeholder-page="agent"]'), '还在占位页（没被弹走）').toBe(true)
     expect(await has(page, '.rail button[data-mode="edit"][data-active="true"]'), '没进编辑态').toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
@@ -565,7 +565,7 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     })
     expect(txCount, '加了卡就该有改动计数').toBeGreaterThanOrEqual(1)
     // 点侧栏「任务」：编辑态先问一句，**不跳走**
-    await page.click('[data-page="tasks"]')
+    await page.click('[data-page="agent"]')
     await page.waitForSelector('.tx-dialog', { timeout: 10000 })
     expect(await isEditing(page), '确认框开着的时候人还在编辑态').toBe(true)
     const askText = await page.evaluate(() => document.querySelector('.tx-dialog')?.textContent || '')
@@ -610,8 +610,8 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
   it('收尾批 I-3：占位页上「切到工作台」真能落地，「切到布局编辑」如实说这一页没有版面可编辑', async () => {
     const errs: string[] = []
     const page = await open({}, errs)
-    await page.click('[data-page="tasks"]')
-    await page.waitForSelector('[data-placeholder-page="tasks"]', { timeout: 10000 })
+    await page.click('[data-page="agent"]')
+    await page.waitForSelector('[data-placeholder-page="agent"]', { timeout: 10000 })
     await page.keyboard.down('Control')
     await page.keyboard.press('KeyK')
     await page.keyboard.up('Control')
@@ -808,11 +808,11 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     const errs: string[] = []
     const page = await open({}, errs)
     // Dock 只在占位页/窄屏在场 —— 1440 的工作台上它让位给底栏
-    await page.click('[data-page="tasks"]')
-    await page.waitForSelector('[data-placeholder-page="tasks"]', { timeout: 10000 })
-    await page.waitForSelector('[data-appdock-item="tasks"]', { timeout: 10000 })
+    await page.click('[data-page="agent"]')
+    await page.waitForSelector('[data-placeholder-page="agent"]', { timeout: 10000 })
+    await page.waitForSelector('[data-appdock-item="notify"]', { timeout: 10000 })
     const box = await page.evaluate(() => {
-      const el = document.querySelector('[data-appdock-item="tasks"]')!
+      const el = document.querySelector('[data-appdock-item="notify"]')!
       const r = el.getBoundingClientRect()
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
     })
@@ -829,7 +829,7 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
      * "放大"那段走不到，**合成**那段（这条用例真正要钉的）一条都不让。
      */
     const fish = await page.evaluate(() => {
-      const el = document.querySelector<HTMLElement>('[data-appdock-item="tasks"]')!
+      const el = document.querySelector<HTMLElement>('[data-appdock-item="notify"]')!
       return {
         s: el.style.getPropertyValue('--fish-s').trim(),
         y: el.style.getPropertyValue('--fish-y').trim(),
@@ -838,20 +838,20 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     const degraded = fish.s === '' || fish.y === ''
     if (degraded) {
       await page.evaluate(() => {
-        const el = document.querySelector<HTMLElement>('[data-appdock-item="tasks"]')!
+        const el = document.querySelector<HTMLElement>('[data-appdock-item="notify"]')!
         el.style.setProperty('--fish-s', '1.38')
         el.style.setProperty('--fish-y', '-14px')
       })
       await settle(450)
     }
-    const hover = await transformOf(page, '[data-appdock-item="tasks"]')
+    const hover = await transformOf(page, '[data-appdock-item="notify"]')
     expect(hover, '读得到 Dock 按钮的 transform').not.toBeNull()
     expect(hover!.scale, '悬停时鱼眼放大了').toBeGreaterThan(1.05)
     expect(hover!.ty, '悬停时鱼眼把按钮顶起来了（负位移）').toBeLessThan(0)
     // 按下：`:active` 合成规则要把按压缩放乘进去（不是退回原大小）
     await page.mouse.down()
     await settle(450)
-    const pressed = await transformOf(page, '[data-appdock-item="tasks"]')
+    const pressed = await transformOf(page, '[data-appdock-item="notify"]')
     expect(pressed, '读得到按压时的 transform').not.toBeNull()
     expect(pressed!.scale, '按压时比悬停时更小（按压反馈还在）').toBeLessThan(hover!.scale)
     expect(
