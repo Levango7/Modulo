@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createTasks } from '../../src/vue/useTasks'
 import { memoryStorage } from '../../src/vue/store'
-import { TASKS_DOC_KEY } from '../../src/vue/tasks'
+import { TASKS_DOC_KEY, TASKS_MAX } from '../../src/vue/tasks'
 
 /**
  * 任务账本的存储胶水（C3，2026-11-30）：构造时读档、每次变更落盘。
@@ -86,6 +86,52 @@ describe('remove：删了就是删了（重开看不见）', () => {
     api.remove(a.id)
     expect(api.tasks.value).toHaveLength(1)
     expect(createTasks(storage, at(100)).tasks.value).toHaveLength(1)
+  })
+})
+
+describe('同一会话的后续消息：reopen 追加一次运行', () => {
+  it('done 之后 reopen 回 running 并多一次 run；盘上也是这一份', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    const t = api.start('写周报')
+    api.attachRun(t.id, 'conv-1')
+    api.settle(t.id, 'done')
+    api.reopen(t.id)
+    expect(api.tasks.value[0]!.status).toBe('running')
+    expect(api.tasks.value[0]!.runs).toHaveLength(2)
+    expect(api.tasks.value[0]!.runs[1]).toMatchObject({ conversationId: 'conv-1', status: 'running' })
+    // 盘上同样是 running + 两次 run（重开时由 stale 规则收为已停止 —— 那是另一条规则，这里只看落盘）
+    const doc = JSON.parse(storage.get(TASKS_DOC_KEY) ?? '{}')
+    expect(doc.tasks[0]).toMatchObject({ status: 'running' })
+    expect(doc.tasks[0].runs).toHaveLength(2)
+  })
+})
+
+describe('启动清理的边界', () => {
+  it('带节点归属的 running 不替节点下结论（owner / externalRunId 跳过）', () => {
+    const storage = memoryStorage()
+    storage.set(
+      TASKS_DOC_KEY,
+      JSON.stringify({
+        schemaVersion: 1,
+        tasks: [
+          { id: 'local', goal: '本地', createdAt: 1, updatedAt: 1, status: 'running', conversationId: null, runs: [] },
+          { id: 'node', goal: '节点', createdAt: 1, updatedAt: 1, status: 'running', conversationId: null, runs: [], owner: 'node-1' },
+        ],
+      }),
+    )
+    const api = createTasks(storage, at(100))
+    const byId = Object.fromEntries(api.tasks.value.map((t) => [t.id, t.status]))
+    expect(byId.local).toBe('cancelled')
+    expect(byId.node, '节点权威的任务保持运行中').toBe('running')
+  })
+
+  it('内存里的账本也封顶（连建 51 条只留 50，且新的在前）', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    for (let i = 0; i < TASKS_MAX + 1; i++) api.start(`第 ${i} 条`)
+    expect(api.tasks.value).toHaveLength(TASKS_MAX)
+    expect(api.tasks.value[0]!.goal).toBe(`第 ${TASKS_MAX} 条`)
   })
 })
 

@@ -215,16 +215,30 @@ function beginTask(goal: string): void {
   const conv = conversationId.value
   if (conv) {
     const found = tasks.findByConversation(conv)
-    currentTaskId = found ? found.id : tasks.start(goal).id
+    if (found) {
+      // 同一会话的后续消息：追加一次 run、状态回 running（C3.1，reviewer I-3）——
+      // 不这样的话任务一旦终态，后续的 stop / error 全是 no-op。
+      tasks.reopen(found.id)
+      currentTaskId = found.id
+    } else {
+      currentTaskId = tasks.start(goal).id
+    }
     return
   }
   currentTaskId = tasks.start(goal).id
 }
 
-/** `ai_chat` 返回会话 id 后，把它挂到这条任务的这次运行上 */
-function attachTaskConversation(convId: string): void {
-  if (!tasks || !currentTaskId) return
-  tasks.attachRun(currentTaskId, convId)
+/**
+ * `ai_chat` 返回会话 id 后，把它挂到**本轮**任务的这次运行上。
+ *
+ * 用本轮捕获的 `turnTaskId` 而不是可变的 `currentTaskId`：`done` 可能先于响应到达
+ * （桩的 `__STUB_AI_DONE_BEFORE_RESOLVE__` 与 Rust spawn 后立刻返回都允许这种时序），
+ * 那时 `settleCurrentTask` 已经把 `currentTaskId` 清空 —— 再读它就永远挂不上会话
+ * （reviewer I-2：任务页没有「查看会话」、下次还会建出第二条任务）。
+ */
+function attachTaskConversation(turnTaskId: string | null, convId: string): void {
+  if (!tasks || !turnTaskId) return
+  tasks.attachRun(turnTaskId, convId)
 }
 
 /** 结算这一轮的任务（幂等：已终态的任务在 `settleTask` 里原样返回） */
@@ -458,14 +472,19 @@ function missingProvider(): boolean {
  * 引用与附件都是**调用方在那一刻的快照**：发出去之后用户再删，不改已发出的请求；
  * 续轮沿用产生那批动作的那一轮的引用快照（`usedChips` 存在助手占位上）。
  */
-async function runTurn(text: string, usedChips: CardChoice[], usedFiles: MountedFile[]): Promise<void> {
+async function runTurn(
+  text: string,
+  usedChips: CardChoice[],
+  usedFiles: MountedFile[],
+  origin: 'user' | 'auto' = 'user',
+): Promise<void> {
   if (!text || busy.value) return
   // 用户又发了话：上一轮的「停止」不再作数（F4c-1 的工具循环读这个标志）
   aborted = false
   // 新的**一轮**：工具清单与路由表重新算（用户可能刚在设置里允许了一个服务）——
   // 生命周期见 `turnTools` 的注释。这里清、`prepareTurnTools` 里算，一线到底。
   endTurnTools()
-  await streamTurn(text, usedChips, usedFiles, 1)
+  await streamTurn(text, usedChips, usedFiles, 1, origin)
 }
 
 /**
@@ -520,11 +539,15 @@ async function streamTurn(
   usedChips: CardChoice[],
   usedFiles: MountedFile[],
   round: number,
+  origin: 'user' | 'auto' = 'user',
 ): Promise<void> {
   if (missingProvider()) return
-  // C3：**只在第一轮建任务**（续跑轮复用同一条）。放在 provider 闸门之后 ——
-  // 没有可用模型服务时这一轮根本没发生，不能留一条永远「运行中」的任务。
-  if (round === 1) beginTask(text)
+  // C3：**只有用户真正发话的第一轮**才建 / 复用任务（续跑轮与「照做」的自动续轮都不建 ——
+  // 自动续轮的 text 是机器拼的工具结果，建任务会把机器文本当「你那条消息」）。
+  // 放在 provider 闸门之后：没有可用模型服务时这一轮根本没发生，不能留一条「运行中」。
+  if (round === 1 && origin === 'user') beginTask(text)
+  /** 本轮的 task id：`done` 可能先于 `ai_chat` 响应到达，那时全局 id 已被结算清空 */
+  const turnTaskId = currentTaskId
   turns.value = [
     ...turns.value,
     { role: 'user', content: text, status: 'done', error: null },
@@ -613,7 +636,7 @@ async function streamTurn(
     if (token !== streamToken) return
     conversationId.value = r.conversationId
     // C3：把这次会话挂到任务的那次运行上（任务页的「查看会话」靠这条链接）
-    attachTaskConversation(r.conversationId)
+    attachTaskConversation(turnTaskId, r.conversationId)
     if (!streamEnded) {
       streamConv.value = r.conversationId
       stoppable.value = true
@@ -716,21 +739,27 @@ async function runToolPhase(
     // `done{tool}` 却一条可跑的都没有 —— 这种事只会发生在 Rust 侧已经逐条拒收之后
     // （工具名不在这次提供的清单里，`ToolEnd{ok:false}` 已经到过了）。那些行在时间线上
     // 就是明摆着的失败，再补一句 notice 只是噪音；**关键是别空转**（不再发请求）。
-    finishToolPhase(idx)
+    // C3.1：这一轮没有任何可执行步骤 ⇒ 任务记失败（不能留在「运行中」）。
+    finishToolPhase(idx, 'failed')
     return
   }
   if (round >= MAX_TOOL_ROUNDS) {
     // 用尽：把话说明白，**不再发请求** —— 放开就是模型自己跟自己聊，
     // 把上下文和账单一起撑爆（这也是单源里那个 4 的来由）
     notice.value = `工具已经连续用了 ${round} 轮，到上限了（最多 ${MAX_TOOL_ROUNDS} 轮）—— 先停在这儿，做过的都留着了`
-    finishToolPhase(idx)
+    // C3.1：轮次用尽 = 这次委托没走到收尾答复 ⇒ 任务记失败
+    finishToolPhase(idx, 'failed')
     return
   }
   await streamTurn(toolResultText(results.map(toolResultLine)), usedChips, [], round + 1)
 }
 
 /** 工具阶段的收尾（三条"不再续跑"的路共用）：结掉剩余 running 行、清 busy、刷历史 */
-function finishToolPhase(idx: number): void {
+function finishToolPhase(idx: number, status: 'failed' | null = null): void {
+  // C3.1（reviewer C-1）：工具阶段的两条**正常终止**路径（无可执行步骤 / 轮次用尽）
+  // 也必须结算任务 —— 否则任务永远停在「运行中」。aborted 那条已在 `stop()` 里记过
+  // 「已停止」，这里传 null 不重复结算（settleTask 本身也幂等）。
+  if (status) settleCurrentTask(status)
   turns.value[idx] = { ...turns.value[idx], tools: settleToolSteps(turns.value[idx].tools) }
   busy.value = false
   streamConv.value = null
@@ -1109,6 +1138,7 @@ function runActs(i: number): void {
     actionResultText(actionResultLines(t.actions, r, (a) => actionLabel(a, idLabel, instanceLabelOf))),
     t.usedChips ?? [],
     [],
+    'auto',
   )
 }
 

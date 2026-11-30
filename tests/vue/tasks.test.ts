@@ -4,10 +4,12 @@ import {
   cutGoal,
   findTaskByConversation,
   newTask,
+  normalizeTasks,
   parseTasksDoc,
   removeTask,
   serializeTasks,
   settleTask,
+  startRun,
   TASK_GOAL_MAX,
   TASK_RUNS_MAX,
   TASKS_MAX,
@@ -239,6 +241,34 @@ describe('状态机：只认显式事件', () => {
     const other = T({ id: 't2', updatedAt: 10 })
     const mixed = attachConversation([T(), other], 't1', 'conv-x', 400)
     expect(mixed[1]).toBe(other)
+  })
+})
+
+describe('同一条任务再跑一次（1 任务 : N runs）', () => {
+  it('startRun：追加一次 run、状态回 running、updatedAt 前推；别的任务不动', () => {
+    const done = settleTask([T()], 't1', 'done', 200)
+    const out = startRun(done, 't1', 300)
+    expect(out[0]).toMatchObject({ status: 'running', updatedAt: 300 })
+    expect(out[0]!.runs).toHaveLength(2)
+    expect(out[0]!.runs[1]).toMatchObject({ status: 'running', endedAt: null, startedAt: 300 })
+    const other = T({ id: 't2', updatedAt: 50 })
+    expect(startRun([T(), other], 't1', 300)[1]).toBe(other)
+  })
+
+  it('startRun：runs 超过上限时丢最早的（最近 N 次才有用）', () => {
+    let tasks: Task[] = [T()]
+    for (let i = 0; i < TASK_RUNS_MAX + 3; i++) tasks = startRun(tasks, 't1', 100 + i)
+    expect(tasks[0]!.runs).toHaveLength(TASK_RUNS_MAX)
+    expect(tasks[0]!.runs.at(-1)!.startedAt).toBe(100 + TASK_RUNS_MAX + 2)
+  })
+})
+
+describe('normalizeTasks：排序 + 封顶的不变量（页面读的就是这一份）', () => {
+  it('按 updatedAt 降序、超过上限截最旧', () => {
+    const list = Array.from({ length: TASKS_MAX + 3 }, (_, i) => T({ id: `t${i}`, updatedAt: i }))
+    const out = normalizeTasks(list)
+    expect(out).toHaveLength(TASKS_MAX)
+    expect(out[0]!.updatedAt).toBe(TASKS_MAX + 2)
   })
 })
 

@@ -17,6 +17,7 @@ import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { TasksApi } from '../useTasks'
 import type { Task, TaskStatus } from '../tasks'
+import { isDesktop } from '../useShell'
 
 const api = inject<TasksApi | null>('tasks', null)
 const sessions = inject<AiSessionsApi | null>('aiSessions', null)
@@ -24,7 +25,6 @@ const bus = inject<CommandBus | null>('commandBus', null)
 
 const list = computed(() => api?.tasks.value ?? [])
 const confirm = ref<string | null>(null)
-const notice = ref<string | null>(null)
 
 const STATUS_TEXT: Record<TaskStatus, string> = {
   running: '运行中',
@@ -57,31 +57,33 @@ function drop(id: string): void {
 async function openConversation(t: Task): Promise<void> {
   const convId = t.conversationId
   if (!convId || !bus || !sessions) return
-  notice.value = null
   const r = bus.dispatch('view.chat')
   if (!r.ok) return
   await nextTick()
   try {
     await sessions.load(convId)
   } catch {
-    // 会话可能已被删除：会话层的错误会在对话坞上显示（C2 起 `data-chat-load-error`），
-    // 这里再补一句"任务还在、对话没了"，免得用户以为任务坏了。
-    notice.value = '那次对话取不到了（可能已被删除）；任务本身还在。'
+    // 会话可能已被删除：切页后本面板**已经卸载**，在这里写 notice 没人渲染 ——
+    // 如实交给对话坞（C2 起它渲染 `sessions.error` / `data-chat-load-error`），不再留死提示。
   }
 }
 </script>
 
 <template>
   <section class="tp" aria-label="任务">
-    <p class="tp-note" data-task-scope>
-      这里记的是你和 AI 的每一次委托：目标（你那条消息）、状态、时间，以及对应哪次对话。
-      定时任务与工作流的运行暂未并进来。
+    <!-- 网页版：如实说清这里为什么永远没有任务（与定时页的 cp-web 同款纪律） -->
+    <p v-if="!isDesktop" class="tp-empty" data-task-web-note>
+      任务只存在桌面版：AI 对话与任务账本都在这台机器上。网页版没有模型服务通道，这一页不会有任务。
     </p>
-    <p v-if="notice" class="tp-err" data-task-notice>{{ notice }}</p>
-    <p v-if="!list.length" class="tp-empty" data-task-empty>
-      还没有任务。开一段对话、说出你想让它做的事，这里就会多一条。
-    </p>
-    <ul v-else class="tp-list">
+    <template v-else>
+      <p class="tp-note" data-task-scope>
+        这里记的是你和 AI 的每一次委托：目标（你那条消息）、状态、时间，以及对应哪次对话。
+        定时任务与工作流的运行暂未并进来。
+      </p>
+      <p v-if="!list.length" class="tp-empty" data-task-empty>
+        还没有任务。开一段对话、说出你想让它做的事，这里就会多一条。
+      </p>
+      <ul v-else class="tp-list">
       <li v-for="t in list" :key="t.id" :data-task="t.id" :data-task-status="t.status">
         <div class="tp-line">
           <span class="goal">{{ t.goal }}</span>
@@ -106,8 +108,9 @@ async function openConversation(t: Task): Promise<void> {
             {{ confirm === t.id ? '确认删除' : '删除' }}
           </button>
         </div>
-      </li>
-    </ul>
+        </li>
+      </ul>
+    </template>
   </section>
 </template>
 

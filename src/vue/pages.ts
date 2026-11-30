@@ -8,8 +8,8 @@
  * - `chat` / `workbench` 是**真目的地**：写穿到既有 `view`（复用 onSelectView），
  *   会话栏与顶栏分段器照旧工作，零新增切换路径。
  * - `settings` 不占页：它开既有 SettingsPanel（七组设置一不动）。
- * - `knowledge` / `cron` 是**真实页面**：有自己的宿主组件（KnowledgePage /
- *   CronPage），既不占画布，也不是占位页。
+ * - `knowledge` / `cron` / `tasks` 是**真实页面**：有自己的宿主组件（KnowledgePage /
+ *   CronPage / TaskPage），既不占画布，也不是占位页。
  * - 其余是**诚实占位页**：真实内容待迁移，占位页顶部第一句就如实说
  *   「这一页还在建设中」，数据口径写在页面上（PLACEHOLDER_NOTE），
  *   不摆假列表假状态；远程页更进一步，如实标「未立项」。

@@ -610,7 +610,6 @@ provide('knowledge', knowledge)
 const tasks = createTasks(storage)
 provide('tasks', tasks)
 /**
-/**
  * 「AI 记忆」的共享状态（第十五笔）：dock 注入 system 块、设置面板列它删它 —— 两处同一份。
  * 与资料同一形状（构造时读档、变更落盘）；见 §12.73。
  */
