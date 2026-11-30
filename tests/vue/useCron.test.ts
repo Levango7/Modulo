@@ -274,3 +274,44 @@ describe('useCron：增删改与落盘', () => {
     expect(storage.get(CRON_DOC_KEY)).toBe(before)
   })
 })
+
+describe('useCron 硬化接线：坏档不花钱、provider 不换家', () => {
+  it('坏档从 storage 读入：坏 weekday / 超长 prompt / 重复 (time,prompt) 都不进任务，tick 只跑该跑的那条', () => {
+    const { cron } = makeCron({
+      seed: {
+        tasks: [
+          { id: 'bad-wd', prompt: '坏周几', time: '09:00', weekday: ['x'], providerId: 'p1', enabled: true },
+          { id: 'long', prompt: 'x'.repeat(4001), time: '09:00', providerId: 'p1', enabled: true },
+          { id: 'dup1', prompt: '周报', time: '09:00', providerId: 'p1', enabled: true },
+          { id: 'dup2', prompt: ' 周报 ', time: '09:00', providerId: 'p1', enabled: true },
+        ],
+        runs: [],
+      },
+    })
+    // 这条断言钉的是**接线**：把 createCron 里的 parseCronDoc 换成裸 JSON.parse 会红
+    expect(cron.tasks.value.map((t) => t.id)).toEqual(['dup1'])
+    expect(cron.tick().map((t) => t.id)).toEqual(['dup1'])
+    expect(invoke.mock.calls.filter((c) => c[0] === 'ai_chat')).toHaveLength(1)
+  })
+
+  it('任务指向的 provider 已删除：零 ai_chat、记 error、不回落第一个（批 2）', () => {
+    const { cron } = makeCron({
+      seed: {
+        tasks: [{ id: 'c1', prompt: '周报', time: '09:00', providerId: 'p9', enabled: true, createdAt: 0 }],
+        runs: [],
+      },
+      providers: () => [{ id: 'p1' }],
+    })
+    expect(cron.tick().map((t) => t.id)).toEqual(['c1'])
+    expect(invoke).not.toHaveBeenCalled()
+    expect(cron.runs.value[0]).toMatchObject({ taskId: 'c1', status: 'error' })
+    expect(cron.runs.value[0]!.error).toContain('已不存在')
+  })
+
+  it('add：未知 / 空 providerId 拒收、不落盘（批 2）', () => {
+    const { cron } = makeCron()
+    expect(cron.add({ prompt: '周报', time: '10:00', providerId: 'p9' }).join()).toContain('已不存在')
+    expect(cron.add({ prompt: '周报', time: '10:01', providerId: '' }).join()).toContain('还没指定')
+    expect(cron.tasks.value).toHaveLength(0)
+  })
+})

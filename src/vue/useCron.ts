@@ -23,6 +23,7 @@ import { cronSystemBlock } from './aiBrief'
 import {
   appendRun,
   addTask,
+  chooseProvider,
   clipRunText,
   CRON_DOC_KEY,
   CRON_RUNS_MAX,
@@ -137,11 +138,12 @@ export function createCron(opts: CronOptions = {}): CronApi {
     })
   }
 
-  /** 执行时的模型服务：任务里存的那个没了就回落第一个可用的；一个都没有如实报错 */
-  function resolveProvider(task: CronTask): string | null {
-    const list = opts.providers?.() ?? []
-    if (!list.length) return null
-    return list.some((p) => p.id === task.providerId) ? task.providerId : list[0].id
+  /**
+   * 执行与建任务共用的服务选择（硬化批 2，纯函数在 `cron.chooseProvider`）：
+   * **只认任务里存的那个 id**，找不到不回落 —— 静默换家等于替用户换一家服务花钱。
+   */
+  function pickProvider(taskProviderId: string): { ok: true; id: string } | { ok: false; reason: string } {
+    return chooseProvider(taskProviderId, opts.providers?.() ?? [])
   }
 
   /**
@@ -149,12 +151,13 @@ export function createCron(opts: CronOptions = {}): CronApi {
    * Rust 那边 spawn 后立刻返回，await 只代表"受理了"。
    */
   async function execute(task: CronTask): Promise<void> {
-    const provider = resolveProvider(task)
-    if (!provider) {
-      record(task.id, 'error', undefined, '没有可用的模型服务：先去「设置 → 实验室」配置并点「测试连接」')
+    const pick = pickProvider(task.providerId)
+    if (!pick.ok) {
+      record(task.id, 'error', undefined, pick.reason)
       persist()
       return
     }
+    const provider = pick.id
     let full = ''
     let failed: string | null = null
     let settled = false
@@ -257,6 +260,10 @@ export function createCron(opts: CronOptions = {}): CronApi {
     runs,
     now,
     add(picked) {
+      // 建任务口也走同一判定（硬化批 2）：未知 / 空 providerId 不落盘 —— 否则会造出
+      // 一条永远跑不了、每天记一次错的任务（批 1.1：'' / null 归一见 cron.addTask）
+      const pick = pickProvider(picked.providerId ?? '')
+      if (!pick.ok) return [pick.reason]
       const before = tasks.value.length
       const r = addTask(tasks.value, picked, clock().getTime())
       tasks.value = r.tasks

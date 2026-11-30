@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   addTask,
   appendRun,
+  chooseProvider,
   clipRunText,
   CRON_MAX_TASKS,
   CRON_PROMPT_MAX,
@@ -431,5 +432,97 @@ describe('定时任务硬化批 1：读档同口径 + 不重复花钱', () => {
     const badMd = addTask([], { prompt: '月报', time: '09:00', monthday: 32 }, 0)
     expect(badMd.tasks).toHaveLength(0)
     expect(badMd.rejected.join()).toContain('重复规则不合法')
+  })
+})
+
+describe('定时任务硬化批 1.1：双复审回执', () => {
+  it('weekday 的 0 / 6 边界：归一升序，周日与周六都 due、周一不 due（reviewer I-1）', () => {
+    const { tasks } = parseCronDoc(
+      JSON.stringify({
+        tasks: [{ id: 'c1', prompt: '周末', time: '09:00', weekday: [6, 0], providerId: 'p1', enabled: true }],
+        runs: [],
+      }),
+    )
+    expect(tasks[0]!.weekday).toEqual([0, 6])
+    // 2026-11-15 周日 / 11-14 周六 / 11-16 周一
+    expect(dueTasks(tasks, [], new Date(2026, 10, 15, 9, 0)).due).toHaveLength(1)
+    expect(dueTasks(tasks, [], new Date(2026, 10, 14, 9, 0)).due).toHaveLength(1)
+    expect(dueTasks(tasks, [], new Date(2026, 10, 16, 9, 0)).due).toHaveLength(0)
+  })
+
+  it('显式 null 字段算坏形态（不是「缺失」）：weekday / monthday 各丢整条（reviewer I-2）', () => {
+    const { tasks } = parseCronDoc(
+      JSON.stringify({
+        tasks: [
+          { id: 'wd', prompt: '坏周几', time: '09:00', weekday: null, providerId: 'p1', enabled: true },
+          { id: 'md', prompt: '坏月日', time: '09:01', monthday: null, providerId: 'p1', enabled: true },
+        ],
+        runs: [],
+      }),
+    )
+    expect(tasks).toEqual([])
+  })
+
+  it('去重先 trim 再比、并折叠零宽：空白 / 零宽变体只留一条（reviewer I-3 / security M-1）', () => {
+    const base = { time: '09:00', providerId: 'p1', enabled: true }
+    const { tasks } = parseCronDoc(
+      JSON.stringify({
+        tasks: [
+          { id: 'c1', prompt: '周报', ...base },
+          { id: 'c2', prompt: ' 周报 ', ...base },
+          { id: 'c3', prompt: '周\u200B报', ...base },
+          { id: 'c4', prompt: '周报', ...base, time: '09:01' },
+        ],
+        runs: [],
+      }),
+    )
+    expect(tasks.map((t) => t.id)).toEqual(['c1', 'c4'])
+  })
+
+  it('去重先于上限：重复项不占 8 条名额（reviewer I-3）', () => {
+    const base = { time: '09:00', providerId: 'p1', enabled: true }
+    const uniq = Array.from({ length: 8 }, (_, i) => ({ id: `u${i}`, prompt: `任务${i}`, ...base }))
+    // 夹在中间的两条重复（不改变「8 条唯一」的结论）
+    const { tasks: parsed } = parseCronDoc(
+      JSON.stringify({
+        tasks: [...uniq.slice(0, 4), { id: 'd1', prompt: '任务0', ...base }, ...uniq.slice(4), { id: 'd2', prompt: '任务7', ...base }],
+        runs: [],
+      }),
+    )
+    expect(parsed).toHaveLength(CRON_MAX_TASKS)
+    expect(parsed.map((t) => t.id)).toEqual(uniq.map((t) => t.id))
+  })
+
+  it('addTask：monthday 清空（v-model.number 给空串）= 每天；0 / 32 仍拒收', () => {
+    const daily = addTask([], { prompt: '每天', time: '09:00', monthday: '' }, 0)
+    expect(daily.rejected).toEqual([])
+    expect('monthday' in daily.tasks[0]!).toBe(false)
+    expect(addTask([], { prompt: '零', time: '09:01', monthday: 0 }, 0).rejected.join()).toContain('重复规则不合法')
+    expect(addTask([], { prompt: '三二', time: '09:02', monthday: 32 }, 0).rejected.join()).toContain('重复规则不合法')
+  })
+
+  it('addTask：恰好 4000 字保留、4001 拒收（M-6 边界）', () => {
+    const ok = addTask([], { prompt: 'x'.repeat(CRON_PROMPT_MAX), time: '09:00' }, 0)
+    expect(ok.tasks).toHaveLength(1)
+    const bad = addTask([], { prompt: 'y'.repeat(CRON_PROMPT_MAX + 1), time: '09:01' }, 0)
+    expect(bad.tasks).toHaveLength(0)
+    expect(bad.rejected.join()).toContain('提示词太长')
+  })
+})
+
+describe('定时任务硬化批 2：provider 严格化（不静默换家）', () => {
+  const list = [{ id: 'p1' }, { id: 'p2' }]
+
+  it('空列表 / 空 id / 未知 id 都是人话失败，且未知 id 绝不回落第一个', () => {
+    expect(chooseProvider('p1', []).ok).toBe(false)
+    expect(chooseProvider('', list)).toMatchObject({ ok: false })
+    const unknown = chooseProvider('p9', list)
+    expect(unknown.ok).toBe(false)
+    expect(unknown).not.toHaveProperty('id')
+    if (!unknown.ok) expect(unknown.reason).toContain('已不存在')
+  })
+
+  it('已知 id 原样返回（不换字母、不 trim 掉内部字符）', () => {
+    expect(chooseProvider('p2', list)).toEqual({ ok: true, id: 'p2' })
   })
 })

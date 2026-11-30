@@ -212,6 +212,24 @@ describe('定时页不持执行工具（协调层与 UI 层不得持执行工具
       expect(PANEL, `CronPanel 缺钩子 ${hook}`).toContain(hook)
     }
   })
+
+  it('模型服务清单可刷新（不是读一次永久缓存的 computed）—— 硬化批 2', () => {
+    // fileStorage.get 不是响应式：computed 没依赖 ⇒ 设置里新加的 provider 这页永远看不见
+    expect(PANEL, 'providers 必须是可刷新的 ref').toMatch(/const providers = ref<.+?>\(\s*\[\]\s*\)/)
+    expect(PANEL, '刷新函数真的读 storage 镜像').toMatch(
+      /function refreshProviders\(\): void \{\s*providers\.value = storage \? parseAiDoc\(storage\.get\(AI_DOC_KEY\)\) : \[\]/,
+    )
+    // 定义 1 处 + 打开表单 / 提交 2 处（mount 用 `onMounted(refreshProviders)` 不带括号）
+    expect(PANEL.match(/refreshProviders\(\)/g) ?? [], '要定义 + 至少两处调用').toHaveLength(3)
+    expect(PANEL, 'mount 时要刷一次').toContain('onMounted(refreshProviders)')
+  })
+
+  it('没有模型服务时不摆「建了也跑不了」的按钮；任务行标出服务已删除 —— 硬化批 2', () => {
+    expect(PANEL, '无 provider 时建任务按钮禁用').toMatch(
+      /:disabled="!cronPrompt\.trim\(\) \|\| !providers\.length"/,
+    )
+    expect(PANEL, '任务行要能看出「指定的服务已删除」').toContain('data-cron-provider-missing')
+  })
 })
 
 describe('CronPage 是薄壳页（标题 + 边界文案 + 面板）', () => {
