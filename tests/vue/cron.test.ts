@@ -215,20 +215,32 @@ describe('定时任务：运行记录', () => {
 })
 
 describe('cron：每周几（周报场景，第四十笔）', () => {
-  it('parse：weekday 合法数组去重升序；坏形态回落「每天」（字段不出现）', () => {
+  it('parse：weekday 合法数组去重升序；坏形态不再是每天 —— 整条任务丢弃', () => {
     const doc = parseCronDoc(
       JSON.stringify({
         tasks: [
           { id: 'c1', prompt: '周报', time: '17:30', weekday: [5, 1, 5], providerId: 'p1', enabled: true },
           { id: 'c2', prompt: '坏形态', time: '08:00', weekday: ['x', 9, null], providerId: 'p1', enabled: true },
-          { id: 'c3', prompt: '不是数组', time: '08:00', weekday: 3, providerId: 'p1', enabled: true },
+          { id: 'c3', prompt: '不是数组', time: '08:01', weekday: 3, providerId: 'p1', enabled: true },
         ],
         runs: [],
       }),
     )
+    // 硬化批 1：坏档的 weekday 若回落成「每天」，就是每天自动花钱 ⇒ 直接丢弃
+    expect(doc.tasks.map((t) => t.id)).toEqual(['c1'])
     expect(doc.tasks[0].weekday).toEqual([1, 5])
-    expect('weekday' in doc.tasks[1]).toBe(false)
-    expect('weekday' in doc.tasks[2]).toBe(false)
+  })
+
+  it('weekday: [] 仍是每天（空选择不是坏形态）；旧档语义不变', () => {
+    const { tasks } = parseCronDoc(
+      JSON.stringify({
+        tasks: [{ id: 'c1', prompt: '每天', time: '09:00', weekday: [], providerId: 'p1', enabled: true }],
+        runs: [],
+      }),
+    )
+    expect(tasks).toHaveLength(1)
+    expect('weekday' in tasks[0]).toBe(false)
+    expect(dueTasks(tasks, [], new Date(2026, 10, 18, 9, 0)).due).toHaveLength(1)
   })
 
   it('旧档没有 weekday：每天照跑（逐字兼容，一天不少）', () => {
@@ -278,26 +290,24 @@ describe('cron：每周几（周报场景，第四十笔）', () => {
 })
 
 describe('cron：每月几日（月报场景，第四十二笔）', () => {
-  it('parse：monthday 只认真整数 1–31；坏形态回落「每天」（字段不出现）', () => {
+  it('parse：monthday 只认真整数 1–31；坏形态不再是每天 —— 整条任务丢弃', () => {
     const doc = parseCronDoc(
       JSON.stringify({
         tasks: [
           { id: 'c1', prompt: '月报', time: '09:00', monthday: 1, providerId: 'p1', enabled: true },
-          { id: 'c2', prompt: '月末', time: '09:00', monthday: 31, providerId: 'p1', enabled: true },
-          { id: 'c3', prompt: '零', time: '09:00', monthday: 0, providerId: 'p1', enabled: true },
-          { id: 'c4', prompt: '三十二', time: '09:00', monthday: 32, providerId: 'p1', enabled: true },
-          { id: 'c5', prompt: '小数', time: '09:00', monthday: 1.5, providerId: 'p1', enabled: true },
-          { id: 'c6', prompt: '字符串', time: '09:00', monthday: '5', providerId: 'p1', enabled: true },
+          { id: 'c2', prompt: '月末', time: '09:01', monthday: 31, providerId: 'p1', enabled: true },
+          { id: 'c3', prompt: '零', time: '09:02', monthday: 0, providerId: 'p1', enabled: true },
+          { id: 'c4', prompt: '三十二', time: '09:03', monthday: 32, providerId: 'p1', enabled: true },
+          { id: 'c5', prompt: '小数', time: '09:04', monthday: 1.5, providerId: 'p1', enabled: true },
+          { id: 'c6', prompt: '字符串', time: '09:05', monthday: '5', providerId: 'p1', enabled: true },
         ],
         runs: [],
       }),
     )
+    // 硬化批 1：坏月日不再回落「每天」，整条丢弃
+    expect(doc.tasks.map((t) => t.id)).toEqual(['c1', 'c2'])
     expect(doc.tasks[0].monthday).toBe(1)
     expect(doc.tasks[1].monthday).toBe(31)
-    expect('monthday' in doc.tasks[2]).toBe(false)
-    expect('monthday' in doc.tasks[3]).toBe(false)
-    expect('monthday' in doc.tasks[4]).toBe(false)
-    expect('monthday' in doc.tasks[5]).toBe(false)
   })
 
   // 2026 年 11 月：1 号是周日、8 号是周日、18 号是周三；2 月只有 28 天
@@ -380,5 +390,46 @@ describe('cron：每月几日（月报场景，第四十二笔）', () => {
     expect(monthdayLabel(undefined)).toBe('')
     expect(MONTHLY_REPORT_PROMPT).toContain('本月')
     expect(MONTHLY_REPORT_PROMPT).toContain('不要修改任何卡片')
+  })
+})
+
+describe('定时任务硬化批 1：读档同口径 + 不重复花钱', () => {
+  it('读档 prompt 超长：丢弃（与新建口同口径）；恰好上限保留', () => {
+    const ok = 'x'.repeat(CRON_PROMPT_MAX)
+    const { tasks } = parseCronDoc(
+      JSON.stringify({
+        tasks: [
+          { id: 'c1', prompt: ok, time: '09:00', providerId: 'p1', enabled: true },
+          { id: 'c2', prompt: `${ok}y`, time: '09:01', providerId: 'p1', enabled: true },
+        ],
+        runs: [],
+      }),
+    )
+    expect(tasks.map((t) => t.id)).toEqual(['c1'])
+  })
+
+  it('读档 (time, prompt) 重复：只留第一条；同时间不同提示 / 同提示不同时间都保留', () => {
+    const base = { providerId: 'p1', enabled: true }
+    const { tasks } = parseCronDoc(
+      JSON.stringify({
+        tasks: [
+          { id: 'c1', prompt: '周报', time: '09:00', ...base },
+          { id: 'c2', prompt: '周报', time: '09:00', ...base },
+          { id: 'c3', prompt: '日报', time: '09:00', ...base },
+          { id: 'c4', prompt: '周报', time: '09:30', ...base },
+        ],
+        runs: [],
+      }),
+    )
+    expect(tasks.map((t) => t.id)).toEqual(['c1', 'c3', 'c4'])
+  })
+
+  it('addTask：坏 weekday / monthday 拒收，不落成每天', () => {
+    const badWd = addTask([], { prompt: '周报', time: '09:00', weekday: 3 as unknown as number[] }, 0)
+    expect(badWd.tasks).toHaveLength(0)
+    expect(badWd.rejected.join()).toContain('重复规则不合法')
+    const badMd = addTask([], { prompt: '月报', time: '09:00', monthday: 32 }, 0)
+    expect(badMd.tasks).toHaveLength(0)
+    expect(badMd.rejected.join()).toContain('重复规则不合法')
   })
 })

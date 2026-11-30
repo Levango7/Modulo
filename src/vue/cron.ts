@@ -122,10 +122,16 @@ function cleanTask(it: Partial<CronTask> | null | undefined, taken: Set<string>)
   if (!it || typeof it !== 'object') return null
   if (!isStr(it.id) || !it.id || taken.has(it.id)) return null
   if (!isStr(it.prompt) || !it.prompt.trim()) return null
+  // 读档也要有上限（硬化批 1）：新建路径一直拒收超长，手改 / 坏档却能把 10MB 提示词
+  // 反复落盘、每个 due 分钟再发一次 —— 与 addTask 同口径丢弃，不改写用户原文
+  if (it.prompt.trim().length > CRON_PROMPT_MAX) return null
   if (!isStr(it.time) || !HM_RE.test(it.time.trim())) return null
-  taken.add(it.id)
   const wd = cleanWeekday(it.weekday)
   const md = cleanMonthday(it.monthday)
+  // 坏形态**不回落每天**（硬化批 1）：一个坏档的 weekday 变成每天，就是每天自动花钱。
+  // 只有「字段缺失」和「`weekday: []`」表示每天（旧档逐字兼容）。
+  if (wd === null || md === null) return null
+  taken.add(it.id)
   return {
     id: it.id,
     prompt: it.prompt.trim(),
@@ -138,20 +144,35 @@ function cleanTask(it: Partial<CronTask> | null | undefined, taken: Set<string>)
   }
 }
 
-/** 每周几的清洗：整数 0–6、去重、升序；**坏形态回落每天**（与「缺省=每天」同一语义） */
-function cleanWeekday(raw: unknown): number[] {
-  if (!Array.isArray(raw)) return []
+/**
+ * 每周几的清洗：整数 0–6、去重、升序。
+ *
+ * 返回 `null` = **坏形态**（键存在但不是数组，或非空数组清洗后一个合法值都没有）——
+ * `cleanTask` 据此丢弃整条任务。`undefined`（字段缺失）与 `[]`（七个都不选）仍返回 `[]`，
+ * 语义是「每天」：旧档与 UI 的默认表示，不能一起判坏。
+ */
+function cleanWeekday(raw: unknown): number[] | null {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) return null
   const seen = new Set<number>()
   for (const d of raw) {
     if (typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6) seen.add(d)
   }
-  return [...seen].sort((a, b) => a - b)
+  const out = [...seen].sort((a, b) => a - b)
+  if (raw.length > 0 && out.length === 0) return null
+  return out
 }
 
-/** 每月几日的清洗：**整数 1–31 单选**；坏形态回落「每天」（与「缺省=每天」同一语义） */
-function cleanMonthday(raw: unknown): number | undefined {
+/**
+ * 每月几日的清洗：**整数 1–31 单选**。
+ *
+ * 返回 `null` = 坏形态（键存在但值不是合法月日）⇒ 丢弃整条任务；`undefined`（字段缺失）
+ * 语义是「每天」。`null` / 字符串 / 0 / 32 / 小数都在这里被拦下，不再回落每天。
+ */
+function cleanMonthday(raw: unknown): number | undefined | null {
+  if (raw === undefined) return undefined
   if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= 31) return raw
-  return undefined
+  return null
 }
 
 function cleanRun(it: Partial<CronRun> | null | undefined, i: number): CronRun | null {
@@ -184,11 +205,20 @@ export function parseCronDoc(raw: string | null): CronDoc {
   const doc = o as Partial<CronDoc> | null
   if (!doc || typeof doc !== 'object') return empty
   const taken = new Set<string>()
+  const slots = new Set<string>()
   const tasks: CronTask[] = []
   if (Array.isArray(doc.tasks)) {
     for (const it of doc.tasks) {
       const t = cleanTask(it as Partial<CronTask>, taken)
-      if (t) tasks.push(t)
+      // 同一 (time, prompt) 只留第一条（硬化批 1）：新建路径本来就拒重，能出现重复的只有
+      // 手改 / 坏档 —— 不折叠的话同一分钟会把这些任务全跑一遍，同一句话扣 N 次费。
+      if (t) {
+        const key = `${t.time}\u0000${t.prompt}`
+        if (!slots.has(key)) {
+          slots.add(key)
+          tasks.push(t)
+        }
+      }
       if (tasks.length >= CRON_MAX_TASKS) break
     }
   }
@@ -251,6 +281,13 @@ export function addTask(
   if (rejected.length) return { tasks: out, rejected }
   const weekday = cleanWeekday(picked.weekday)
   const monthday = cleanMonthday(picked.monthday)
+  // 新建口同样不放过坏重复规则（硬化批 1）：组件传进来的可能是 0 / 32 / 小数 / 杂数组，
+  // 不能因为"反正是用户刚选的"就落成每天
+  if (weekday === null || monthday === null) {
+    if (weekday === null) rejected.push('重复规则不合法（周几要是 0–6 的整数）')
+    if (monthday === null) rejected.push('重复规则不合法（每月几日要是 1–31 的整数）')
+    return { tasks: out, rejected }
+  }
   if (out.some((t) => t.time === time && t.prompt === prompt)) {
     rejected.push('这个时间已经有一条一样的任务了')
     return { tasks: out, rejected }
