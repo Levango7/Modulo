@@ -274,12 +274,19 @@ export function chooseProvider(taskProviderId: string, providers: readonly Provi
   if (!providers.length) {
     return { ok: false, reason: '没有可用的模型服务：先去「设置 → 实验室」配置并点「测试连接」' }
   }
-  const id = taskProviderId.trim()
-  if (!id) return { ok: false, reason: '这个任务还没指定模型服务：删掉重建并选一个服务' }
-  if (!providers.some((p) => p.id === id)) {
-    return { ok: false, reason: '任务指定的模型服务已不存在：删掉重建并选一个现有服务' }
+  // 只把 trim 用于**判空**；匹配用原串（security M-2）：任务里存 ` p1` 时若 trim 后命中
+  // 另一条 `p1`，就等于把执行落到了用户没指定的那家 —— 宁可 fail-closed。
+  if (!taskProviderId.trim()) return { ok: false, reason: '这个任务还没指定模型服务：删掉重建并选一个服务' }
+  if (!providers.some((p) => p.id === taskProviderId)) {
+    return { ok: false, reason: '指定的模型服务已不存在：请选择一个现有服务' }
   }
-  return { ok: true, id }
+  return { ok: true, id: taskProviderId }
+}
+
+/** 表单里的服务选择校正：清单里还有它就保留，否则落第一个（空清单 → `''`）。
+ *  抽成纯函数是为了让「显示 A、提交 B」的校正逻辑有行为判据（仓库无组件测试设施）。 */
+export function pickFormProvider(current: string, providers: readonly ProviderLite[]): string {
+  return providers.some((p) => p.id === current) ? current : (providers[0]?.id ?? '')
 }
 
 export interface PickedTask {
@@ -327,7 +334,10 @@ export function addTask(
     if (monthday === null) rejected.push('重复规则不合法（每月几日要是 1–31 的整数）')
     return { tasks: out, rejected }
   }
-  if (out.some((t) => t.time === time && t.prompt === prompt)) {
+  // 与读档同一条归一比较（security M-1）：新建口若只比原串，全角/半角等 NFKC 等价的两条
+  // 会各入一条、同一分钟各扣一次费，重启后又被读档去重静默吞掉一条
+  const slot = slotPrompt(prompt)
+  if (out.some((t) => t.time === time && slotPrompt(t.prompt) === slot)) {
     rejected.push('这个时间已经有一条一样的任务了')
     return { tasks: out, rejected }
   }

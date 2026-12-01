@@ -14,6 +14,7 @@ import {
   monthdayLabel,
   newTaskId,
   parseCronDoc,
+  pickFormProvider,
   removeTask,
   serializeCronDoc,
   setTaskEnabled,
@@ -463,20 +464,32 @@ describe('定时任务硬化批 1.1：双复审回执', () => {
     expect(tasks).toEqual([])
   })
 
-  it('去重先 trim 再比、并折叠零宽：空白 / 零宽变体只留一条（reviewer I-3 / security M-1）', () => {
+  it('盘上的 monthday: "" 仍算坏档丢弃（只有 addTask 入参把「清空」当每天）', () => {
+    const { tasks } = parseCronDoc(
+      JSON.stringify({
+        tasks: [{ id: 'c1', prompt: '坏月日', time: '09:00', monthday: '', providerId: 'p1', enabled: true }],
+        runs: [],
+      }),
+    )
+    expect(tasks).toEqual([])
+  })
+
+  it('去重先 trim 再比、并折叠零宽 / 全半角：变体只留一条（reviewer I-3 / security M-1）', () => {
     const base = { time: '09:00', providerId: 'p1', enabled: true }
     const { tasks } = parseCronDoc(
       JSON.stringify({
         tasks: [
-          { id: 'c1', prompt: '周报', ...base },
-          { id: 'c2', prompt: ' 周报 ', ...base },
-          { id: 'c3', prompt: '周\u200B报', ...base },
-          { id: 'c4', prompt: '周报', ...base, time: '09:01' },
+          { id: 'c1', prompt: '周报（周五）', ...base },
+          { id: 'c2', prompt: ' 周报（周五） ', ...base },
+          { id: 'c3', prompt: '周\u200B报（周五）', ...base },
+          { id: 'c4', prompt: '周报(周五)', ...base },
+          { id: 'c5', prompt: '周报（周五）', ...base, time: '09:01' },
         ],
         runs: [],
       }),
     )
-    expect(tasks.map((t) => t.id)).toEqual(['c1', 'c4'])
+    // c4 是全角/半角 NFKC 等价（security M-1 的覆盖点），也应折叠
+    expect(tasks.map((t) => t.id)).toEqual(['c1', 'c5'])
   })
 
   it('去重先于上限：重复项不占 8 条名额（reviewer I-3）', () => {
@@ -514,7 +527,9 @@ describe('定时任务硬化批 2：provider 严格化（不静默换家）', ()
   const list = [{ id: 'p1' }, { id: 'p2' }]
 
   it('空列表 / 空 id / 未知 id 都是人话失败，且未知 id 绝不回落第一个', () => {
-    expect(chooseProvider('p1', []).ok).toBe(false)
+    const empty = chooseProvider('p1', [])
+    expect(empty.ok).toBe(false)
+    if (!empty.ok) expect(empty.reason).toContain('没有可用的模型服务')
     expect(chooseProvider('', list)).toMatchObject({ ok: false })
     const unknown = chooseProvider('p9', list)
     expect(unknown.ok).toBe(false)
@@ -522,7 +537,26 @@ describe('定时任务硬化批 2：provider 严格化（不静默换家）', ()
     if (!unknown.ok) expect(unknown.reason).toContain('已不存在')
   })
 
+  it('匹配用原串（不 trim）：` p1` 不会命中 `p1` 那一家（security M-2）', () => {
+    expect(chooseProvider(' p1', list).ok).toBe(false)
+    expect(chooseProvider('p1 ', list).ok).toBe(false)
+  })
+
   it('已知 id 原样返回（不换字母、不 trim 掉内部字符）', () => {
     expect(chooseProvider('p2', list)).toEqual({ ok: true, id: 'p2' })
+  })
+
+  it('addTask：NFKC 等价提示词同时间拒收（与读档同口径，security M-1）', () => {
+    const first = addTask([], { prompt: '周报（周五）', time: '09:00' }, 0)
+    expect(first.tasks).toHaveLength(1)
+    const second = addTask(first.tasks, { prompt: '周报(周五)', time: '09:00' }, 1000)
+    expect(second.tasks).toHaveLength(1)
+    expect(second.rejected.join()).toContain('已经有一条一样')
+  })
+
+  it('pickFormProvider：还在就保留，删了就落第一个，空清单给空串（校正逻辑的行为判据）', () => {
+    expect(pickFormProvider('p2', list)).toBe('p2')
+    expect(pickFormProvider('p9', list)).toBe('p1')
+    expect(pickFormProvider('p2', [])).toBe('')
   })
 })
