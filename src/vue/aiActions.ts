@@ -3,7 +3,8 @@
  *
  * 这一层解决的是 README 第一支柱缺的那一半：AI 现在只会说，不会动。模型在回复里写
  * 动作行（`@@act {json}`）只是**提议**；解析、校验、"哪些能做 / 哪些看不懂"全在这里，
- * 真正的写在用户点「照做」之后（胶水层，走既有 store / cardData 写入口 ⇒ 全部进撤销栈）。
+ * 真正的写在用户点「照做」之后（胶水层，走既有 store / cardData 写入口 ⇒ 卡片改动进
+ * 撤销栈；记忆 / 资料 / 技能的新增走各自清单，**不进撤销栈**，见 `undoHint`）。
  *
  * 三条纪律（与 `aiChat.ts` 同一族）：
  * 1. **AI 永不直接写**：这一层连一个副作用都没有 —— 同一份文本进，同一份结论出。
@@ -767,7 +768,8 @@ export function runOneAction(
 /**
  * 顺次执行提议。**首败即停**（与工作流同一条纪律）：后面几条的前提可能依赖前面，
  * 前一条没落成还往下走，只会留下一串半成品。已执行的不回滚 —— 撤销是用户的事
- * （所有动作都经过既有写入口，Ctrl+Z 撤得掉）。
+ * （卡片改动都经过既有写入口，Ctrl+Z 撤得掉；记忆 / 资料 / 技能的新增不进撤销栈，
+ * 见 `undoHint`）。
  *
  * 只是 `runOneAction` 的循环外壳：`done` / `values` 的口径与单步那份**同一个判断**，
  * 不在这里另算一遍。
@@ -783,6 +785,59 @@ export function runActions(
     values.push(one.value)
   }
   return { ok: true, done: actions.length, values }
+}
+
+/**
+ * 每种动作的撤销归属（**穷尽映射**：联合类型新增一个动作而不登记会编译报错，
+ * 不会静默按「卡片可撤销」处理 —— 这是工具面扩容时最容易复发的假承诺）。
+ * - `card-undo`：走 store / cardData 写入口，进撤销栈；
+ * - `no-undo`：新增到自有库（记忆 / 资料 / 技能），不进撤销栈；
+ * - `readonly`：什么都不改（`context.read`）。
+ */
+const UNDO_KIND: Record<AiAction['type'], 'card-undo' | 'no-undo' | 'readonly'> = {
+  addCard: 'card-undo',
+  'todo.add': 'card-undo',
+  'ledger.add': 'card-undo',
+  'sticky.append': 'card-undo',
+  'countdown.set': 'card-undo',
+  'habit.check': 'card-undo',
+  'todo.done': 'card-undo',
+  'todo.done_many': 'card-undo',
+  'habit.check_many': 'card-undo',
+  'memory.add': 'no-undo',
+  'knowledge.add': 'no-undo',
+  'skill.add': 'no-undo',
+  'context.read': 'readonly',
+}
+
+/**
+ * 「照做」之后的撤销提示（纯函数，按动作类型说真话）。
+ *
+ * 以前 `runActs` 不管跑了什么都写「Ctrl+Z 可以撤销」—— 但记忆 / 资料 / 技能的新增
+ * 不进撤销栈，这是假承诺；纯读批则根本没改动，也不该提撤销。
+ */
+export function undoHint(actions: readonly AiAction[]): string {
+  const kinds = actions.map((a) => UNDO_KIND[a.type])
+  if (!kinds.some((k) => k !== 'readonly')) return '这次只读，没有改动'
+  if (kinds.some((k) => k === 'no-undo')) {
+    return '卡片改动可以 Ctrl+Z 撤销；记忆 / 资料 / 技能这类新增不在撤销栈里（可在设置或对应页删除）'
+  }
+  return '卡片改动可以 Ctrl+Z 撤销'
+}
+
+/**
+ * 「照做」后的整句提示（成功 / 半途失败 / 全失败）—— 组件只负责显示。
+ *
+ * 半途失败只看**已执行前缀**（`runActions` 的 `done` 是首败前的成功条数）：后面的
+ * 没跑就不该被描述成可撤销 / 可删除。用「已执行」而不是「已生效」：写入口返回成功
+ * 不等于存储适配器一定落盘。
+ */
+export function actionsNote(actions: readonly AiAction[], r: RunResult): string {
+  if (r.ok) return `做完了 —— ${undoHint(actions)}`
+  if (r.done > 0) {
+    return `做了一半：第 ${r.done + 1} 个没做成（${r.error}）；前面 ${r.done} 个已经执行 —— ${undoHint(actions.slice(0, r.done))}`
+  }
+  return `没做成：${r.error}`
 }
 
 /**

@@ -71,6 +71,7 @@ import {
   actionLabel,
   actionResultLines,
   actionResultText,
+  actionsNote,
   actStepStatuses,
   isActionResult,
   parseActions,
@@ -660,8 +661,8 @@ async function streamTurn(
  * 四条不变量（契约之外的补充，都落在这里）：
  * 1. **同一 `id` 只执行一次**：`toolStart` 可能因重连/重放来两次，执行前查集合。
  * 2. **失败不终止循环**：失败结果照常回灌，让模型自己决定下一步（它可能换个做法）。
- * 3. **停止立即生效**：每一步之前都查 `aborted` 与 token。已经写下去的不回滚（那是撤销栈的事），
- *    但绝不再往下走一步。
+ * 3. **停止立即生效**：每一步之前都查 `aborted` 与 token。已经写下去的不回滚（卡片改动
+ *    走撤销栈；记忆 / 资料 / 技能的新增本就不可撤销），但绝不再往下走一步。
  * 4. **收尾只有一条路**：要么续跑（`streamTurn`），要么清掉 `busy` 并说明为什么停 ——
  *    不许出现"界面在转、实际没人干活"。
  */
@@ -1069,17 +1070,14 @@ function actsHead(t: Turn): string {
 
 /**
  * 「照做」：顺次执行（首败即停），全部走唯一执行路由的写入口 —— `store.add` 进版面历史、
- * `cardData` 的写进内容历史 ⇒ **Ctrl+Z 撤得掉**。往哪写在那里，"能不能做"在纯层。
+ * `cardData` 的写进内容历史 ⇒ **卡片改动 Ctrl+Z 撤得掉**；记忆 / 资料 / 技能的新增不进
+ * 撤销栈，提示里要说真话（`actionsNote` → `undoHint`）。往哪写在那里，"能不能做"在纯层。
  */
 function runActs(i: number): void {
   const t = turns.value[i]
   if (!t?.actions?.length || t.actionsState !== 'pending') return
   const r = runActions(t.actions, toolRunner.apply)
-  const note = r.ok
-    ? '做完了 —— Ctrl+Z 可以撤销'
-    : r.done > 0
-      ? `做了一半：第 ${r.done + 1} 个没做成（${r.error}）；前面 ${r.done} 个已经生效 —— Ctrl+Z 可以撤销`
-      : `没做成：${r.error}`
+  const note = actionsNote(t.actions, r)
   turns.value[i] = { ...t, actionsState: 'done', actionsNote: note, actSteps: actStepStatuses(t.actions, r) }
   // v1.2（agent 循环）：把逐条结果回喂给模型，让它接着往下办。**只续这一轮** ——
   // 它再提议，还是要等下一次点头（循环由"确认"这件事自然限流）。
