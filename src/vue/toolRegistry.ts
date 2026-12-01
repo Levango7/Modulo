@@ -90,6 +90,9 @@ export const MCP_TOOL_META = {
 const id = { type: 'string', description: '卡实例 id（多实例时定点到某一实例；从 context.read 的清单里抄）' }
 const title = { type: 'string', description: '按标题定点（标签从 context.read 的清单里抄，要一字不差；与 id 类参数只能给一个）' }
 
+/** 只读动作（不写用户数据）；其余动作都会写 */
+const READ_ACTIONS: ReadonlySet<string> = new Set(['context.read', 'task.current'])
+
 /** 造一条内置工具记录（下发的 `parameters` 就是这里拼出来的对象） */
 function entry(
   actionType: string,
@@ -107,9 +110,9 @@ function entry(
     parameters: { type: 'object', properties, required },
     source: 'builtin',
     executor: 'local',
-    // 13 条里只有 context.read 是只读；其余都会写用户数据（登记表测试按这条兜底）
-    risk: actionType === 'context.read' ? 'read' : 'write',
-    approval: actionType === 'context.read' ? 'auto' : 'always',
+    // 只读动作清单在上一行；登记表测试按这条兜底
+    risk: READ_ACTIONS.has(actionType) ? 'read' : 'write',
+    approval: READ_ACTIONS.has(actionType) ? 'auto' : 'always',
   }
 }
 
@@ -260,5 +263,14 @@ export const TOOL_ENTRIES: readonly BuiltinToolEntry[] = [
       },
     },
     ['titles'],
+  ),
+  // A1（2026-12-01）：只读当前任务 —— 只看目标 / 状态 / 运行次数与最近一次状态，
+  // 不读消息正文、不跨会话、不列全部任务（ARCHITECTURE §12.127）
+  entry(
+    'task.current',
+    'task_current',
+    '看一眼当前任务',
+    '只读地看一眼当前这条任务：目标、状态、运行次数与最近一次运行的状态。不读消息正文，也不列别的会话。',
+    {},
   ),
 ]

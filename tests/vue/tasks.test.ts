@@ -13,6 +13,8 @@ import {
   TASK_GOAL_MAX,
   TASK_RUNS_MAX,
   TASKS_MAX,
+  TASK_STATUS_LABEL,
+  taskSummary,
   type Task,
 } from '../../src/vue/tasks'
 
@@ -290,5 +292,33 @@ describe('按会话反查 / 删除', () => {
 
   it('删除只删那一条', () => {
     expect(removeTask([T({ id: 'a' }), T({ id: 'b' })], 'a').map((t) => t.id)).toEqual(['b'])
+  })
+})
+
+describe('task.current 的只读摘要（A1）', () => {
+  it('没有当前任务：如实说，不编', () => {
+    expect(taskSummary(undefined)).toBe('这条会话还没有任务（新对话的第一条消息会建一条）')
+  })
+
+  it('有任务：目标 / 状态 / 运行次数 / 最近一次状态都在', () => {
+    const t = T({
+      goal: '整理周报',
+      status: 'running',
+      runs: [
+        { conversationId: 'c1', startedAt: 100, endedAt: 200, status: 'done' },
+        { conversationId: 'c1', startedAt: 300, endedAt: null, status: 'running' },
+      ],
+    })
+    const s = taskSummary(t)
+    expect(s).toContain('当前任务：整理周报')
+    expect(s).toContain(`状态：${TASK_STATUS_LABEL.running}`)
+    expect(s).toContain('最近一次运行：运行中')
+    expect(s).toContain('共 2 次运行')
+    // 只读摘要不复制消息正文（任务里本来也只有截断后的 goal）
+  })
+
+  it('还没跑过：说还没有运行记录', () => {
+    const s = taskSummary(T({ runs: [] }))
+    expect(s).toContain('还没有运行记录')
   })
 })

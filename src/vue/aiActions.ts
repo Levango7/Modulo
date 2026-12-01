@@ -105,6 +105,9 @@ export type AiAction =
       /** v1.8：读这一条技能（提示词模板）—— 与读卡 / 搜索互斥 */
       skillId?: string
     }
+  // A1（通用 agent 转型，2026-12-01）：只读当前任务（目标 / 状态 / 运行次数与最近一次状态）
+  // —— 不读消息正文、不跨会话、不列全部任务（正本 §12.127）
+  | { type: 'task.current' }
 
 /**
  * 版面上的一张卡实例（胶水层从板上 items 解析给纯层校验用，第十八笔）。
@@ -514,6 +517,8 @@ function actionFromFolded(o: Record<string, unknown>, ctx: ActionContext): AiAct
     if (moduleIds) return { type: 'context.read', moduleIds, ...tail }
     return instanceId ? { type: 'context.read', moduleId, instanceId, ...tail } : { type: 'context.read', moduleId, ...tail }
   }
+  // A1 只读当前任务：无参数（多余字段忽略 —— 与 context.read 看清单同口径）
+  if (type === 'task.current') return { type: 'task.current' }
   return { bad: `它想做「${clip(type || '（没写 type）', 24)}」这件事 —— 这一版还不会` }
 }
 
@@ -669,6 +674,8 @@ export function actionLabel(
       if (a.full && name) return `看一眼整张「${name}」`
       return a.moduleId ? `看一眼「${name}」卡` : '看一眼版面清单'
     }
+    case 'task.current':
+      return '看一眼当前任务'
   }
 }
 
@@ -808,6 +815,7 @@ const UNDO_KIND: Record<AiAction['type'], 'card-undo' | 'no-undo' | 'readonly'> 
   'knowledge.add': 'no-undo',
   'skill.add': 'no-undo',
   'context.read': 'readonly',
+  'task.current': 'readonly',
 }
 
 /**
@@ -949,6 +957,7 @@ export function actionPrompt(): string {
     `- \`${ACTION_PREFIX} {"type":"context.read","moduleIds":["todo","habit"]}\` —— 一次看一组卡（最多 ${ACTION_READ_MULTI_MAX} 张，看到的内容一条消息带回）；`,
     `- \`${ACTION_PREFIX} {"type":"context.read","moduleId":"sticky","full":true}\` —— 读整张卡不截断（长内容用，最多 ${ACTION_READ_FULL_MAX} 字；不给 full 就只取开头 ${ACTION_READ_MAX} 字）；`,
     `- \`${ACTION_PREFIX} {"type":"context.read","query":"体检"}\` —— 按内容找东西（在**卡片 / 资料 / 技能**里找写到过这些词的那些，最多 ${ACTION_SEARCH_MAX} 条，每条给关键词前后一小段；词与词之间是「都要出现」；与 moduleId / instanceId / full / docId / skillId 互斥）。`,
+    `- \`${ACTION_PREFIX} {"type":"task.current"}\` —— 看一眼当前这条任务（目标 / 状态 / 运行次数与最近一次状态；**只读**，不读消息正文，也不列别的会话）。`,
     `同一张卡开了多张实例时（比如两块「习惯」），在动作里加 \`"instanceId":"habit:2"\` 就能定点写那一张；不给就写第一张。实例 id 从 \`context.read\` 看一眼版面清单里抄。`,
     `不想数 id 也可以：在要定点的动作里加 \`"title":"习惯（2）"\`（单实例写卡名，比如 \`"title":"待办"\`；多实例写带序号的标签，从 \`context.read\` 的清单里一字不差地抄）；title 与 moduleId / instanceId / moduleIds 只能给一个。`,
     `一次最多 ${ACTION_MAX_PER_REPLY} 个。动作只是提议 —— 用户点「照做」才会生效，所以正文里照常把你要做的事说清楚；不需要动手就不要写动作行。`,

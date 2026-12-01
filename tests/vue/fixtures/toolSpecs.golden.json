@@ -313,5 +313,14 @@
         "titles"
       ]
     }
+  },
+  {
+    "name": "task_current",
+    "description": "只读地看一眼当前这条任务：目标、状态、运行次数与最近一次运行的状态。不读消息正文，也不列别的会话。",
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": []
+    }
   }
 ]

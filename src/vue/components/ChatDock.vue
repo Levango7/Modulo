@@ -93,6 +93,7 @@ import { habitOf, stickyOf, todosOf, writeCountdown, writeHabit, writeSticky } f
 import ChatTimeline from './ChatTimeline.vue'
 import { createToolExecutor, type ToolAsk } from '../toolExec'
 import type { TasksApi } from '../useTasks'
+import { taskSummary } from '../tasks'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
 
@@ -1040,6 +1041,11 @@ function writeAction(a: AiAction): string | undefined {
     if (rejected.length) throw new Error(rejected.join('；'))
   } else if (a.type === 'context.read') {
     return readContext(a)
+  } else if (a.type === 'task.current') {
+    // A1 只读：只看**当前这条**任务；没有就如实说（不列全部任务、不跨会话）
+    const id = currentTaskId
+    const found = id ? tasks?.tasks.value.find((t) => t.id === id) : undefined
+    return taskSummary(found)
   }
   return undefined
 }

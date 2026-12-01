@@ -68,6 +68,28 @@ export interface Task {
   externalRunId?: string
 }
 
+/** 状态的人话（任务页与 agent 的 task.current 共用同一份） */
+export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
+  running: '运行中',
+  done: '完成',
+  failed: '失败',
+  cancelled: '已停止',
+}
+
+/**
+ * 当前任务的只读摘要（agent 工具 `task.current` 用）：
+ * 只给目标 / 状态 / 运行次数与最近一次状态 —— **不读消息正文、不跨会话**。
+ * 空态如实说「还没有任务」，不编。
+ */
+export function taskSummary(task: Task | undefined): string {
+  if (!task) return '这条会话还没有任务（新对话的第一条消息会建一条）'
+  const last = task.runs[task.runs.length - 1]
+  const tail = last
+    ? `；最近一次运行：${TASK_STATUS_LABEL[last.status]}（共 ${task.runs.length} 次运行）`
+    : '；还没有运行记录'
+  return `当前任务：${task.goal}\n状态：${TASK_STATUS_LABEL[task.status]}${tail}`
+}
+
 function cleanRun(v: unknown): TaskRun | null {
   if (!isRec(v)) return null
   const startedAt = num(v.startedAt)

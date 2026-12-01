@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import puppeteer from 'puppeteer-core'
 import type { Browser, ElementHandle, Page } from 'puppeteer-core'
 import { allowPendingTools, chromePath, enterWorkbench, gotoWorkbench } from './chrome'
+import { TOOL_ENTRIES } from '../../src/vue/toolRegistry'
 
 const EXE = chromePath()
 const skip = !EXE
@@ -355,21 +356,7 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     await page2.waitForSelector('[data-role="assistant"][data-status="done"]', { timeout: 15000 })
     const on = (await calls(page2)).filter((c) => c.cmd === 'ai_chat').at(-1)!
     const tools = on.args.tools as { name: string; parameters: { type: string } }[]
-    expect(tools.map((t) => t.name).sort()).toEqual([
-      'add_card',
-      'context_read',
-      'countdown_set',
-      'habit_check',
-      'habit_check_many',
-      'knowledge_add',
-      'ledger_add',
-      'memory_add',
-      'skill_add',
-      'sticky_append',
-      'todo_add',
-      'todo_done',
-      'todo_done_many',
-    ])
+    expect(tools.map((t) => t.name).sort()).toEqual(TOOL_ENTRIES.map((e) => e.wireName).sort())
     expect(tools.every((t) => t.parameters.type === 'object')).toBe(true)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
@@ -513,9 +500,7 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     })
     expect(probe.round, '续跑用的是第 2 轮').toBe(2)
     // 工具清单必须真传下去 —— 不传的话模型根本不可能发 toolStart（P1a 在线上一直是这个状态）
-    expect([...(probe.tools ?? [])].sort()).toEqual(
-      ['add_card', 'todo_add', 'ledger_add', 'sticky_append', 'countdown_set', 'habit_check', 'memory_add', 'knowledge_add', 'skill_add', 'context_read', 'todo_done', 'todo_done_many', 'habit_check_many'].sort(),
-    )
+    expect([...(probe.tools ?? [])].sort()).toEqual(TOOL_ENTRIES.map((e) => e.wireName).sort())
     // ② 回灌：第 2 轮的消息里多了一条 user（那条带着标记的工具结果）
     expect((probe.roles ?? []).filter((r) => r === 'user')).toHaveLength(2)
 
@@ -532,6 +517,36 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     const led = await taskLedger(page)
     expect(led, '续轮不建第二条任务').toHaveLength(1)
     expect(led[0]!.status).toBe('done')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
+
+  /**
+   * A1（2026-12-01）：只读任务工具 `task_current`。
+   * 与上面写工具的差别：**不弹审批**（只读自动）、执行只读当前任务、不写任何数据。
+   */
+  it('只读任务工具（A1）：task_current 自动执行、不弹允许，结果回灌', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        reply: '看过了。',
+        aiTools: true,
+        toolLoop: [{ id: 'call-1', name: 'task_current', args: {} }],
+      },
+      errs,
+    )
+    await expand(page)
+    await ask(page, '看看当前任务做到哪了')
+    await page.waitForSelector('[data-tool-steps]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => document.querySelector('[data-tool-step]')?.getAttribute('data-tool-step') === 'ok',
+      { timeout: 15000 },
+    )
+    // 只读自动：不该出现「允许 / 拒绝」按钮
+    expect(await exists(page, '[data-tool-allow]'), '只读工具不弹审批').toBe(false)
+    expect(await exists(page, '[data-tool-deny]'), '只读工具不弹审批').toBe(false)
+    const detail = await page.$eval('[data-tool-step] .detail', (el) => el.textContent ?? '')
+    expect(detail).toContain('当前任务')
+    expect(detail).toContain('状态')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
