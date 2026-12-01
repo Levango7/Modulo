@@ -87,7 +87,7 @@ export interface CronTask {
    * 与 `weekday` 同设 = **AND**（周几与月几都要满足）。
    */
   monthday?: number
-  /** 用哪个模型服务跑；胶水层在执行时解析，解析不到回落第一个可用的 */
+  /** 用哪个模型服务跑；执行时**只认这个 id**，找不到就失败（不许静默换家，硬化批 2） */
   providerId: string
   enabled: boolean
   createdAt: number
@@ -121,10 +121,11 @@ const isStr = (v: unknown): v is string => typeof v === 'string'
 function cleanTask(it: Partial<CronTask> | null | undefined, taken: Set<string>): CronTask | null {
   if (!it || typeof it !== 'object') return null
   if (!isStr(it.id) || !it.id || taken.has(it.id)) return null
-  if (!isStr(it.prompt) || !it.prompt.trim()) return null
+  const prompt = isStr(it.prompt) ? it.prompt.trim() : ''
+  if (!prompt) return null
   // 读档也要有上限（硬化批 1）：新建路径一直拒收超长，手改 / 坏档却能把 10MB 提示词
   // 反复落盘、每个 due 分钟再发一次 —— 与 addTask 同口径丢弃，不改写用户原文
-  if (it.prompt.trim().length > CRON_PROMPT_MAX) return null
+  if (prompt.length > CRON_PROMPT_MAX) return null
   if (!isStr(it.time) || !HM_RE.test(it.time.trim())) return null
   const wd = cleanWeekday(it.weekday)
   const md = cleanMonthday(it.monthday)
@@ -134,7 +135,7 @@ function cleanTask(it: Partial<CronTask> | null | undefined, taken: Set<string>)
   taken.add(it.id)
   return {
     id: it.id,
-    prompt: it.prompt.trim(),
+    prompt,
     time: it.time.trim(),
     ...(wd.length ? { weekday: wd } : {}),
     ...(md !== undefined ? { monthday: md } : {}),
@@ -192,6 +193,12 @@ function cleanRun(it: Partial<CronRun> | null | undefined, i: number): CronRun |
   }
 }
 
+/** 去重比较用的归一化（**只用于比较，不改用户原文**）：NFC/NFD 与零宽字符不该让
+ * 视觉上同一句话的各一份在同一分钟各扣一次费。 */
+function slotPrompt(prompt: string): string {
+  return prompt.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '')
+}
+
 /** 盘上的文档不可信：逐条清洗，坏条目丢弃（同 parseKnowledge / parseAiDoc） */
 export function parseCronDoc(raw: string | null): CronDoc {
   const empty: CronDoc = { tasks: [], runs: [] }
@@ -213,7 +220,7 @@ export function parseCronDoc(raw: string | null): CronDoc {
       // 同一 (time, prompt) 只留第一条（硬化批 1）：新建路径本来就拒重，能出现重复的只有
       // 手改 / 坏档 —— 不折叠的话同一分钟会把这些任务全跑一遍，同一句话扣 N 次费。
       if (t) {
-        const key = `${t.time}\u0000${t.prompt}`
+        const key = `${t.time}\u0000${slotPrompt(t.prompt)}`
         if (!slots.has(key)) {
           slots.add(key)
           tasks.push(t)
@@ -249,13 +256,50 @@ export function newTaskId(nowMs: number, taken: readonly string[] = []): string 
   return id
 }
 
+/** 模型服务候选（本层只用 id；与设置层 provider 形状兼容） */
+export interface ProviderLite {
+  id: string
+}
+
+export type ProviderPick = { ok: true; id: string } | { ok: false; reason: string }
+
+/**
+ * 执行 / 建任务时选择模型服务（硬化批 2）。
+ *
+ * **只认任务里存的那个 id**：一个都没有、id 为空、id 找不到 —— 都返回人话失败。
+ * 以前「找不到就回落第一个可用」等于**替用户换了一家服务花钱**，而且运行记录不写实际
+ * 使用的是谁；Rust 侧 `load_provider` 本来就 fail-closed，静默换家只发生在前端。
+ */
+export function chooseProvider(taskProviderId: string, providers: readonly ProviderLite[]): ProviderPick {
+  if (!providers.length) {
+    return { ok: false, reason: '没有可用的模型服务：先去「设置 → 实验室」配置并点「测试连接」' }
+  }
+  // 只把 trim 用于**判空**；匹配用原串（security M-2）：任务里存 ` p1` 时若 trim 后命中
+  // 另一条 `p1`，就等于把执行落到了用户没指定的那家 —— 宁可 fail-closed。
+  if (!taskProviderId.trim()) return { ok: false, reason: '这个任务还没指定模型服务：删掉重建并选一个服务' }
+  if (!providers.some((p) => p.id === taskProviderId)) {
+    return { ok: false, reason: '指定的模型服务已不存在：请选择一个现有服务' }
+  }
+  return { ok: true, id: taskProviderId }
+}
+
+/** 表单里的服务选择校正：清单里还有它就保留，否则落第一个（空清单 → `''`）。
+ *  抽成纯函数是为了让「显示 A、提交 B」的校正逻辑有行为判据（仓库无组件测试设施）。 */
+export function pickFormProvider(current: string, providers: readonly ProviderLite[]): string {
+  return providers.some((p) => p.id === current) ? current : (providers[0]?.id ?? '')
+}
+
 export interface PickedTask {
   prompt: string
   time: string
   /** 每周几（0=周日…6=周六）；不给 / 空 = 每天 */
   weekday?: number[]
-  /** 每月几日（1–31 单选）；不给 = 每天 */
-  monthday?: number
+  /**
+   * 每月几日（1–31 单选）；不给 = 每天。
+   * **`''` 也是「不给」**：`v-model.number` 清空输入时给的是空串（批 1.1 回执 C-1），
+   * 组件不必自己转一遍；盘上的 `monthday: ''` 仍按坏档丢弃（`cleanTask` 不归一化）。
+   */
+  monthday?: number | ''
   providerId?: string
 }
 
@@ -280,7 +324,9 @@ export function addTask(
   if (!HM_RE.test(time)) rejected.push('时间要是 HH:MM（比如 09:00）')
   if (rejected.length) return { tasks: out, rejected }
   const weekday = cleanWeekday(picked.weekday)
-  const monthday = cleanMonthday(picked.monthday)
+  // UI 的「不限」在 v-model.number 清空时是空串（批 1.1 C-1）；只有这一种「空」被归一，
+  // 0 / 32 / 1.5 / '5' 仍是坏值（盘上读到的 '' 也不归一，见 cleanTask）
+  const monthday = cleanMonthday(picked.monthday === '' ? undefined : picked.monthday)
   // 新建口同样不放过坏重复规则（硬化批 1）：组件传进来的可能是 0 / 32 / 小数 / 杂数组，
   // 不能因为"反正是用户刚选的"就落成每天
   if (weekday === null || monthday === null) {
@@ -288,7 +334,10 @@ export function addTask(
     if (monthday === null) rejected.push('重复规则不合法（每月几日要是 1–31 的整数）')
     return { tasks: out, rejected }
   }
-  if (out.some((t) => t.time === time && t.prompt === prompt)) {
+  // 与读档同一条归一比较（security M-1）：新建口若只比原串，全角/半角等 NFKC 等价的两条
+  // 会各入一条、同一分钟各扣一次费，重启后又被读档去重静默吞掉一条
+  const slot = slotPrompt(prompt)
+  if (out.some((t) => t.time === time && slotPrompt(t.prompt) === slot)) {
     rejected.push('这个时间已经有一条一样的任务了')
     return { tasks: out, rejected }
   }

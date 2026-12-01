@@ -17,7 +17,7 @@
  *    再 `sessions.load(convId)` —— 反过来就是"先 load 再切页"，那时坞还没挂载，
  *    watcher 没注册，切过去是空对话。
  */
-import { computed, inject, nextTick, ref } from 'vue'
+import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
 import { CalendarClock, Power, Trash2 } from 'lucide-vue-next'
 import type { AiSessionsApi } from '../useAiSessions'
 import type { CronViewApi } from '../useCron'
@@ -25,8 +25,10 @@ import type { CommandBus } from '../commandBus'
 import type { StorageAdapter } from '../store'
 import { AI_DOC_KEY, parseAiDoc } from '../aiSettings'
 import {
+  chooseProvider,
   lastRun,
   monthdayLabel,
+  pickFormProvider,
   weekdayLabel,
   WEEKDAY_LABELS,
   WEEKLY_REPORT_PROMPT,
@@ -45,8 +47,31 @@ const sessions = inject<AiSessionsApi | null>('aiSessions', null)
 const bus = inject<CommandBus | null>('commandBus', null)
 const storage = inject<StorageAdapter | null>('storage', null)
 
-/** 模型服务清单（建任务时选一个；与坞读的是同一份镜像，零 IO） */
-const providers = computed(() => (storage ? parseAiDoc(storage.get(AI_DOC_KEY)) : []))
+/**
+ * 模型服务清单（建任务时选一个；与坞读的是同一份镜像，零 IO）。
+ *
+ * **必须是可刷新 ref，不是 computed**（硬化批 2）：`fileStorage.get` 读普通 Map、不是
+ * 响应式，`computed` 没有依赖，首次求值后会被永久缓存 —— 设置里刚加的 provider 在这一页
+ * 永远看不见，提交时就会「显示 A、提交 B」。在 mount / 打开表单 / 提交被拒后各刷一次。
+ */
+const providers = ref<ReturnType<typeof parseAiDoc>>([])
+function refreshProviders(): void {
+  providers.value = storage ? parseAiDoc(storage.get(AI_DOC_KEY)) : []
+}
+onMounted(refreshProviders)
+/** 设置是全局 overlay（打开时不卸载本页）：实验室里改了 provider 后，靠 App 的版本号
+ *  把本页清单刷新一次 —— 只靠 mount 刷新覆盖不到「设置里改完关掉回定时页」。 */
+const settingsVersion = inject<{ value: number } | null>('aiSettingsVersion', null)
+watch(
+  () => settingsVersion?.value,
+  () => refreshProviders(),
+)
+
+/** 这条任务指定的服务现在不存在（到点会 fail-closed 记错，界面先说出来）。
+ *  判据与执行共用 `chooseProvider` —— 别在这里另写一套原串比较（security M-2）。 */
+function providerMissing(t: CronTask): boolean {
+  return !chooseProvider(t.providerId, providers.value).ok
+}
 /** 任务清单（降级口径：拿不到状态就当空，不白屏） */
 const tasks = computed(() => cron?.tasks.value ?? [])
 /** 运行记录（降级口径同上） */
@@ -66,11 +91,17 @@ const cronOpen = ref<string | null>(null)
 
 function startCronAdd(): void {
   cronAdding.value = !cronAdding.value
-  if (!cronProvider.value) cronProvider.value = providers.value[0]?.id ?? ''
+  if (!cronAdding.value) return
+  cronNotice.value = null
+  refreshProviders()
+  // 每次打开都按现读清单校正选择（硬化批 2）：之前只在「为空」时设一次，设置里删了
+  // p2 之后会出现「显示 p3、提交仍是 p2」
+  cronProvider.value = pickFormProvider(cronProvider.value, providers.value)
 }
 
 function submitCron(): void {
   if (!cron) return
+  refreshProviders()
   const rejected = cron.add({
     prompt: cronPrompt.value,
     time: cronTime.value,
@@ -79,12 +110,15 @@ function submitCron(): void {
     providerId: cronProvider.value,
   })
   cronNotice.value = rejected.length ? rejected.join('；') : null
-  if (!rejected.length) {
-    cronPrompt.value = ''
-    cronWeekday.value = []
-    cronMonthday.value = null
-    cronAdding.value = false
+  if (rejected.length) {
+    // 清单可能刚变过：让选择器落回一个真实存在的服务，别让下一次提交再撞同一堵墙
+    cronProvider.value = pickFormProvider(cronProvider.value, providers.value)
+    return
   }
+  cronPrompt.value = ''
+  cronWeekday.value = []
+  cronMonthday.value = null
+  cronAdding.value = false
 }
 
 /** 周报一键模板：填骨架 prompt + 预选周五 + 17:30（用户可再改任意一项） */
@@ -251,7 +285,7 @@ function when(at: number): string {
           <button class="cp-template" data-cron-template-monthly @click="fillMonthlyTemplate">用「月报」模板（每月 1 号 09:00，可改）</button>
         </div>
         <div class="cp-actions">
-          <button class="cp-submit" data-cron-submit :disabled="!cronPrompt.trim()" @click="submitCron">建任务</button>
+          <button class="cp-submit" data-cron-submit :disabled="!cronPrompt.trim() || !cronProvider || !providers.length" @click="submitCron">建任务</button>
           <button class="cp-cancel" data-cron-cancel @click="cronAdding = false">取消</button>
         </div>
       </div>
@@ -264,11 +298,12 @@ function when(at: number): string {
             <button
               class="cp-item"
               :data-cron-task="t.id"
+              :data-cron-provider-missing="providerMissing(t) ? '' : null"
               :data-open="cronOpen === t.id"
-              :title="`${t.time} · ${t.prompt}（点开看最近一次）`"
+              :title="`${t.time} · ${t.prompt}（点开看最近一次）${providerMissing(t) ? '；指定的模型服务已删除，到点会失败' : ''}`"
               @click="toggleCronOpen(t.id)"
             >
-              <span class="t">{{ t.time }}{{ t.weekday?.length ? ` · 每周${weekdayLabel(t.weekday)}` : '' }}{{ t.monthday !== undefined ? ` · ${monthdayLabel(t.monthday)}` : '' }} · {{ t.prompt }}</span>
+              <span class="t">{{ t.time }}{{ t.weekday?.length ? ` · 每周${weekdayLabel(t.weekday)}` : '' }}{{ t.monthday !== undefined ? ` · ${monthdayLabel(t.monthday)}` : '' }} · {{ t.prompt }}{{ providerMissing(t) ? ' · 服务已删除' : '' }}</span>
               <span class="m" :data-cron-status="t.id">{{ statusLine(t) }}</span>
             </button>
             <button

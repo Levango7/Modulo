@@ -208,6 +208,13 @@ const { canUndoAny, canRedoAny, undoLatest, redoLatest } = useUndoRedo({
 })
 const settingsOpen = ref(false)
 /**
+ * AI 配置写入的共享版本号（cron 硬化批 2）：`storage` 的镜像不是响应式，定时页要据此
+ * 刷新 provider 清单。设置是全局 overlay（不在页栈里）—— 只靠 `onMounted` 刷新覆盖不到
+ * 「在定时页打开设置、改完关掉回来」。`AiLabSection.persist` 写入后自增这里。
+ */
+const aiSettingsVersion = ref(0)
+provide('aiSettingsVersion', aiSettingsVersion)
+/**
  * 全局页（视觉刀 2·二）：侧栏九项 IA 的当前目的地。**派生，不再另存一份**（reviewer I-1）。
  *
  * 此前 `activePage` 是独立 ref，与 `view` 并行写：侧栏写 activePage、顶栏写 view，

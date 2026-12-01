@@ -82,9 +82,13 @@ const kindLabel: Record<ProviderKind, string> = { 'openai-compatible': 'OpenAI �
 
 const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
+/** AI 配置共享版本号（cron 硬化批 2）：定时页据此刷新时不响应式的 provider 镜像 */
+const settingsVersion = inject<{ value: number } | null>('aiSettingsVersion', null)
+
 function persist(list: AiProvider[]): void {
   providers.value = list
   storage.set(AI_DOC_KEY, serializeAiDoc(list))
+  if (settingsVersion) settingsVersion.value++
 }
 
 function openAdd(): void {
