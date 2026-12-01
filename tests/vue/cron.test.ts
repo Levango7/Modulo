@@ -3,6 +3,7 @@ import {
   addTask,
   appendRun,
   chooseProvider,
+  clipRunError,
   clipRunText,
   CRON_MAX_TASKS,
   CRON_PROMPT_MAX,
@@ -16,6 +17,8 @@ import {
   parseCronDoc,
   pickFormProvider,
   removeTask,
+  RUN_ERROR_HIDDEN,
+  RUN_ERROR_MAX,
   serializeCronDoc,
   setTaskEnabled,
   weekdayLabel,
@@ -558,5 +561,103 @@ describe('定时任务硬化批 2：provider 严格化（不静默换家）', ()
     expect(pickFormProvider('p2', list)).toBe('p2')
     expect(pickFormProvider('p9', list)).toBe('p1')
     expect(pickFormProvider('p2', [])).toBe('')
+  })
+})
+
+describe('定时任务硬化批 3：运行记录错误截断 / 脱敏', () => {
+  it('恰好 RUN_ERROR_MAX 字原样返回、不缀截断标记；超长才截', () => {
+    const exact = 'x'.repeat(RUN_ERROR_MAX)
+    expect(clipRunError(exact)).toBe(exact)
+    const out = clipRunError('x'.repeat(RUN_ERROR_MAX + 50))
+    expect(out.startsWith('x'.repeat(RUN_ERROR_MAX))).toBe(true)
+    expect(out.length).toBeLessThan(RUN_ERROR_MAX + 30)
+    expect(out).toContain('错误信息已截断')
+  })
+
+  it('先隐去再截断：落在 300 字之后的 URL 也必须被隐去', () => {
+    const out = clipRunError(`${'x'.repeat(280)} https://10.0.0.5/secret 失败`)
+    expect(out).not.toContain('10.0.0.5')
+    expect(out).toContain('地址已隐去')
+  })
+
+  it('占位符被截断点切开时回退（不输出半个「（地址已」）', () => {
+    // 295 + 空格 + 7 字占位 > 300 ⇒ 截断点落在占位符内部，必须回退到它前面
+    const out = clipRunError(`${'x'.repeat(295)} https://10.0.0.5/secret`)
+    expect(out.includes('（地址已隐去）') || !out.includes('（地址')).toBe(true)
+  })
+
+  it('URL / Windows 路径 / UNC 反斜杠 / UNC 正斜杠 / POSIX 用户目录都隐去', () => {
+    expect(clipRunError('连接 https://10.0.0.5/v1/chat 失败')).not.toContain('10.0.0.5')
+    expect(clipRunError('连接 https://10.0.0.5/v1/chat 失败')).toContain('地址已隐去')
+    expect(clipRunError('命令 C:\\Users\\alice\\node.exe 失败')).not.toContain('alice')
+    expect(clipRunError('命令 C:\\Users\\alice\\node.exe 失败')).toContain('路径已隐去')
+    expect(clipRunError('读 \\\\srv\\share\\x 失败')).not.toContain('srv')
+    expect(clipRunError('读 //srv/share/x 失败')).not.toContain('srv')
+    expect(clipRunError('打开 /Users/alice/app/data.json 失败')).not.toContain('alice')
+    // IPv6 的方括号不能被当成停字符（否则只隐去 scheme 一半）
+    expect(clipRunError('连 http://[::1]:11434/v1 失败')).not.toContain('11434')
+  })
+
+  it('旧档 validate_base_url 形态：括号内网 IP / 裸 host:port 也隐去（reviewer I-1）', () => {
+    expect(clipRunError('私网/保留地址（10.0.0.5）—— 模型服务要么是公网 https')).not.toContain('10.0.0.5')
+    expect(clipRunError('连 metadata.internal:8080 失败')).not.toContain('metadata.internal')
+    expect(clipRunError('连 192.168.1.10 失败')).not.toContain('192.168.1.10')
+    expect(clipRunError('连 [fe80::1] 失败')).not.toContain('fe80')
+    expect(clipRunError('连 localhost:11434 失败')).not.toContain('localhost')
+  })
+
+  it('带空格的用户名路径整段隐去（security Minor-1）', () => {
+    const win = clipRunError('读 C:\\Users\\John Doe\\AppData\\Roaming\\x.json 失败')
+    expect(win).not.toContain('Doe')
+    expect(win).toContain('路径已隐去')
+    const mac = clipRunError('打开 /Users/John Doe/Library/x.json 失败')
+    expect(mac).not.toContain('Doe')
+    expect(mac).toContain('路径已隐去')
+  })
+
+  it('URL 后紧跟中文（全角标点/汉字）时只隐去地址，不吞后文', () => {
+    expect(clipRunError('连接https://x.example：失败')).toContain('失败')
+    expect(clipRunError('连接https://x.example失败')).toContain('失败')
+  })
+
+  it('短文案与旧的「错过」说明逐字不变', () => {
+    expect(clipRunError('API key 无效，去设置里重新填入')).toBe('API key 无效，去设置里重新填入')
+    const missed = '错过了（09:00，到点那一刻没跑成）—— 不补跑，这次没跑成'
+    expect(clipRunError(missed)).toBe(missed)
+  })
+
+  it('整条只剩占位符时给中性兜底（不允许一条没有排查价值的原因）', () => {
+    expect(clipRunError('https://10.0.0.5/x')).toBe(RUN_ERROR_HIDDEN)
+    expect(clipRunError('   ')).toBe(RUN_ERROR_HIDDEN)
+  })
+
+  it('读档时旧的长 / 带路径错误也被收窄（下一次 persist 后盘上变短）', () => {
+    const { runs } = parseCronDoc(
+      JSON.stringify({
+        tasks: [],
+        runs: [
+          {
+            id: 'r1',
+            taskId: 'c1',
+            at: 1,
+            status: 'error',
+            error: `读 C:\\Users\\alice\\secret.json 失败 ${'x'.repeat(400)}`,
+          },
+        ],
+      }),
+    )
+    expect(runs[0]!.error).not.toContain('alice')
+    expect(runs[0]!.error).toContain('路径已隐去')
+    expect(runs[0]!.error?.length).toBeLessThan(RUN_ERROR_MAX + 30)
+  })
+
+  it('成功记录不携带 error（手改档 ok+error 不收，免得「跑完」下挂红字）', () => {
+    const { runs } = parseCronDoc(
+      JSON.stringify({
+        tasks: [],
+        runs: [{ id: 'r1', taskId: 'c1', at: 1, status: 'ok', error: '不该出现' }],
+      }),
+    )
+    expect(runs[0]!.error).toBeUndefined()
   })
 })

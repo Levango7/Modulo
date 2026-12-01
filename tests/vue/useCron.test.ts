@@ -340,4 +340,16 @@ describe('useCron 硬化接线：坏档不花钱、provider 不换家', () => {
     expect(cron.add({ prompt: '周报', time: '10:01', providerId: '' }).join()).toContain('还没指定')
     expect(cron.tasks.value).toHaveLength(0)
   })
+
+  it('invoke 拒绝的长 / 带路径错误：进运行记录前已截断且隐去路径（批 3）', async () => {
+    invoke.mockRejectedValueOnce(new Error(`读 C:\\Users\\alice\\secret.json 失败 ${'x'.repeat(400)}`))
+    const { cron } = makeCron({ seed: seedTask() })
+    cron.tick()
+    await Promise.resolve()
+    await Promise.resolve()
+    const err = cron.runs.value[0]!.error ?? ''
+    expect(err).not.toContain('alice')
+    expect(err).toContain('路径已隐去')
+    expect(err.length).toBeLessThan(400)
+  })
 })

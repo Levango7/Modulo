@@ -22,7 +22,10 @@ use tokio_util::sync::CancellationToken;
 use super::keys;
 // E3：消息与附件两个类型搬进 protocol（纯函数的家）—— 命令签名与线上字段一字不变，
 // 这里只是把它们重新导出，`ai::openai_compat::Msg` 的老路径继续可用。
-use super::protocol::{compose_messages, humanize_connect, humanize_status, validate_base_url};
+use super::protocol::{
+    compose_messages, humanize_connect, humanize_status, validate_base_url, BASE_NOT_ALLOWED,
+    CONNECT_FAILED, HTTP_CLIENT_FAILED, READ_STREAM_FAILED,
+};
 pub use super::protocol::{Attachment, Msg};
 use super::request::chat_body;
 use super::settings::{load_provider, load_settings, ProviderCfg, ProviderView};
@@ -239,12 +242,13 @@ async fn run_chat(
     sink: &Channel<AiEvent>,
 ) -> Result<ChatOutcome, String> {
     ensure_crypto_provider();
-    validate_base_url(base)?;
+    // 详细原因（含被拦的主机名）留给配置页与 protocol 单测；执行链只给稳定人话（批 3）
+    validate_base_url(base).map_err(|_| BASE_NOT_ALLOWED.to_string())?;
     let client = reqwest::Client::builder()
         // 连接超时同读单源（net-policy.json 的 timeouts.aiConnectMs）
         .connect_timeout(crate::net_policy::ai_connect())
         .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
+        .map_err(|_| HTTP_CLIENT_FAILED.to_string())?;
     // 请求体在 request.rs 组装（`tools` 的线形状与"没有就不发"都由那边保证）
     let body = chat_body(model, &messages, true, tools);
     let mut req = client
@@ -263,7 +267,8 @@ async fn run_chat(
             } else if e.is_timeout() {
                 "模型服务连接超时，稍后再试".into()
             } else {
-                format!("连接模型服务失败：{e}")
+                // reqwest 的 Display 可能拼出完整 URL（含主机 / 查询串）—— 只给稳定人话
+                CONNECT_FAILED.into()
             }
         })?;
     if !resp.status().is_success() {
@@ -284,7 +289,7 @@ async fn run_chat(
             .run_until_cancelled(resp.chunk())
             .await
             .ok_or_else(|| "已中止".to_string())?
-            .map_err(|e| format!("读模型响应失败：{e}"))?;
+            .map_err(|_| READ_STREAM_FAILED.to_string())?;
         let Some(bytes) = bytes else { break 'stream }; // 流正常收尾（无 [DONE] 也算完）
         buf.extend_from_slice(&bytes);
         while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
@@ -335,7 +340,7 @@ pub async fn ai_summarize(
     let cfg = load_provider(&app, &provider_id)?;
     let key = keys::get_key(&provider_id)?;
     ensure_crypto_provider();
-    validate_base_url(&cfg.base_url)?;
+    validate_base_url(&cfg.base_url).map_err(|_| BASE_NOT_ALLOWED.to_string())?;
     let _permit = chat_sem().acquire().await;
 
     let system = if style.as_deref() == Some("plain") {
@@ -356,7 +361,7 @@ pub async fn ai_summarize(
     let client = reqwest::Client::builder()
         .timeout(summarize_timeout())
         .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败：{e}"))?;
+        .map_err(|_| HTTP_CLIENT_FAILED.to_string())?;
     // 摘要永远不带 tools（它不是 agent 循环的一环），`None` 保证请求体里没这个字段
     let body = chat_body(&cfg.model, &messages, false, None);
     let mut req = client
@@ -374,7 +379,8 @@ pub async fn ai_summarize(
         } else if e.is_timeout() {
             "模型服务响应超时（超过 2 分钟），稍后再试".into()
         } else {
-            format!("连接模型服务失败：{e}")
+            // reqwest 的 Display 可能拼出完整 URL —— 只给稳定人话（批 3）
+            CONNECT_FAILED.into()
         }
     })?;
     if !resp.status().is_success() {

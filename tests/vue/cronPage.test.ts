@@ -83,6 +83,9 @@ const RAIL_RAW = readFileSync(resolve(__dirname, '../../src/vue/components/Sessi
 const CHAT_RAW = readFileSync(resolve(__dirname, '../../src/vue/components/ChatDock.vue'), 'utf8')
 const APP_RAW = readFileSync(resolve(__dirname, '../../src/App.vue'), 'utf8')
 const AILAB_RAW = readFileSync(resolve(__dirname, '../../src/vue/components/AiLabSection.vue'), 'utf8')
+const OPENAI_RAW = readFileSync(resolve(__dirname, '../../src-tauri/src/ai/openai_compat.rs'), 'utf8')
+const STORAGE_RAW = readFileSync(resolve(__dirname, '../../src-tauri/src/storage.rs'), 'utf8')
+const PROTOCOL_RAW = readFileSync(resolve(__dirname, '../../src-tauri/src/ai/protocol.rs'), 'utf8')
 
 const PANEL = stripComments(PANEL_RAW)
 const PAGE = stripComments(PAGE_RAW)
@@ -90,6 +93,9 @@ const RAIL = stripComments(RAIL_RAW)
 const CHAT = stripComments(CHAT_RAW)
 const APP = stripComments(APP_RAW)
 const AILAB = stripComments(AILAB_RAW)
+const OPENAI = stripComments(OPENAI_RAW)
+const STORAGE = stripComments(STORAGE_RAW)
+const PROTOCOL = stripComments(PROTOCOL_RAW)
 
 /**
  * 页面层**不许出现**的东西（执行面只在 App 的 `createCron` 单例里）。
@@ -242,6 +248,30 @@ describe('定时页不持执行工具（协调层与 UI 层不得持执行工具
     expect(AILAB, 'AI 配置写入后自增版本号').toMatch(/settingsVersion\.value\+\+/)
     expect(AILAB).toContain("inject<{ value: number } | null>('aiSettingsVersion', null)")
     expect(PANEL, '定时页 watch 版本号后刷新').toMatch(/watch\(\s*\(\) => settingsVersion\?\.value/)
+  })
+})
+
+describe('cron 执行链的 Rust 文案守卫（硬化批 3）', () => {
+  it('Rust 源头不再把路径 / reqwest 原文拼进 cron 链（还原成 {e}/path.display() 会红）', () => {
+    // storage：读失败只报文档名 + IO 原因
+    expect(STORAGE, 'read_doc_raw 不得再拼绝对路径').not.toContain('path.display()')
+    expect(STORAGE).toContain('读 {name} 失败')
+    // openai：四个固定文案常量在调用点
+    for (const used of [
+      'BASE_NOT_ALLOWED.to_string()',
+      'HTTP_CLIENT_FAILED.to_string()',
+      'CONNECT_FAILED',
+      'READ_STREAM_FAILED.to_string()',
+    ]) {
+      expect(OPENAI, `调用点要用固定文案 ${used}`).toContain(used)
+    }
+    expect(OPENAI, '不得再拼 {e} 到这三种错误里').not.toMatch(
+      /format!\("(?:创建 HTTP 客户端失败|连接模型服务失败|读模型响应失败)[^"]*\{e\}/,
+    )
+    // protocol：常量必须存在（文案本身由 Rust 单测钉）
+    for (const name of ['BASE_NOT_ALLOWED', 'HTTP_CLIENT_FAILED', 'CONNECT_FAILED', 'READ_STREAM_FAILED']) {
+      expect(PROTOCOL, `protocol 缺常量 ${name}`).toContain(`pub(crate) const ${name}`)
+    }
   })
 })
 
