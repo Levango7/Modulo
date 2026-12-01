@@ -15,6 +15,9 @@
  *    在 ai_chat 的会话历史里看得见、点得进去。
  */
 
+// 错误收窄与 cron 共用（同一套 URL/路径规则；本文件仍保持纯函数，不碰存储/时钟）
+import { clipRunError } from './cron'
+
 /** 存储文档名；**必须登记进 `fileStorage.ts` 的 `DATA_KEYS`**（漏登记 = 写得下去、重启读不到） */
 export const WORKFLOW_DOC_KEY = 'modulo.workflow.v1'
 /** 最多几个工作流：再多就不是"替我串几件事"，是拿后台当流水线灌 */
@@ -126,7 +129,8 @@ function cleanRun(it: Partial<WorkflowRun> | null | undefined, i: number): Workf
       steps.push({
         stepId: sr.stepId,
         text: isStr(sr.text) ? sr.text : '',
-        ...(isStr(sr.error) ? { error: sr.error } : {}),
+        // 旧档步骤错误也收窄（与运行记录同一条 clipRunError，硬化批 3 相邻面）
+        ...(isStr(sr.error) ? { error: clipRunError(sr.error) } : {}),
       })
     }
   }
@@ -137,7 +141,8 @@ function cleanRun(it: Partial<WorkflowRun> | null | undefined, i: number): Workf
     at: typeof it.at === 'number' && Number.isFinite(it.at) ? it.at : 0,
     status,
     steps,
-    ...(isStr(it.error) ? { error: it.error } : {}),
+    // 旧档运行级错误同样收窄（与 cron 的 cleanRun 同口径）
+    ...(isStr(it.error) ? { error: clipRunError(it.error) } : {}),
   }
 }
 

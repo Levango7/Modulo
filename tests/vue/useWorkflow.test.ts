@@ -162,10 +162,36 @@ describe('useWorkflow：顺次执行（跑完的判据是 done 帧，不是 awai
     expect(workflow.runs.value[0]).toMatchObject({ status: 'error', error: expect.stringContaining('模型服务') })
   })
 
-  it('流程里存的模型服务没了：回落第一个可用的', () => {
+  it('流程里存的模型服务没了：不回落，零请求、记 error（与 cron 同口径）', async () => {
     const { workflow } = makeWorkflow({ seed: seedFlow({ providerId: 'gone' }), providers: () => [{ id: 'p9' }] })
     workflow.run('w1')
+    await flush()
+    expect(invoke).not.toHaveBeenCalled()
+    expect(workflow.runs.value[0]).toMatchObject({ status: 'error' })
+    expect(workflow.runs.value[0].error).toContain('已不存在')
+  })
+
+  it('执行用流程自己存的服务（providers [p1,p9] + flow p9 ⇒ providerId=p9）', () => {
+    const { workflow } = makeWorkflow({
+      seed: seedFlow({ providerId: 'p9' }),
+      providers: () => [{ id: 'p1' }, { id: 'p9' }],
+    })
+    workflow.run('w1')
     expect((invoke.mock.calls[0][1] as { providerId: string }).providerId).toBe('p9')
+  })
+
+  it('invoke 拒绝的长 / 带路径错误：运行记录与步骤错误都收窄（批 3 相邻面）', async () => {
+    invoke.mockRejectedValueOnce(new Error(`读 C:\\Users\\alice\\secret.json 失败 ${'x'.repeat(400)}`))
+    const { workflow } = makeWorkflow({ seed: seedFlow() })
+    workflow.run('w1')
+    await flush()
+    const run = workflow.runs.value[0]!
+    expect(run.status).toBe('error')
+    expect(run.error).not.toContain('alice')
+    expect(run.error).toContain('路径已隐去')
+    const stepErr = run.steps[0]?.error ?? ''
+    expect(stepErr).not.toContain('alice')
+    expect(stepErr).toContain('路径已隐去')
   })
 
   it('一次只跑一个：已经有在跑的时候，第二次直接被拒（并发跑 = 双倍花钱）', () => {

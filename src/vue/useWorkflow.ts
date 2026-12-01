@@ -15,6 +15,7 @@ import { ref, type Ref } from 'vue'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type { StorageAdapter } from './store'
 import { normalizeEvent } from './aiChat'
+import { chooseProvider, clipRunError } from './cron'
 import {
   appendRun,
   addFlow,
@@ -83,15 +84,15 @@ export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
       at: Math.floor(clock().getTime() / 1000),
       status,
       steps,
-      ...(error !== undefined ? { error } : {}),
+      // 与 cron 同一条收窄（硬化批 3 的相邻面）：错误会落盘 / 被截屏，不原样存路径与 URL
+      ...(error !== undefined ? { error: clipRunError(error) } : {}),
     })
   }
 
-  /** 执行时的模型服务：流程里存的那个没了就回落第一个可用的；一个都没有如实报错 */
-  function resolveProvider(flow: WorkflowFlow): string | null {
-    const list = opts.providers?.() ?? []
-    if (!list.length) return null
-    return list.some((p) => p.id === flow.providerId) ? flow.providerId : list[0].id
+  /** 执行时的模型服务：与 cron 同一判定（`chooseProvider`）—— 只认流程里存的 id，
+   *  找不到就失败，不静默换一家服务花钱。 */
+  function pickProvider(flow: WorkflowFlow): { ok: true; id: string } | { ok: false; reason: string } {
+    return chooseProvider(flow.providerId, opts.providers?.() ?? [])
   }
 
   /**
@@ -150,12 +151,13 @@ export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
    * 半途崩掉的应用不会留下一条"看起来跑成功了"的假记录（每一步自己的对话仍在会话历史里）。
    */
   async function execute(flow: WorkflowFlow): Promise<void> {
-    const provider = resolveProvider(flow)
-    if (!provider) {
-      record(flow.id, 'error', [], '没有可用的模型服务：先去「设置 → 实验室」配置并点「测试连接」')
+    const pick = pickProvider(flow)
+    if (!pick.ok) {
+      record(flow.id, 'error', [], pick.reason)
       persist()
       return
     }
+    const provider = pick.id
     const stepRuns: WorkflowStepRun[] = []
     let prevOut = ''
     let failure: string | undefined
@@ -163,7 +165,7 @@ export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
       for (const [i, step] of flow.steps.entries()) {
         const r = await runStep(provider, stepPrompt(step, prevOut))
         if (r.error !== undefined) {
-          stepRuns.push({ stepId: step.id, text: clipStepText(r.text), error: r.error })
+          stepRuns.push({ stepId: step.id, text: clipStepText(r.text), error: clipRunError(r.error) })
           failure = `第 ${i + 1} 步没跑通：${r.error}`
           break
         }
