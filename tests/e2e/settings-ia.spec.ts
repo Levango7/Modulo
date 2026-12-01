@@ -143,13 +143,13 @@ describe.skipIf(skip)('F-10 设置分组（桌面形态）', () => {
     expect(await has(page, '.panel [data-loom-section]')).toBe(true)
     expect(await has(page, '.panel [data-loom-url]')).toBe(true)
 
-    // 能力清单（通用 agent 转型 C1，2026-11-30）：只读列出 13 个内置工具与风险分类 ——
+    // 能力清单（通用 agent 转型 C1/C1.1/A1，2026-12-01）：只读列出全部内置工具与风险 / 审批 ——
     // 用户有权知道 AI 能做什么、哪一个是写入；这一块**没有任何开关**（点不动的按钮不摆）
     expect(await has(page, '.panel [data-tool-registry]')).toBe(true)
     expect(
       await page.evaluate(() => document.querySelectorAll('.panel [data-tool-registry-item]').length),
-      '13 个内置工具都要列出来',
-    ).toBe(13)
+      '内置工具都要列出来',
+    ).toBe(TOOL_ENTRIES.length)
     expect(await has(page, '.panel [data-tool-registry-item="context_read"][data-risk="read"]')).toBe(true)
     expect(await has(page, '.panel [data-tool-registry-item="todo_add"][data-risk="write"]')).toBe(true)
     // C1.1：审批档也要看得见（只读 / 写入不足以说明会不会打断用户）
@@ -158,7 +158,7 @@ describe.skipIf(skip)('F-10 设置分组（桌面形态）', () => {
     expect(
       await page.$eval('[data-tool-registry-item="todo_add"] .appr', (el) => el.textContent ?? ''),
     ).toContain('每次确认')
-    // 13 行逐条与注册表比对（不是只钉两行 —— 防止 data-approval 被按 wire 名写死）
+    // 全部行逐条与注册表比对（不是只钉两行 —— 防止 data-approval 被按 wire 名写死）
     const rows = await page.$$eval('.panel [data-tool-registry-item]', (els) =>
       els.map((el) => ({
         wire: el.getAttribute('data-tool-registry-item') ?? '',
@@ -168,6 +168,8 @@ describe.skipIf(skip)('F-10 设置分组（桌面形态）', () => {
       })),
     )
     expect(rows).toHaveLength(TOOL_ENTRIES.length)
+    // 顺序也是契约（清单按注册表顺序渲染，不是随便一个集合）
+    expect(rows.map((r) => r.wire)).toEqual(TOOL_ENTRIES.map((e) => e.wireName))
     for (const e of TOOL_ENTRIES) {
       const row = rows.find((r) => r.wire === e.wireName)
       expect(row, `缺一行 ${e.wireName}`).toBeTruthy()

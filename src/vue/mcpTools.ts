@@ -44,7 +44,7 @@ export interface McpCallResult {
 /** 工具名约束：与 OpenAI `tools[].function.name` 同一条（`aiActions.ts` 的 `TOOL_NAME_OF` 同款口径） */
 export const MCP_TOOL_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/
 
-/** 合并进请求的 MCP 工具总数帽 —— 本地 10 条之外也要防「清单爆炸撑上下文」 */
+/** 合并进请求的 MCP 工具总数帽 —— 本地内置工具之外也要防「清单爆炸撑上下文」 */
 export const MCP_TOOLS_MAX = 20
 
 /** MCP 结果回喂的码点帽（与工具 args 截到 8000 同族口径：回喂文本会进会话历史） */

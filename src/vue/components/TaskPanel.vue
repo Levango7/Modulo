@@ -16,7 +16,8 @@ import { computed, inject, nextTick, ref } from 'vue'
 import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { TasksApi } from '../useTasks'
-import type { Task, TaskStatus } from '../tasks'
+import type { Task } from '../tasks'
+import { TASK_STATUS_LABEL as STATUS_TEXT } from '../tasks'
 import { isDesktop } from '../useShell'
 
 const api = inject<TasksApi | null>('tasks', null)
@@ -25,13 +26,6 @@ const bus = inject<CommandBus | null>('commandBus', null)
 
 const list = computed(() => api?.tasks.value ?? [])
 const confirm = ref<string | null>(null)
-
-const STATUS_TEXT: Record<TaskStatus, string> = {
-  running: '运行中',
-  done: '完成',
-  failed: '失败',
-  cancelled: '已停止',
-}
 
 function when(at: number): string {
   const d = Math.floor((Date.now() - at * 1000) / 60000)

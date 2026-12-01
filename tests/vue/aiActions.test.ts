@@ -796,9 +796,9 @@ describe('F4c-1：工具调用走与 @@act 同一道闸门', () => {
     expect(viaTool).toEqual({ bad: viaText.bad[0] })
   })
 
-  it('toolSpecs：8 条、名字合法且不重复、描述非空、required 的键都在 properties 里', () => {
+  it('toolSpecs：14 条、名字合法且不重复、描述非空、required 的键都在 properties 里', () => {
     const specs = toolSpecs()
-    expect(specs).toHaveLength(13)
+    expect(specs).toHaveLength(14)
     const names = specs.map((s) => s.name)
     for (const n of names) expect(n).toMatch(/^[a-zA-Z0-9_-]{1,64}$/)
     expect(new Set(names).size).toBe(names.length)
@@ -958,7 +958,7 @@ describe('AI 动作 v1.9：按标题定点（title 折进 moduleId / instanceId�
 
   it('toolSpecs：8 个卡目标型带 title 参数，memory.add / knowledge.add / skill.add 没有，required 全不变', () => {
     const specs = toolSpecs()
-    expect(specs).toHaveLength(13)
+    expect(specs).toHaveLength(14)
     const withTitle = specs.filter((s) => 'title' in (s.parameters.properties as Record<string, unknown>))
     expect(withTitle.map((s) => s.name).sort()).toEqual(
       ['add_card', 'context_read', 'countdown_set', 'habit_check', 'ledger_add', 'sticky_append', 'todo_add', 'todo_done'].sort(),
@@ -1185,9 +1185,9 @@ describe('第四十一笔：跨卡批处理 —— 单条补齐 todo.done + 批�
     })
   })
 
-  it('工具面：toolSpecs 13 条含三条新（含 titles 数组参数）', () => {
+  it('工具面：toolSpecs 14 条含三条新（含 titles 数组参数）', () => {
     const specs = toolSpecs()
-    expect(specs).toHaveLength(13)
+    expect(specs).toHaveLength(14)
     const byName = Object.fromEntries(specs.map((s) => [s.name, s]))
     expect(byName.todo_done_many.parameters.required).toEqual(['titles'])
     expect(byName.habit_check_many.parameters.required).toEqual(['titles'])
@@ -1231,6 +1231,21 @@ describe('照做后的撤销提示：按动作类型说真话（C1.1）', () => 
   it('纯读 / 空批：根本没有改动，不许提撤销（reviewer I-1）', () => {
     expect(undoHint([{ type: 'context.read' }])).toBe('这次只读，没有改动')
     expect(undoHint([])).toBe('这次只读，没有改动')
+  })
+})
+
+describe('A1：只读任务工具 task.current（2026-12-01）', () => {
+  it('解析：无参数动作照收', () => {
+    expect(actionFromObject({ type: 'task.current' }, ctx())).toEqual({ type: 'task.current' })
+  })
+
+  it('人话与指令面：两条传输都能看见它', () => {
+    expect(actionLabel({ type: 'task.current' })).toBe('看一眼当前任务')
+    expect(actionPrompt()).toContain('"type":"task.current"')
+  })
+
+  it('撤销归属只读：说了也没有改动', () => {
+    expect(undoHint([{ type: 'task.current' }])).toBe('这次只读，没有改动')
   })
 })
 

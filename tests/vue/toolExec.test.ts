@@ -24,7 +24,7 @@ import { TOOL_RESULT_MAX } from '../../src/vue/aiChat'
  * **审批是执行的入口前置条件**（`runStep(step, ask)` 必填 ask），不是调用点约定。
  * 三条必钉：
  * 1. 内置写工具**全要**点头（漏一个 = 一条无审批的写路径）；
- * 2. 唯一只读工具**不要**点头（用户不该为看一眼而点五次）；
+ * 2. 只读工具（`context.read` / `task.current`）**不要**点头（用户不该为看一眼而点五次）；
  * 3. MCP / 未知工具**一律**要点头（风险未知按最严处理）。
  */
 
@@ -50,9 +50,9 @@ describe('内置写工具：逐次确认', () => {
     'todo_done_many',
   ]
 
-  it('13 条内置里恰好 12 条写工具（唯一只读是 context_read）', () => {
-    expect(TOOL_ENTRIES).toHaveLength(13)
-    expect(TOOL_ENTRIES.filter((e) => e.wireName !== 'context_read').map((e) => e.wireName).sort()).toEqual(WRITE_NAMES)
+  it('14 条内置里恰好 12 条写工具（只读是 context_read 与 task_current）', () => {
+    expect(TOOL_ENTRIES).toHaveLength(14)
+    expect(TOOL_ENTRIES.filter((e) => e.wireName !== 'context_read' && e.wireName !== 'task_current').map((e) => e.wireName).sort()).toEqual(WRITE_NAMES)
   })
 
   it('这 12 条每一条都要求点头（按名字逐条，不看 risk 字段）', () => {
@@ -75,6 +75,9 @@ describe('只读工具：自动执行', () => {
   it('context_read 不打断用户', () => {
     expect(needsApproval('context_read', LOCAL)).toBe(false)
     expect(approvalFor('context_read', LOCAL)).toEqual({ risk: 'read', approval: 'auto' })
+    // A1：只读任务工具同样自动（不让用户为看一眼任务点五次）
+    expect(needsApproval('task_current', LOCAL)).toBe(false)
+    expect(approvalFor('task_current', LOCAL)).toEqual({ risk: 'read', approval: 'auto' })
   })
 
   it('路由未知时按最严：context_read 也不当只读放行（路由先于名字）', () => {

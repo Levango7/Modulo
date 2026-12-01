@@ -11,7 +11,7 @@
  *
  * 三条规则（与正本 `docs/design/AGENT-APP-PIVOT.md` §四 C2 一致）：
  * 1. **写与外部逐次确认**：内置写工具（`risk: write`）与全部 MCP 工具 → 每次都要点头。
- * 2. **只读自动**：`risk: read`（当前只有 `context.read`）不打断用户。
+ * 2. **只读自动**：`risk: read`（`context.read` 与 `task.current`）不打断用户。
  * 3. **未知一律最严**：查不到注册表条目的工具（MCP 动态工具、或将来新来源）按
  *    `unknown` 处理 —— 风险未知就叫用户看一眼，不拿"没想过"当"安全"。
  *
