@@ -3,6 +3,7 @@ import {
   addTask,
   appendRun,
   chooseProvider,
+  clipRunError,
   clipRunText,
   CRON_MAX_TASKS,
   CRON_PROMPT_MAX,
@@ -16,6 +17,8 @@ import {
   parseCronDoc,
   pickFormProvider,
   removeTask,
+  RUN_ERROR_HIDDEN,
+  RUN_ERROR_MAX,
   serializeCronDoc,
   setTaskEnabled,
   weekdayLabel,
@@ -558,5 +561,54 @@ describe('定时任务硬化批 2：provider 严格化（不静默换家）', ()
     expect(pickFormProvider('p2', list)).toBe('p2')
     expect(pickFormProvider('p9', list)).toBe('p1')
     expect(pickFormProvider('p2', [])).toBe('')
+  })
+})
+
+describe('定时任务硬化批 3：运行记录错误截断 / 脱敏', () => {
+  it('超长错误截到 RUN_ERROR_MAX 并注明截断', () => {
+    const out = clipRunError('x'.repeat(RUN_ERROR_MAX + 50))
+    expect(out.startsWith('x'.repeat(RUN_ERROR_MAX))).toBe(true)
+    expect(out.length).toBeLessThan(RUN_ERROR_MAX + 30)
+    expect(out).toContain('错误信息已截断')
+  })
+
+  it('URL / Windows 路径 / UNC / POSIX 用户目录都隐去', () => {
+    expect(clipRunError('连接 https://10.0.0.5/v1/chat 失败')).not.toContain('10.0.0.5')
+    expect(clipRunError('连接 https://10.0.0.5/v1/chat 失败')).toContain('地址已隐去')
+    expect(clipRunError('命令 C:\\Users\\alice\\node.exe 失败')).not.toContain('alice')
+    expect(clipRunError('命令 C:\\Users\\alice\\node.exe 失败')).toContain('路径已隐去')
+    expect(clipRunError('读 \\\\srv\\share\\x 失败')).not.toContain('srv')
+    expect(clipRunError('打开 /Users/alice/app/data.json 失败')).not.toContain('alice')
+  })
+
+  it('短文案与旧的「错过」说明逐字不变', () => {
+    expect(clipRunError('API key 无效，去设置里重新填入')).toBe('API key 无效，去设置里重新填入')
+    const missed = '错过了（09:00，到点那一刻没跑成），不补跑'
+    expect(clipRunError(missed)).toBe(missed)
+  })
+
+  it('全被隐去时给中性兜底（不允许空原因）', () => {
+    expect(clipRunError('https://10.0.0.5/x')).toBe('（地址已隐去）')
+    expect(clipRunError('   ')).toBe(RUN_ERROR_HIDDEN)
+  })
+
+  it('读档时旧的长 / 带路径错误也被收窄（下一次 persist 后盘上变短）', () => {
+    const { runs } = parseCronDoc(
+      JSON.stringify({
+        tasks: [],
+        runs: [
+          {
+            id: 'r1',
+            taskId: 'c1',
+            at: 1,
+            status: 'error',
+            error: `读 C:\\Users\\alice\\secret.json 失败 ${'x'.repeat(400)}`,
+          },
+        ],
+      }),
+    )
+    expect(runs[0]!.error).not.toContain('alice')
+    expect(runs[0]!.error).toContain('路径已隐去')
+    expect(runs[0]!.error?.length).toBeLessThan(RUN_ERROR_MAX + 30)
   })
 })

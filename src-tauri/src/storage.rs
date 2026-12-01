@@ -44,7 +44,7 @@ pub(crate) fn read_doc_raw(app: &AppHandle, name: &str) -> Result<Option<String>
         Ok(text) => Ok(Some(text)),
         // 首次启动没有文件是正常状态，不是错误
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(format!("读 {} 失败: {err}", path.display())),
+        Err(err) => Err(format!("读 {name} 失败：{err}")),
     }
 }
 

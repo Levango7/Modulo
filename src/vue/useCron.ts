@@ -24,6 +24,7 @@ import {
   appendRun,
   addTask,
   chooseProvider,
+  clipRunError,
   clipRunText,
   CRON_DOC_KEY,
   CRON_RUNS_MAX,
@@ -133,7 +134,8 @@ export function createCron(opts: CronOptions = {}): CronApi {
       at: Math.floor(clock().getTime() / 1000),
       status,
       ...(text !== undefined ? { text: clipRunText(text) } : {}),
-      ...(error !== undefined ? { error } : {}),
+      // 错误统一收窄（截断 + URL/路径隐去）：它会落盘，也会被用户截屏转发（硬化批 3）
+      ...(error !== undefined ? { error: clipRunError(error) } : {}),
       ...(convId ? { convId } : {}),
     })
   }

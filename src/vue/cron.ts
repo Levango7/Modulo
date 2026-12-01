@@ -25,6 +25,10 @@ export const CRON_RUNS_MAX = 20
 export const CRON_PROMPT_MAX = 4000
 /** 运行结果进存档的上限；全文在 ai_chat 自己的会话历史里（会话列表可见） */
 export const RUN_TEXT_MAX = 2000
+/** 运行记录里错误文本的上限（硬化批 3）：错误是给人排查的，不是日志转储 */
+export const RUN_ERROR_MAX = 300
+/** 错误完全被隐去时的中性兜底（不能给空串 —— 界面会显示一条没有原因的失败） */
+export const RUN_ERROR_HIDDEN = '出错了（细节已隐去，请检查模型服务设置）'
 
 export const HM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/
 
@@ -188,7 +192,8 @@ function cleanRun(it: Partial<CronRun> | null | undefined, i: number): CronRun |
     at: typeof it.at === 'number' && Number.isFinite(it.at) ? it.at : 0,
     status,
     text: isStr(it.text) ? it.text : undefined,
-    error: isStr(it.error) ? it.error : undefined,
+    // 旧档里的长 / 带路径错误在**读回时**就收窄（下次 persist 后盘上也变短）
+    error: isStr(it.error) ? clipRunError(it.error) : undefined,
     convId: isStr(it.convId) && it.convId ? it.convId : undefined,
   }
 }
@@ -406,6 +411,25 @@ export function dueTasks(
 export function clipRunText(text: string, max: number = RUN_TEXT_MAX): string {
   if (text.length <= max) return text
   return `${text.slice(0, max)}…（结果很长，全文在那次对话里）`
+}
+
+/**
+ * 错误进存档前的人话收窄（硬化批 3）：
+ * - 截到 `RUN_ERROR_MAX`（末尾注明截断）；
+ * - URL / Windows 盘符路径 / UNC / POSIX 用户目录替换成占位 —— 这些会随运行记录落盘，
+ *   也会被用户截屏 / 转发；真正要排查的细节应在配置页看；
+ * - 全被隐去时给中性兜底（空原因的失败行比不显示更糟）。
+ * 旧档读回时也走这里（`cleanRun`）：长 / 带路径的旧记录在下次 persist 后被收窄。
+ */
+export function clipRunError(text: string, max: number = RUN_ERROR_MAX): string {
+  const out = text
+    .replace(/https?:\/\/[^\s，。；、）)】\]"']+/gi, '（地址已隐去）')
+    .replace(/\\\\[^\s，。；、）)】\]"']+/g, '（路径已隐去）')
+    .replace(/[A-Za-z]:[\\/][^\s，。；、）)】\]"']+/g, '（路径已隐去）')
+    .replace(/(?:~\/|\/Users\/|\/home\/|\/root\/)[^\s，。；、）)】\]"']+/g, '（路径已隐去）')
+    .trim()
+  if (out.length > max) return `${out.slice(0, max)}…（错误信息已截断）`
+  return out || RUN_ERROR_HIDDEN
 }
 
 /** 运行记录头插 + 环形丢弃最旧的 */
