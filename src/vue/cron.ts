@@ -192,8 +192,9 @@ function cleanRun(it: Partial<CronRun> | null | undefined, i: number): CronRun |
     at: typeof it.at === 'number' && Number.isFinite(it.at) ? it.at : 0,
     status,
     text: isStr(it.text) ? it.text : undefined,
-    // 旧档里的长 / 带路径错误在**读回时**就收窄（下次 persist 后盘上也变短）
-    error: isStr(it.error) ? clipRunError(it.error) : undefined,
+    // 旧档里的长 / 带路径错误在**读回时**就收窄（下次 persist 后盘上也变短）；
+    // 成功记录不该带错误（手改档里 `ok+error` 的组合不收，免得界面在「跑完」下行红字）
+    error: status !== 'ok' && isStr(it.error) ? clipRunError(it.error) : undefined,
     convId: isStr(it.convId) && it.convId ? it.convId : undefined,
   }
 }
@@ -422,14 +423,49 @@ export function clipRunText(text: string, max: number = RUN_TEXT_MAX): string {
  * 旧档读回时也走这里（`cleanRun`）：长 / 带路径的旧记录在下次 persist 后被收窄。
  */
 export function clipRunError(text: string, max: number = RUN_ERROR_MAX): string {
+  // 停字符：空白 + 中英文常见标点 + 汉字（全角标点/汉字必须在内，否则 `https://x失败` 会把后文一起吞掉）
+  const stop = '\\s，。；、：！？）)】\\]"\'【「」《》\\u4e00-\\u9fff'
+  // URL 的停字符不放 `]`：IPv6 主机写成 `http://[::1]:11434/v1`，在 `]` 处截断会漏出后半段
+  const urlStop = '\\s，。；、：！？）)】"\'【「」《》\\u4e00-\\u9fff'
   const out = text
-    .replace(/https?:\/\/[^\s，。；、）)】\]"']+/gi, '（地址已隐去）')
-    .replace(/\\\\[^\s，。；、）)】\]"']+/g, '（路径已隐去）')
-    .replace(/[A-Za-z]:[\\/][^\s，。；、）)】\]"']+/g, '（路径已隐去）')
-    .replace(/(?:~\/|\/Users\/|\/home\/|\/root\/)[^\s，。；、）)】\]"']+/g, '（路径已隐去）')
+    .replace(new RegExp(`https?:\\/\\/[^${urlStop}]+`, 'gi'), '（地址已隐去）')
+    .replace(new RegExp(`\\\\\\\\[^${stop}]+`, 'g'), '（路径已隐去）')
+    // UNC 正斜杠形态（`//server/share/x`）；URL 先替换过，这里不会误吞 scheme
+    .replace(new RegExp(`\\/\\/[A-Za-z0-9._-]+\\/[^${stop}]*`, 'g'), '（路径已隐去）')
+    // 用户目录整段隐去（含带空格的用户名）：Windows/macOS 账户目录完全可能带空格，
+    // 只隐到第一个空格会留下姓氏与后续目录（security Minor-1）
+    .replace(/[A-Za-z]:\\Users\\[^\r\n]+/g, '（路径已隐去）')
+    .replace(/\/(?:Users|home)\/[^\r\n]+/g, '（路径已隐去）')
+    .replace(new RegExp(`[A-Za-z]:[\\\\/][^${stop}]+`, 'g'), '（路径已隐去）')
+    .replace(new RegExp(`(?:~\\/|\\/root\\/)[^${stop}]+`, 'g'), '（路径已隐去）')
+    // 旧档里 validate_base_url 的「私网/保留地址（10.0.0.5）」与裸 host:port（reviewer I-1 / security I-1）
+    .replace(/（\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?）/g, '（地址已隐去）')
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}:\d{2,5}\b/g, '（地址已隐去）')
+    // 私网 / 回环 / link-local：这些只可能是地址，不会误伤版本号（security I-1）
+    .replace(/\b(?:10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/g, '（地址已隐去）')
+    .replace(/\b192\.168\.\d{1,3}\.\d{1,3}\b/g, '（地址已隐去）')
+    .replace(/\b169\.254\.\d{1,3}\.\d{1,3}\b/g, '（地址已隐去）')
+    .replace(/\b172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}\b/g, '（地址已隐去）')
+    .replace(/\[[0-9a-fA-F:]+\]/g, '（地址已隐去）')
+    .replace(/\b(?:fe80|fc[0-9a-f]{2}|fd[0-9a-f]{2})[0-9a-f:]*\b/gi, '（地址已隐去）')
+    .replace(/\blocalhost\b(?::\d+)?/gi, '（地址已隐去）')
+    // 内网后缀域名（`router.local` / `metadata.internal` 等）
+    .replace(/\b[A-Za-z][A-Za-z0-9._-]*\.(?:local|internal|lan|corp|home\.arpa)(?::\d+)?\b/gi, '（地址已隐去）')
     .trim()
-  if (out.length > max) return `${out.slice(0, max)}…（错误信息已截断）`
-  return out || RUN_ERROR_HIDDEN
+  // 整条只剩占位符（或本来就是空白）⇒ 中性兜底：一条「原因就是一段地址」的记录没有排查价值
+  if (!out || /^(（(?:地址|路径)已隐去）)+$/.test(out)) return RUN_ERROR_HIDDEN
+  // 按码点截断（不切开代理对）；恰好 max 字原样返回
+  const chars = Array.from(out)
+  if (chars.length > max) {
+    let cut = chars.slice(0, max).join('')
+    // 截断点落在占位符内部时回退到它前面，别输出半个「（地址已」
+    const open = cut.lastIndexOf('（')
+    if (open >= 0 && ['（地址已隐去）', '（路径已隐去）'].some((p) => p.startsWith(cut.slice(open)))) {
+      cut = cut.slice(0, open)
+    }
+    return `${cut}…（错误信息已截断）`
+  }
+  return out
 }
 
 /** 运行记录头插 + 环形丢弃最旧的 */

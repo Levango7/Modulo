@@ -99,6 +99,16 @@ pub(crate) fn humanize_connect(base: &str) -> String {
     }
 }
 
+// ---- 执行链的稳定错误文案（硬化批 3）----
+//
+// 这些文案会随运行记录落盘、会被截屏 / 转发，也会回喂给模型。**不许**拼 `{e}`：
+// reqwest 的 Display 会带完整 URL（含主机 / 查询串），IO 错误会带绝对路径。
+// 需要细节的排查入口是配置页与纯函数单测，不是执行链。
+pub(crate) const BASE_NOT_ALLOWED: &str = "模型服务地址不被允许 —— 去「设置 → 实验室」检查地址";
+pub(crate) const HTTP_CLIENT_FAILED: &str = "创建 HTTP 客户端失败";
+pub(crate) const CONNECT_FAILED: &str = "连接模型服务失败";
+pub(crate) const READ_STREAM_FAILED: &str = "读模型响应失败，连接中途断了";
+
 // ---- 聊天消息 · composer 的思考等级与附件（改天换地 E3）----
 //
 // 这两件 composer 参数在线上都**没有对应的协议字段**，全部在这里折成文字：
@@ -245,6 +255,22 @@ pub(crate) fn compose_messages(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn 执行链错误文案稳定且不含细节() {
+        // 这批文案会落盘 / 回喂：不许带 URL、路径、插值占位符或换行
+        for text in [
+            BASE_NOT_ALLOWED,
+            HTTP_CLIENT_FAILED,
+            CONNECT_FAILED,
+            READ_STREAM_FAILED,
+        ] {
+            assert!(!text.contains("://"), "{text}");
+            assert!(!text.contains("\\\\"), "{text}");
+            assert!(!text.contains('{'), "{text}");
+            assert!(!text.contains('\n'), "{text}");
+        }
+    }
 
     #[test]
     fn scheme_白名单() {
