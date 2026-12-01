@@ -127,6 +127,25 @@ describe('工作流：盘上的文档不可信（PR-F3）', () => {
     expect(doc.runs[1].error).toBe('炸了')
   })
 
+  it('读档：旧的长 / 带路径错误也被收窄（运行记录与步骤错误，批 3 相邻面）', () => {
+    const raw = JSON.stringify({
+      runs: [
+        {
+          id: 'r1',
+          flowId: 'w1',
+          status: 'error',
+          steps: [{ stepId: 's1', text: '半截', error: '读 C:\\Users\\alice\\a.json 失败' }],
+          error: `读 C:\\Users\\alice\\b.json 失败 ${'x'.repeat(400)}`,
+        },
+      ],
+    })
+    const run = parseWorkflowDoc(raw).runs[0]!
+    expect(run.error).not.toContain('alice')
+    expect(run.error).toContain('路径已隐去')
+    expect(run.steps[0]!.error).not.toContain('alice')
+    expect(run.steps[0]!.error).toContain('路径已隐去')
+  })
+
   it('份数与记录条数的上限：盘上多出来的尾部丢掉', () => {
     const many = Array.from({ length: WORKFLOW_MAX_FLOWS + 2 }, (_, i) => ({
       id: `w${i}`,
