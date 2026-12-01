@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import puppeteer from 'puppeteer-core'
 import type { Browser, Page } from 'puppeteer-core'
 import { chromePath, enterWorkbench, gotoWorkbench } from './chrome'
+import { TOOL_ENTRIES } from '../../src/vue/toolRegistry'
 
 const EXE = chromePath()
 const skip = !EXE
@@ -157,6 +158,23 @@ describe.skipIf(skip)('F-10 设置分组（桌面形态）', () => {
     expect(
       await page.$eval('[data-tool-registry-item="todo_add"] .appr', (el) => el.textContent ?? ''),
     ).toContain('每次确认')
+    // 13 行逐条与注册表比对（不是只钉两行 —— 防止 data-approval 被按 wire 名写死）
+    const rows = await page.$$eval('.panel [data-tool-registry-item]', (els) =>
+      els.map((el) => ({
+        wire: el.getAttribute('data-tool-registry-item') ?? '',
+        risk: el.getAttribute('data-risk') ?? '',
+        approval: el.getAttribute('data-approval') ?? '',
+        appr: el.querySelector('.appr')?.textContent?.trim() ?? '',
+      })),
+    )
+    expect(rows).toHaveLength(TOOL_ENTRIES.length)
+    for (const e of TOOL_ENTRIES) {
+      const row = rows.find((r) => r.wire === e.wireName)
+      expect(row, `缺一行 ${e.wireName}`).toBeTruthy()
+      expect(row!.risk, e.wireName).toBe(e.risk)
+      expect(row!.approval, e.wireName).toBe(e.approval)
+      expect(row!.appr, e.wireName).toBe(e.approval === 'always' ? '每次确认' : '自动')
+    }
     expect(
       await page.evaluate(
         () => document.querySelectorAll('.panel [data-tool-registry] button, .panel [data-tool-registry] input').length,

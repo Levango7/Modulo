@@ -13,6 +13,7 @@ import {
   actionPrompt,
   actionResultLines,
   actionResultText,
+  actionsNote,
   actStepStatuses,
   ACTION_BATCH_MAX,
   ACTION_CENTS_MAX,
@@ -1227,7 +1228,42 @@ describe('照做后的撤销提示：按动作类型说真话（C1.1）', () => 
     }
   })
 
-  it('空批（理论上不出现）按卡片口径，不说假话也不崩', () => {
-    expect(undoHint([])).toBe('卡片改动可以 Ctrl+Z 撤销')
+  it('纯读 / 空批：根本没有改动，不许提撤销（reviewer I-1）', () => {
+    expect(undoHint([{ type: 'context.read' }])).toBe('这次只读，没有改动')
+    expect(undoHint([])).toBe('这次只读，没有改动')
+  })
+})
+
+describe('照做后的整句提示：成功 / 半途失败只看已执行前缀（C1.1）', () => {
+  const ok = (n: number) => ({ ok: true as const, done: n, values: [] })
+  const fail = (done: number) => ({ ok: false as const, done, error: '第几条坏了', values: [] })
+  const card: AiAction = { type: 'todo.add', text: 'x' }
+  const memory: AiAction = { type: 'memory.add', text: 'x' }
+
+  it('全成功：做完了 + 对应口径', () => {
+    expect(actionsNote([card], ok(1))).toContain('做完了')
+    expect(actionsNote([card], ok(1))).toContain('卡片改动可以 Ctrl+Z 撤销')
+    expect(actionsNote([memory], ok(1))).toContain('不在撤销栈')
+    expect(actionsNote([{ type: 'context.read' }], ok(1))).toBe('做完了 —— 这次只读，没有改动')
+  })
+
+  it('首条就失败：只说没做成，不提撤销', () => {
+    const note = actionsNote([card], fail(0))
+    expect(note).toContain('没做成')
+    expect(note).not.toContain('Ctrl+Z')
+  })
+
+  it('半途失败：前缀里有不可撤销动作时必须警告（不是看整批）', () => {
+    // 第 2 条成功（memory），第 3 条失败 ⇒ 已执行前缀 [card, memory] 含不可撤销
+    const note = actionsNote([card, memory, card], fail(2))
+    expect(note).toContain('前面 2 个已经执行')
+    expect(note).toContain('不在撤销栈')
+  })
+
+  it('半途失败：已执行前缀全是卡片时只说卡片（后面的 memory 没跑，不该被算进去）', () => {
+    const note = actionsNote([card, card, memory], fail(2))
+    expect(note).toContain('前面 2 个已经执行')
+    expect(note).toContain('卡片改动可以 Ctrl+Z 撤销')
+    expect(note).not.toContain('不在撤销栈')
   })
 })

@@ -21,9 +21,9 @@ const rows = computed(() =>
     wireName: e.wireName,
     label: e.label,
     risk: e.risk,
-    riskText: e.risk === 'read' ? '只读' : '写入',
+    riskText: e.risk === 'read' ? '只读' : e.risk === 'write' ? '写入' : '未知',
     approval: e.approval,
-    approvalText: e.approval === 'always' ? '每次确认' : '自动',
+    approvalText: e.approval === 'always' ? '每次确认' : e.approval === 'auto' ? '自动' : '未知',
   })),
 )
 </script>
