@@ -8,8 +8,8 @@
  *
  * 三条不写：
  * 1. **不写「可以开关」**：C1 不做启用 / 停用，摆一个点不动的开关就是假界面。
- * 2. **不写审批承诺**：审批闸门（逐次确认）在下一笔（C2）；这里只讲分类，不讲策略，
- *    免得文案跑在实现前面。
+ * 2. **审批策略照实标**：C2 起写与外部工具逐次确认、只读自动 —— 清单把「每次确认 / 自动」
+ *    一起列出来（只读分类不足以说明会不会打断用户）。
  * 3. **不列 MCP 动态工具**：它们的清单要起子进程才拿得到，而设置页的纪律是
  *    「打开面板零进程、零网络」（见 `McpSection.vue` 的头注释）—— 直说不在表里。
  */
@@ -22,6 +22,8 @@ const rows = computed(() =>
     label: e.label,
     risk: e.risk,
     riskText: e.risk === 'read' ? '只读' : '写入',
+    approval: e.approval,
+    approvalText: e.approval === 'always' ? '每次确认' : '自动',
   })),
 )
 </script>
@@ -39,10 +41,12 @@ const rows = computed(() =>
         :key="r.wireName"
         :data-tool-registry-item="r.wireName"
         :data-risk="r.risk"
+        :data-approval="r.approval"
       >
         <span class="t">{{ r.label }}</span>
         <span class="n">{{ r.wireName }}</span>
         <span class="risk" :class="r.risk">{{ r.riskText }}</span>
+        <span class="appr">{{ r.approvalText }}</span>
       </li>
     </ul>
     <p class="muted small" data-tool-registry-mcp-note>
@@ -86,5 +90,9 @@ const rows = computed(() =>
 }
 .risk.write {
   color: var(--c-amber, var(--text-2));
+}
+.appr {
+  font-size: 11px;
+  color: var(--text-3);
 }
 </style>

@@ -767,7 +767,8 @@ export function runOneAction(
 /**
  * 顺次执行提议。**首败即停**（与工作流同一条纪律）：后面几条的前提可能依赖前面，
  * 前一条没落成还往下走，只会留下一串半成品。已执行的不回滚 —— 撤销是用户的事
- * （所有动作都经过既有写入口，Ctrl+Z 撤得掉）。
+ * （卡片改动都经过既有写入口，Ctrl+Z 撤得掉；记忆 / 资料 / 技能的新增不进撤销栈，
+ * 见 `undoHint`）。
  *
  * 只是 `runOneAction` 的循环外壳：`done` / `values` 的口径与单步那份**同一个判断**，
  * 不在这里另算一遍。
@@ -783,6 +784,26 @@ export function runActions(
     values.push(one.value)
   }
   return { ok: true, done: actions.length, values }
+}
+
+/** 这些动作是「新增到自己的库」，**不进撤销栈**（内容历史只记卡片内容） */
+const NON_UNDOABLE_ACTIONS: ReadonlySet<AiAction['type']> = new Set([
+  'memory.add',
+  'knowledge.add',
+  'skill.add',
+])
+
+/**
+ * 「照做」之后的撤销提示（纯函数，按动作类型说真话）。
+ *
+ * 以前 `runActs` 不管跑了什么都写「Ctrl+Z 可以撤销」—— 但记忆 / 资料 / 技能的新增
+ * 不进撤销栈，这是假承诺。成功与半途失败两种文案共用这一句。
+ */
+export function undoHint(actions: readonly AiAction[]): string {
+  if (!actions.some((a) => NON_UNDOABLE_ACTIONS.has(a.type))) {
+    return '卡片改动可以 Ctrl+Z 撤销'
+  }
+  return '卡片改动可以 Ctrl+Z 撤销；记忆 / 资料 / 技能这类新增不在撤销栈里（可在设置或对应页删除）'
 }
 
 /**

@@ -151,6 +151,12 @@ describe.skipIf(skip)('F-10 设置分组（桌面形态）', () => {
     ).toBe(13)
     expect(await has(page, '.panel [data-tool-registry-item="context_read"][data-risk="read"]')).toBe(true)
     expect(await has(page, '.panel [data-tool-registry-item="todo_add"][data-risk="write"]')).toBe(true)
+    // C1.1：审批档也要看得见（只读 / 写入不足以说明会不会打断用户）
+    expect(await has(page, '.panel [data-tool-registry-item="context_read"][data-approval="auto"]')).toBe(true)
+    expect(await has(page, '.panel [data-tool-registry-item="todo_add"][data-approval="always"]')).toBe(true)
+    expect(
+      await page.$eval('[data-tool-registry-item="todo_add"] .appr', (el) => el.textContent ?? ''),
+    ).toContain('每次确认')
     expect(
       await page.evaluate(
         () => document.querySelectorAll('.panel [data-tool-registry] button, .panel [data-tool-registry] input').length,

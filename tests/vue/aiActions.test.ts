@@ -33,6 +33,7 @@ import {
   toolNameOf,
   toolResultText,
   toolSpecs,
+  undoHint,
   type AiAction,
   type ActionContext,
 } from '../../src/vue/aiActions'
@@ -1204,5 +1205,29 @@ describe('第四十一笔：跨卡批处理 —— 单条补齐 todo.done + 批�
     expect(p).toContain('todo.done_many')
     expect(p).toContain('habit.check_many')
     expect(p).toContain('有一个对不上就整条不执行')
+  })
+})
+
+describe('照做后的撤销提示：按动作类型说真话（C1.1）', () => {
+  it('全是卡片类动作：只说卡片改动可撤销', () => {
+    const hint = undoHint([{ type: 'todo.add', text: '买牛奶' }, { type: 'sticky.append', text: 'x' }])
+    expect(hint).toContain('卡片改动')
+    expect(hint).not.toContain('记忆')
+    expect(hint).not.toContain('不在撤销栈')
+  })
+
+  it('含记忆 / 资料 / 技能新增：明说不在撤销栈（三种都覆盖）', () => {
+    for (const a of [
+      { type: 'memory.add', text: 'x' },
+      { type: 'knowledge.add', name: 'n', text: 'x' },
+      { type: 'skill.add', name: 'n', text: 'x' },
+    ] as AiAction[]) {
+      expect(undoHint([a]), a.type).toContain('不在撤销栈')
+      expect(undoHint([{ type: 'todo.add', text: 'y' }, a]), a.type).toContain('不在撤销栈')
+    }
+  })
+
+  it('空批（理论上不出现）按卡片口径，不说假话也不崩', () => {
+    expect(undoHint([])).toBe('卡片改动可以 Ctrl+Z 撤销')
   })
 })
