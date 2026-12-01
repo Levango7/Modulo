@@ -79,15 +79,29 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
 /**
  * 当前任务的只读摘要（agent 工具 `task.current` 用）：
  * 只给目标 / 状态 / 运行次数与最近一次状态 —— **不读消息正文、不跨会话**。
- * 空态如实说「还没有任务」，不编。
+ * 空态如实说「还没有任务」，不编。目标折成单行：工具结果按 `- ` 逐行拼装，
+ * 裸换行会让后续行脱离框架。
  */
 export function taskSummary(task: Task | undefined): string {
   if (!task) return '这条会话还没有任务（新对话的第一条消息会建一条）'
   const last = task.runs[task.runs.length - 1]
   const tail = last
-    ? `；最近一次运行：${TASK_STATUS_LABEL[last.status]}（共 ${task.runs.length} 次运行）`
+    ? `；最近一次运行：${TASK_STATUS_LABEL[last.status]}（记录 ${task.runs.length} 次运行）`
     : '；还没有运行记录'
-  return `当前任务：${task.goal}\n状态：${TASK_STATUS_LABEL[task.status]}${tail}`
+  const goal = task.goal.replace(/\s+/g, ' ').trim()
+  return `当前任务：${goal}\n状态：${TASK_STATUS_LABEL[task.status]}${tail}`
+}
+
+/**
+ * 「当前这一条」的选择器（纯函数）：只按传入的 id 找，**绝不回落到列表第一条**。
+ * 抽出来是为了让「两个会话 / 两条任务时只取当前那条」有行为判据（security review）。
+ */
+export function pickCurrentTask(
+  currentTaskId: string | null,
+  tasks: readonly Task[],
+): Task | undefined {
+  if (!currentTaskId) return undefined
+  return tasks.find((t) => t.id === currentTaskId)
 }
 
 function cleanRun(v: unknown): TaskRun | null {

@@ -14,6 +14,7 @@ import {
   TASK_RUNS_MAX,
   TASKS_MAX,
   TASK_STATUS_LABEL,
+  pickCurrentTask,
   taskSummary,
   type Task,
 } from '../../src/vue/tasks'
@@ -313,12 +314,35 @@ describe('task.current 的只读摘要（A1）', () => {
     expect(s).toContain('当前任务：整理周报')
     expect(s).toContain(`状态：${TASK_STATUS_LABEL.running}`)
     expect(s).toContain('最近一次运行：运行中')
-    expect(s).toContain('共 2 次运行')
+    expect(s).toContain('记录 2 次运行')
     // 只读摘要不复制消息正文（任务里本来也只有截断后的 goal）
   })
 
   it('还没跑过：说还没有运行记录', () => {
     const s = taskSummary(T({ runs: [] }))
     expect(s).toContain('还没有运行记录')
+  })
+
+  it('逐字形态：目标 / 状态 / 运行次数一个不多（reviewer I-3）', () => {
+    const t = T({
+      goal: '整理周报',
+      status: 'done',
+      runs: [{ conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done' }],
+    })
+    expect(taskSummary(t)).toBe('当前任务：整理周报\n状态：完成；最近一次运行：完成（记录 1 次运行）')
+  })
+
+  it('选择器只按 id 找：两条任务时绝不回落到第一条（security review 阻断项）', () => {
+    const a = T({ id: 'a', goal: '会话 A 的目标' })
+    const b = T({ id: 'b', goal: '会话 B 的目标' })
+    expect(pickCurrentTask('b', [a, b])?.goal).toBe('会话 B 的目标')
+    expect(pickCurrentTask(null, [a, b])).toBeUndefined()
+    expect(pickCurrentTask('gone', [a, b])).toBeUndefined()
+  })
+
+  it('目标折成单行：不破坏工具结果的 `- ` 行框', () => {
+    const s = taskSummary(T({ goal: '第一行\n第二行\t第三' }))
+    expect(s).toContain('当前任务：第一行 第二行 第三')
+    expect(s.split('\n')).toHaveLength(2) // 当前任务行 + 状态行
   })
 })

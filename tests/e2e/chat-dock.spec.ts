@@ -349,7 +349,7 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     const off = (await calls(page)).filter((c) => c.cmd === 'ai_chat').at(-1)!
     expect(Object.prototype.hasOwnProperty.call(off.args, 'tools'), '缺省不该带 tools 键').toBe(false)
 
-    // 开关打开的 provider：带 tools，且清单就是白名单那张表（主干 F4c-1 的 10 个工具名）
+    // 开关打开的 provider：带 tools，且清单就是白名单那张表（全部内置工具名）
     const page2 = await open({ aiTools: true }, errs)
     await expand(page2)
     await ask(page2, '你好')
@@ -547,6 +547,41 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     const detail = await page.$eval('[data-tool-step] .detail', (el) => el.textContent ?? '')
     expect(detail).toContain('当前任务')
     expect(detail).toContain('状态')
+    // 真读到这条会话的目标（不是常量 / 不是别的会话）：首条用户消息就是任务 goal
+    expect(detail).toContain('看看当前任务做到哪了')
+    // 结果回灌续第 2 轮（只读工具也要把结果交回模型）
+    await page.waitForFunction(
+      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 2,
+      { timeout: 15000 },
+    )
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
+
+  it('只读任务工具（A1）@@act：照做发生在任务结算之后，也必须读到当前任务', async () => {
+    const errs: string[] = []
+    const page = await open({ replies: ['@@act {"type":"task.current"}', '看过了。'] }, errs)
+    await expand(page)
+    await ask(page, '看看当前任务做到哪了')
+    await page.waitForSelector('[data-ai-acts]', { timeout: 15000 })
+    expect(await text(page, '[data-ai-act]')).toBe('看一眼当前任务')
+    await click(page, '[data-ai-act-run]')
+    await page.waitForSelector('[data-ai-acts-note]', { timeout: 10000 })
+    // 只读批的整句提示：做完了，但没有任何改动可撤销
+    expect(await text(page, '[data-ai-acts-note]')).toContain('这次只读，没有改动')
+    // 照做后续第 2 轮：回喂的工具结果里必须是当前任务与本次目标（currentTaskId 已清空也不许说没有）
+    await page.waitForFunction(
+      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 2,
+      { timeout: 15000 },
+    )
+    const msgs = await page.evaluate(
+      () =>
+        (window as unknown as { __STUB_AI_LAST_MSGS__?: { role: string; content: string }[] })
+          .__STUB_AI_LAST_MSGS__ ?? [],
+    )
+    const blob = msgs.map((m) => m.content).join('\n')
+    expect(blob).toContain('当前任务')
+    expect(blob).toContain('看看当前任务做到哪了')
+    expect(blob).not.toContain('还没有任务')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 

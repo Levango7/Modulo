@@ -158,7 +158,7 @@ describe.skipIf(skip)('F-10 设置分组（桌面形态）', () => {
     expect(
       await page.$eval('[data-tool-registry-item="todo_add"] .appr', (el) => el.textContent ?? ''),
     ).toContain('每次确认')
-    // 13 行逐条与注册表比对（不是只钉两行 —— 防止 data-approval 被按 wire 名写死）
+    // 全部行逐条与注册表比对（不是只钉两行 —— 防止 data-approval 被按 wire 名写死）
     const rows = await page.$$eval('.panel [data-tool-registry-item]', (els) =>
       els.map((el) => ({
         wire: el.getAttribute('data-tool-registry-item') ?? '',
@@ -168,6 +168,8 @@ describe.skipIf(skip)('F-10 设置分组（桌面形态）', () => {
       })),
     )
     expect(rows).toHaveLength(TOOL_ENTRIES.length)
+    // 顺序也是契约（清单按注册表顺序渲染，不是随便一个集合）
+    expect(rows.map((r) => r.wire)).toEqual(TOOL_ENTRIES.map((e) => e.wireName))
     for (const e of TOOL_ENTRIES) {
       const row = rows.find((r) => r.wire === e.wireName)
       expect(row, `缺一行 ${e.wireName}`).toBeTruthy()

@@ -11,7 +11,8 @@
  *
  * 三条纪律：
  * 1. **下发形状只放三字段**（`name` / `description` / `parameters`）—— 多一个字节都会
- *    进请求体；wire 必须与引入注册表之前**逐字节相同**（`toolSpecs.golden.json` 钉住）。
+ *    进请求体；wire 由 `toolSpecs.golden.json` 逐字节钉住，**任何变更都必须是有意的**
+ *    （同步审查夹具 diff），不是顺手改。
  * 2. **不执行**：这里没有 invoke、没有写入口、没有计时器。执行仍在 `aiActions` 的校验
  *    闸门与组件层（C2 才把它们收进唯一路由）。
  * 3. **风险分类穷尽**：内置工具每条要么 read、要么 write；MCP 动态工具一律 unknown ——
