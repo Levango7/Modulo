@@ -633,7 +633,9 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     await expand(page)
     await ask(page, '给这次工作定个计划')
     await page.waitForSelector('[data-ai-acts]', { timeout: 15000 })
-    expect(await text(page, '[data-ai-act]')).toBe('更新计划（2 步）')
+    expect(await text(page, '[data-ai-act]')).toBe(
+      '更新计划（2 步）：读工作区（完成）、写结论（待办）',
+    )
     await click(page, '[data-ai-act-run]')
     await page.waitForSelector('[data-ai-acts-note]', { timeout: 10000 })
     // 账本：计划真的写进去了（不是只在时间线上画了一下）
