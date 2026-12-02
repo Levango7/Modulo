@@ -20,6 +20,7 @@ import type { Task } from '../tasks'
 import {
   TASK_STATUS_LABEL as STATUS_TEXT,
   TASK_STEP_STATUS_LABEL as STEP_TEXT,
+  TASK_ARTIFACTS_MAX,
   formatRunTools,
   runDuration,
   runListLabel,
@@ -115,6 +116,14 @@ async function openConversation(t: Task): Promise<void> {
               <span class="step-state">{{ STEP_TEXT[s.status] }}</span>
             </li>
           </ol>
+        </div>
+        <div v-if="t.artifacts?.length" class="tp-artifacts" :data-task-artifacts="t.id">
+          <span class="tp-artifacts-head">
+            产物：{{ t.artifacts.length }} 项{{ t.artifacts.length >= TASK_ARTIFACTS_MAX ? '（最近）' : '' }}
+          </span>
+          <ul>
+            <li v-for="a in t.artifacts" :key="a.id" :data-artifact-kind="a.kind">{{ a.label }}</li>
+          </ul>
         </div>
         <div v-if="t.runs.length" class="tp-runs">
           <button
@@ -349,5 +358,31 @@ async function openConversation(t: Task): Promise<void> {
   font-size: 10.5px;
   color: var(--text-2);
   overflow-wrap: anywhere;
+}
+.tp-artifacts {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.tp-artifacts-head {
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.tp-artifacts ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tp-artifacts li {
+  font-size: 11.5px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

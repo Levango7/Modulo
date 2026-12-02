@@ -12,6 +12,7 @@ import {
   actionLabel,
   actionPrompt,
   actionResultLines,
+  artifactOf,
   actionResultText,
   actionsNote,
   actStepStatuses,
@@ -1316,6 +1317,36 @@ describe('C5：任务计划 task.plan（2026-12-02）', () => {
     expect(allEmoji).toContain('（完成）')
     expect(allEmoji).toContain('（进行中）')
     expect(allEmoji).toContain('（待办）')
+  })
+})
+
+describe('C7：产物标签（artifactOf）', () => {
+  it('写动作产出一行标签；读 / 计划 / 任务查询不产生产物', () => {
+    expect(artifactOf({ type: 'todo.add', text: ' 买 \n 牛奶 ' })).toEqual({
+      kind: 'todo.add',
+      label: '待办：买 牛奶',
+    })
+    expect(artifactOf({ type: 'ledger.add', cents: 1234, category: '餐饮', date: '2026-12-03' })).toEqual({
+      kind: 'ledger.add',
+      label: '记账：¥12.34 · 餐饮',
+    })
+    expect(artifactOf({ type: 'memory.add', text: '喜欢深色主题' })).toEqual({
+      kind: 'memory.add',
+      label: '记忆：喜欢深色主题',
+    })
+    expect(artifactOf({ type: 'knowledge.add', name: '菜谱', text: 'x' })).toEqual({
+      kind: 'knowledge.add',
+      label: '资料：菜谱',
+    })
+    expect(artifactOf({ type: 'context.read' })).toBe(null)
+    expect(artifactOf({ type: 'task.current' })).toBe(null)
+    expect(artifactOf({ type: 'task.plan', steps: [{ title: 'a' }] })).toBe(null)
+  })
+
+  it('标签 120 码点封顶，换行折成空格，不复制正文', () => {
+    const one = artifactOf({ type: 'todo.add', text: '长'.repeat(200) })!
+    expect(Array.from(one.label)).toHaveLength(120)
+    expect(one.label.startsWith('待办：')).toBe(true)
   })
 })
 

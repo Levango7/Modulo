@@ -569,6 +569,8 @@ export interface ToolResult {
   error: string | null
   /** 结果被截断过 —— 回灌时必须说，静默截会让模型以为"就这些" */
   truncated: boolean
+  /** C7：本地动作解析结果（产物记录用；MCP / 失败 / 拒收时没有） */
+  action?: AiAction
 }
 
 /**

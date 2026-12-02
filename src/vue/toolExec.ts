@@ -216,7 +216,15 @@ export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
         return { id: step.id, name: step.name, ok: false, result: null, error: run.error, truncated: false }
       }
       const cut = truncateResult(run.value ?? '')
-      return { id: step.id, name: step.name, ok: true, result: cut.text || null, error: null, truncated: cut.truncated }
+      return {
+        id: step.id,
+        name: step.name,
+        ok: true,
+        result: cut.text || null,
+        error: null,
+        truncated: cut.truncated,
+        action: one,
+      }
     },
   }
 }

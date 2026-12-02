@@ -733,6 +733,63 @@ export function actionLabel(
   }
 }
 
+export interface ArtifactDraft {
+  /** 动作类型，例如 `todo.add` / `knowledge.add` */
+  kind: string
+  /** 一行标签（只记产出了什么，不复制结果正文） */
+  label: string
+}
+
+const ARTIFACT_LABEL_MAX = 120
+
+const artifactText = (s: string): string =>
+  s.replace(/\s+/g, ' ').replace(/\s*：\s*/g, '：').trim()
+
+function artifactLabel(text: string): string {
+  return Array.from(artifactText(text)).slice(0, ARTIFACT_LABEL_MAX).join('')
+}
+
+/**
+ * 一次「动手」会产出什么（C7 产物账本）。只覆盖**写产品数据**的动作：
+ * 读 / 计划 / 任务查询不产生产物；卡片 / 待办 / 记账 / 便签 / 倒数日 / 习惯 /
+ * 记忆 / 资料 / 技能各给一行标签，**不带结果正文**。
+ */
+export function artifactOf(a: AiAction): ArtifactDraft | null {
+  switch (a.type) {
+    case 'context.read':
+    case 'task.current':
+    case 'task.plan':
+      return null
+    case 'addCard':
+      return { kind: a.type, label: artifactLabel(`摆卡：${a.moduleId}`) }
+    case 'todo.add':
+      return { kind: a.type, label: artifactLabel(`待办：${a.text}`) }
+    case 'ledger.add':
+      return {
+        kind: a.type,
+        label: artifactLabel(`记账：¥${(a.cents / 100).toFixed(2)} · ${a.category}`),
+      }
+    case 'sticky.append':
+      return { kind: a.type, label: artifactLabel(`便签：${a.text}`) }
+    case 'countdown.set':
+      return { kind: a.type, label: artifactLabel(`倒数日：${a.label} · ${a.date}`) }
+    case 'habit.check':
+      return { kind: a.type, label: '习惯打卡' }
+    case 'todo.done':
+      return { kind: a.type, label: artifactLabel(`勾掉待办${a.title ? `：${a.title}` : ''}`) }
+    case 'todo.done_many':
+      return { kind: a.type, label: `勾掉 ${a.instanceIds.length} 条待办` }
+    case 'habit.check_many':
+      return { kind: a.type, label: `给 ${a.instanceIds.length} 个习惯打卡` }
+    case 'memory.add':
+      return { kind: a.type, label: artifactLabel(`记忆：${a.text}`) }
+    case 'knowledge.add':
+      return { kind: a.type, label: artifactLabel(`资料：${a.name}`) }
+    case 'skill.add':
+      return { kind: a.type, label: artifactLabel(`技能：${a.name}`) }
+  }
+}
+
 export interface RunResult {
   ok: boolean
   /** 成功执行了几个（失败时它也是"前几个已经生效"的数） */
