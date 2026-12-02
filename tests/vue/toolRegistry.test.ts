@@ -77,14 +77,14 @@ describe('wire 形状与基线逐字节相同', () => {
 })
 
 describe('覆盖穷尽：动作 ↔ 注册表一一对应', () => {
-  it('14 个动作每个都恰好有一条注册表项', () => {
+  it('15 个动作每个都恰好有一条注册表项', () => {
     for (const t of ALL_ACTIONS) {
       const hits = TOOL_ENTRIES.filter((e) => e.actionType === t)
       expect(hits, `动作 ${t} 的注册表条目数`).toHaveLength(1)
     }
   })
 
-  it('注册表里没有孤儿 actionType（都在 14 个之内）', () => {
+  it('注册表里没有孤儿 actionType（都在 15 个之内）', () => {
     for (const e of TOOL_ENTRIES) {
       expect(e.actionType, `${e.wireName} 缺 actionType`).toBeTruthy()
       expect(ALL_ACTIONS).toContain(e.actionType as AiAction['type'])

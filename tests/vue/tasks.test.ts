@@ -587,6 +587,7 @@ describe('C5：任务计划（plan）', () => {
             { title: 5 },
             { title: '长'.repeat(130) },
             { title: '乙' },
+            { title: '甲', status: 'doing' },
           ],
         },
         {

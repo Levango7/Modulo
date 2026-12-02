@@ -1293,6 +1293,19 @@ describe('C5：任务计划 task.plan（2026-12-02）', () => {
       '记忆 / 资料 / 技能这类新增不在撤销栈里（可在设置或对应页删除）；计划变更不进撤销栈',
     )
   })
+
+  it('审批行：长标题 / emoji 先按码点截断，后面几步的状态仍看得见', () => {
+    const label = actionLabel({
+      type: 'task.plan',
+      steps: [
+        { title: '😀'.repeat(20), status: 'doing' },
+        { title: '第二步', status: 'done' },
+        { title: '第三步' },
+      ],
+    })
+    expect(label).toContain('第二步（完成）')
+    expect(label).toContain('第三步（待办）')
+  })
 })
 
 describe('actionPrompt 与注册表同源（C4 覆盖守卫）', () => {

@@ -204,10 +204,12 @@ function clipStepTitle(s: string): string {
 function cleanPlan(v: unknown): TaskStep[] | undefined {
   if (!Array.isArray(v)) return undefined
   const steps: TaskStep[] = []
+  const seen = new Set<string>()
   for (const x of v.slice(0, TASK_PLAN_STEPS_MAX)) {
     if (!isRec(x) || typeof x.title !== 'string') continue
     const title = clipStepTitle(x.title)
-    if (!title) continue
+    if (!title || seen.has(title)) continue
+    seen.add(title)
     const status = STEP_STATUSES.includes(x.status as TaskStepStatus)
       ? (x.status as TaskStepStatus)
       : 'todo'

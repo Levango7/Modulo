@@ -32,6 +32,7 @@ import type {
 } from './cardDataTypes'
 import { TOOL_ENTRIES } from './toolRegistry'
 import { actionPrompt, stripActionLines, type ActStep, type AiAction } from './aiActions'
+import { TASK_STEP_STATUS_LABEL } from './tasks'
 import { memoryBlock, type MemoryEntry } from './aiMemory'
 import { countdownOf, elapsedOf, habitOf, ledgerEntriesOf, matrixOf, notesOf, stickyOf, todosOf } from './instanceData'
 // 单向依赖：knowledge 只从这边拿**类型**（`import type`，运行时擦除），这边从这里拿一个常量。
@@ -499,19 +500,33 @@ export function toolArgsHint(args: unknown): string | null {
     if (parts.length >= 3) break
     if (v === null || v === undefined) continue
     const raw = Array.isArray(v)
-      ? v
-          .slice(0, 3)
-          .map((x) => {
-            // 对象数组（如 task.plan 的 steps）用 title 汇总 —— 审批行不能只显示 [object Object]
+      ? (() => {
+          const items = v.slice(0, 3).map((x) => {
+            // 对象数组（如 task.plan 的 steps）用 title + 状态汇总 —— 审批行不能只显示 [object Object]
             if (x && typeof x === 'object' && !Array.isArray(x)) {
-              const one = x as { title?: unknown }
-              return typeof one.title === 'string' && one.title.trim()
-                ? redactArgValue(one.title.trim())
-                : '（对象）'
+              const one = x as { title?: unknown; status?: unknown }
+              if (typeof one.title === 'string' && one.title.trim()) {
+                const title = Array.from(redactArgValue(one.title.trim())).slice(0, 12).join('')
+                // steps 缺省状态就是待办（与账本同口径）；其它对象数组不凭空加状态
+                const statusKey =
+                  typeof one.status === 'string' && one.status in TASK_STEP_STATUS_LABEL
+                    ? one.status
+                    : k === 'steps'
+                      ? 'todo'
+                      : null
+                const status = statusKey
+                  ? `（${TASK_STEP_STATUS_LABEL[statusKey as keyof typeof TASK_STEP_STATUS_LABEL]}）`
+                  : ''
+                return `${title}${status}`
+              }
+              return '（对象）'
             }
             return redactArgValue(String(x))
           })
-          .join('、')
+          const hasObject = v.some((x) => x && typeof x === 'object' && !Array.isArray(x))
+          const more = hasObject && v.length > 3 ? `（共 ${v.length} 项）` : ''
+          return items.join('、') + more
+        })()
       : typeof v === 'object'
         ? '（对象）'
         : redactArgValue(String(v))

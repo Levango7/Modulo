@@ -710,6 +710,85 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 
+  it('C5 计划：done 先于 ai_chat 响应时，@@act 仍按本轮 task id 落账（会话链接未挂也不丢）', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        chatDoneBeforeResolve: true,
+        replies: [
+          '@@act {"type":"task.plan","steps":[{"title":"先读","status":"doing"}]}',
+          '好。',
+        ],
+      },
+      errs,
+    )
+    await expand(page)
+    await ask(page, '先定一个计划')
+    await page.waitForSelector('[data-ai-acts]', { timeout: 15000 })
+    await click(page, '[data-ai-act-run]')
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { plan?: { title?: string }[] }[] }
+        return doc.tasks?.[0]?.plan?.some((s) => s.title === '先读') === true
+      },
+      { timeout: 15000 },
+    )
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('C5 原生 task_plan：审批行看得见步骤 / 状态与总数；允许后落账，任务页显示进度', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        reply: '好。',
+        aiTools: true,
+        toolLoop: [
+          {
+            id: 'call-1',
+            name: 'task_plan',
+            args: {
+              steps: [
+                { title: '读', status: 'done' },
+                { title: '写', status: 'doing' },
+                { title: '复核' },
+                { title: '交付' },
+              ],
+            },
+          },
+        ],
+      },
+      errs,
+    )
+    await expand(page)
+    await ask(page, '给这次工作定个计划')
+    await page.waitForSelector('[data-tool-allow="call-1"]', { timeout: 15000 })
+    // 审批行：前 3 步的标题 + 状态，且明确还有第 4 步（不是只显示 [object Object]）
+    const args = await text(page, '[data-tool-args="call-1"]')
+    expect(args).toContain('读（完成）')
+    expect(args).toContain('写（进行中）')
+    expect(args).toContain('复核（待办）')
+    expect(args).toContain('共 4 项')
+    // 允许之前账本没有计划
+    expect(
+      await page.evaluate(() => (localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '').includes('交付')),
+      '没点允许，不能写计划',
+    ).toBe(false)
+    await page.click('[data-tool-allow="call-1"]')
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { plan?: { title?: string }[] }[] }
+        return doc.tasks?.[0]?.plan?.some((s) => s.title === '交付') === true
+      },
+      { timeout: 15000 },
+    )
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-plan]', { timeout: 15000 })
+    expect(await text(page, '[data-task-plan]')).toContain('计划：1 / 4 完成')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
   /**
    * C2 补充（安全复审 M-5）：**等用户点头时按停止**。
    *

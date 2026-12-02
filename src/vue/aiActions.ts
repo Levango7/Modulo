@@ -719,9 +719,13 @@ export function actionLabel(
       return '看一眼当前任务'
     case 'task.plan': {
       // 审批行必须让人看见要写什么（C2 安全复审 I-1）：至少给出前几步标题 + 状态。
+      // 每个标题按码点先截 12 字，防止第一个长标题把后两步和状态挤出审批行（也避免切开 emoji）。
       const preview = a.steps
         .slice(0, 3)
-        .map((s) => `${s.title}（${TASK_STEP_STATUS_LABEL[s.status ?? 'todo']}）`)
+        .map((s) => {
+          const title = Array.from(s.title).slice(0, 12).join('')
+          return `${title}（${TASK_STEP_STATUS_LABEL[s.status ?? 'todo']}）`
+        })
         .join('、')
       return `更新计划（${a.steps.length} 步）：${clip(preview, 60)}`
     }
