@@ -499,7 +499,19 @@ export function toolArgsHint(args: unknown): string | null {
     if (parts.length >= 3) break
     if (v === null || v === undefined) continue
     const raw = Array.isArray(v)
-      ? v.slice(0, 3).map((x) => redactArgValue(String(x))).join('、')
+      ? v
+          .slice(0, 3)
+          .map((x) => {
+            // 对象数组（如 task.plan 的 steps）用 title 汇总 —— 审批行不能只显示 [object Object]
+            if (x && typeof x === 'object' && !Array.isArray(x)) {
+              const one = x as { title?: unknown }
+              return typeof one.title === 'string' && one.title.trim()
+                ? redactArgValue(one.title.trim())
+                : '（对象）'
+            }
+            return redactArgValue(String(x))
+          })
+          .join('、')
       : typeof v === 'object'
         ? '（对象）'
         : redactArgValue(String(v))

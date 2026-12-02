@@ -1282,7 +1282,7 @@ describe('C5：任务计划 task.plan（2026-12-02）', () => {
 
   it('人话 / 指令 / 撤销提示：计划是元数据，不进撤销栈', () => {
     const plan: AiAction = { type: 'task.plan', steps: [{ title: '读' }, { title: '写' }] }
-    expect(actionLabel(plan)).toBe('更新计划（2 步）')
+    expect(actionLabel(plan)).toBe('更新计划（2 步）：读（待办）、写（待办）')
     expect(actionPrompt()).toContain('"type":"task.plan"')
     expect(actionPrompt()).toContain('状态可选')
     expect(undoHint([plan])).toBe('计划变更不进撤销栈')

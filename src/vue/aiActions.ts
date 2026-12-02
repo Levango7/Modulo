@@ -23,7 +23,12 @@
  */
 
 import { MEMORY_TEXT_MAX } from './aiMemory'
-import { TASK_PLAN_STEPS_MAX, TASK_PLAN_TITLE_MAX, type TaskStepStatus } from './tasks'
+import {
+  TASK_PLAN_STEPS_MAX,
+  TASK_PLAN_TITLE_MAX,
+  TASK_STEP_STATUS_LABEL,
+  type TaskStepStatus,
+} from './tasks'
 import { builtinToolSpecs, TOOL_ENTRIES, type ToolSpecLite } from './toolRegistry'
 
 /** 下发形状的真身在注册表；老调用方继续从本文件 import（类型只此一处定义） */
@@ -712,8 +717,14 @@ export function actionLabel(
     }
     case 'task.current':
       return '看一眼当前任务'
-    case 'task.plan':
-      return `更新计划（${a.steps.length} 步）`
+    case 'task.plan': {
+      // 审批行必须让人看见要写什么（C2 安全复审 I-1）：至少给出前几步标题 + 状态。
+      const preview = a.steps
+        .slice(0, 3)
+        .map((s) => `${s.title}（${TASK_STEP_STATUS_LABEL[s.status ?? 'todo']}）`)
+        .join('、')
+      return `更新计划（${a.steps.length} 步）：${clip(preview, 60)}`
+    }
   }
 }
 

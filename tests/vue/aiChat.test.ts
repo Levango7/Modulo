@@ -399,6 +399,18 @@ describe('工具时间线（toolStart / toolEnd / round 的归并点）', () => 
     expect(toolArgsHint({ note: 'token=abcdef&next=1' })).toBe('note=token=（已隐藏）&next=1')
     // 数组用「、」连接；对象不递归（只显示"（对象）"，不把整份文档倒到审批行）
     expect(toolArgsHint({ titles: ['甲', '乙'] })).toBe('titles=甲、乙')
+    // 对象数组按 title 汇总（task.plan 的 steps）；审批行不能只显示 [object Object]
+    expect(
+      toolArgsHint({
+        steps: [
+          { title: '读工作区', status: 'done' },
+          { title: '写结论' },
+          { title: '复核' },
+          { title: '第 4 步不进摘要' },
+        ],
+      }),
+    ).toBe('steps=读工作区、写结论、复核')
+    expect(toolArgsHint({ payloads: [{ deep: 1 }] })).toBe('payloads=（对象）')
     expect(toolArgsHint({ titles: ['甲', '乙', '丙', '丁'] })).toBe('titles=甲、乙、丙')
     expect(toolArgsHint({ payload: { deep: 1 } })).toBe('payload=（对象）')
     // 第二轮安全复审：整词短键 / 驼峰键 / 预签名 URL / 普通文本不误伤
