@@ -32,6 +32,9 @@ describe('start：建任务并落盘', () => {
     createTasks(storage, at(100)).start('半路关掉的那条')
     const reopened = createTasks(storage, at(200))
     expect(reopened.tasks.value[0]!.status).toBe('cancelled')
+    // C6 reviewer I-1：关机带走的那次运行不知道何时结束，不能把重启时刻写成 endedAt
+    expect(reopened.tasks.value[0]!.runs.at(-1)!.status).toBe('cancelled')
+    expect(reopened.tasks.value[0]!.runs.at(-1)!.endedAt).toBeNull()
     // 已经写回盘上：再开一次仍是 cancelled（不会每次启动重复结算时间戳）
     const third = createTasks(storage, at(300))
     expect(third.tasks.value[0]!.status).toBe('cancelled')

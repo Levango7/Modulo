@@ -131,6 +131,21 @@ export function runDuration(run: TaskRun): string {
 }
 
 /**
+ * 一次运行的工具链（C6 任务页运行详情）：只给名字与成败，不显示参数 / 结果正文。
+ * 轨迹本身有 20 条上限 —— 到顶时如实说「仅显示最近 20 步」，不装作完整。
+ */
+export function formatRunTools(tools: readonly ToolTrace[] | undefined): string {
+  if (!tools?.length) return '没有工具记录'
+  const chain = tools.map((x) => `${x.ok ? '✓' : '✗'} ${x.name}`).join(' · ')
+  return tools.length >= TASK_RUN_TOOLS_MAX ? `${chain} · 仅显示最近 ${TASK_RUN_TOOLS_MAX} 步` : chain
+}
+
+/** 运行列表的标题：到封顶时说「最近 N 次」，不把截断后的条数装作全部（C6 reviewer I-2） */
+export function runListLabel(count: number): string {
+  return count >= TASK_RUNS_MAX ? `最近 ${count} 次运行` : `运行 ${count} 次`
+}
+
+/**
  * 当前任务的只读摘要（agent 工具 `task.current` 用）：
  * 只给目标 / 状态 / 运行次数与最近一次状态 —— **不读消息正文、不跨会话**。
  * 空态如实说「还没有任务」，不编。目标折成单行：工具结果按 `- ` 逐行拼装，
@@ -380,6 +395,21 @@ export function settleTask(
       i === t.runs.length - 1 && r.status === 'running' ? { ...r, status, endedAt: at } : r,
     )
     return { ...t, status, runs, updatedAt: at }
+  })
+}
+
+/**
+ * 启动时的陈旧运行收口（C6 reviewer I-1）：任务标「已停止」、run 标 cancelled，
+ * 但**不写 endedAt** —— 上次进程是被关机带走的，结束时间未知；写重启时刻会把
+ * 停机时长算成运行时长，运行详情会说谎。`runDuration` 对 null 如实说「未记录结束」。
+ */
+export function settleStaleTask(tasks: readonly Task[], id: string, at: number): Task[] {
+  return tasks.map((t) => {
+    if (t.id !== id || t.status !== 'running' || t.owner || t.externalRunId) return t
+    const runs = t.runs.map((r, i) =>
+      i === t.runs.length - 1 && r.status === 'running' ? { ...r, status: 'cancelled' as const } : r,
+    )
+    return { ...t, status: 'cancelled', runs, updatedAt: at }
   })
 }
 

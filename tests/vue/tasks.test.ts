@@ -5,13 +5,16 @@ import {
   attachConversation,
   cutGoal,
   findTaskByConversation,
+  formatRunTools,
   newTask,
   normalizeTasks,
   parseTasksDoc,
   removeTask,
   runDuration,
+  runListLabel,
   serializeTasks,
   setTaskPlan,
+  settleStaleTask,
   settleTask,
   startRun,
   TASK_GOAL_MAX,
@@ -642,5 +645,36 @@ describe('C6：运行耗时（runDuration）', () => {
     expect(runDuration(run(10, 70, 'done'))).toBe('1 分')
     expect(runDuration(run(10, 385, 'done'))).toBe('6 分 15 秒')
     expect(runDuration(run(100, 50, 'done'))).toBe('0 秒')
+  })
+
+  it('formatRunTools：空轨传说「没有工具记录」、✓/✗ 标记、到上限说「仅显示最近 20 步」', () => {
+    expect(formatRunTools(undefined)).toBe('没有工具记录')
+    expect(formatRunTools([])).toBe('没有工具记录')
+    expect(
+      formatRunTools([
+        { name: 'todo_add', argsHint: '', ok: true, ms: 1 },
+        { name: 'memory_add', argsHint: '', ok: false, ms: 2 },
+      ]),
+    ).toBe('✓ todo_add · ✗ memory_add')
+    const full = Array.from({ length: TASK_RUN_TOOLS_MAX }, (_, i) => ({
+      name: `t${i}`,
+      argsHint: '',
+      ok: true,
+      ms: i,
+    }))
+    expect(formatRunTools(full)).toContain(`仅显示最近 ${TASK_RUN_TOOLS_MAX} 步`)
+    expect(runListLabel(2)).toBe('运行 2 次')
+    expect(runListLabel(TASK_RUNS_MAX)).toBe(`最近 ${TASK_RUNS_MAX} 次运行`)
+  })
+
+  it('settleStaleTask：只收运行中的最后一次；非 running 的 run 原样；owner 任务不替节点下结论', () => {
+    const doneRun = { conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done' as const }
+    const t = T({ id: 'a', status: 'running', runs: [doneRun] })
+    const next = settleStaleTask([t], 'a', 9)
+    expect(next[0]!.status).toBe('cancelled')
+    expect(next[0]!.runs[0]).toBe(doneRun)
+    expect(next[0]!.runs[0]!.endedAt).toBe(2)
+    const own = T({ id: 'b', status: 'running', owner: 'node-1' })
+    expect(settleStaleTask([own], 'b', 9)[0]).toBe(own)
   })
 })
