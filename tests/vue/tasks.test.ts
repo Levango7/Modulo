@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  appendToolTrace,
   attachConversation,
   cutGoal,
   findTaskByConversation,
@@ -18,6 +21,7 @@ import {
   taskSummary,
   type Task,
 } from '../../src/vue/tasks'
+import { TRACE_MAX_PER_RUN, TRACE_MAX_TOTAL, type ToolTraceEntry } from '../../src/vue/toolTrace'
 
 /**
  * 任务账本纯层（C3，2026-11-30）。
@@ -35,7 +39,7 @@ const T = (over: Partial<Task> = {}): Task => ({
   updatedAt: 100,
   status: 'running',
   conversationId: null,
-  runs: [{ conversationId: null, startedAt: 100, endedAt: null, status: 'running' }],
+  runs: [{ conversationId: null, startedAt: 100, endedAt: null, status: 'running', toolTrace: [] }],
   ...over,
 })
 
@@ -45,7 +49,9 @@ describe('newTask：起一条 running + 一次未挂会话的 run', () => {
     expect(Array.from(t.goal)).toHaveLength(TASK_GOAL_MAX)
     expect(t.status).toBe('running')
     expect(t.conversationId).toBeNull()
-    expect(t.runs).toEqual([{ conversationId: null, startedAt: 7, endedAt: null, status: 'running' }])
+    expect(t.runs).toEqual([
+      { conversationId: null, startedAt: 7, endedAt: null, status: 'running', toolTrace: [] },
+    ])
   })
 
   it('cutGoal 去首尾空白（目标就是用户那句话，不存两头的空气）', () => {
@@ -99,9 +105,9 @@ describe('parseTasksDoc：坏档逐条丢弃', () => {
         {
           ...T(),
           runs: [
-            { conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done' },
-            { conversationId: 'c2', endedAt: 2, status: 'done' },
-            { conversationId: 'c3', startedAt: 1, endedAt: 2, status: 'weird' },
+            { conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done', toolTrace: [] },
+            { conversationId: 'c2', endedAt: 2, status: 'done', toolTrace: [] },
+            { conversationId: 'c3', startedAt: 1, endedAt: 2, status: 'weird', toolTrace: [] },
             'nope',
             null,
           ],
@@ -204,7 +210,7 @@ describe('状态机：只认显式事件', () => {
   it('settle：最后一次 run 已经收过尾就不再动它（只结还在 running 的那次）', () => {
     const doneRun: Task = {
       ...T(),
-      runs: [{ conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done' }],
+      runs: [{ conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done', toolTrace: [] }],
     }
     const out = settleTask([doneRun], 't1', 'failed', 300)
     expect(out[0]!.status).toBe('failed')
@@ -221,8 +227,8 @@ describe('状态机：只认显式事件', () => {
   it('attachConversation：更早的 run 不动；最后一次已挂过会话也不改它', () => {
     const multi = T({
       runs: [
-        { conversationId: 'old', startedAt: 1, endedAt: 2, status: 'cancelled' },
-        { conversationId: null, startedAt: 3, endedAt: null, status: 'running' },
+        { conversationId: 'old', startedAt: 1, endedAt: 2, status: 'cancelled', toolTrace: [] },
+        { conversationId: null, startedAt: 3, endedAt: null, status: 'running', toolTrace: [] },
       ],
     })
     const out = attachConversation([multi], 't1', 'conv-new', 200)
@@ -232,8 +238,8 @@ describe('状态机：只认显式事件', () => {
     const already: Task = {
       ...multi,
       runs: [
-        { conversationId: 'old', startedAt: 1, endedAt: 2, status: 'cancelled' },
-        { conversationId: 'done-conv', startedAt: 3, endedAt: 4, status: 'done' },
+        { conversationId: 'old', startedAt: 1, endedAt: 2, status: 'cancelled', toolTrace: [] },
+        { conversationId: 'done-conv', startedAt: 3, endedAt: 4, status: 'done', toolTrace: [] },
       ],
     }
     const keep = attachConversation([already], 't1', 'conv-ignored', 300)
@@ -282,8 +288,8 @@ describe('按会话反查 / 删除', () => {
       id: 'b',
       conversationId: 'conv-b2',
       runs: [
-        { conversationId: 'conv-b1', startedAt: 1, endedAt: 2, status: 'cancelled' },
-        { conversationId: 'conv-b2', startedAt: 3, endedAt: null, status: 'running' },
+        { conversationId: 'conv-b1', startedAt: 1, endedAt: 2, status: 'cancelled', toolTrace: [] },
+        { conversationId: 'conv-b2', startedAt: 3, endedAt: null, status: 'running', toolTrace: [] },
       ],
     })
     expect(findTaskByConversation([a, b], 'conv-a')?.id).toBe('a')
@@ -306,8 +312,8 @@ describe('task.current 的只读摘要（A1）', () => {
       goal: '整理周报',
       status: 'running',
       runs: [
-        { conversationId: 'c1', startedAt: 100, endedAt: 200, status: 'done' },
-        { conversationId: 'c1', startedAt: 300, endedAt: null, status: 'running' },
+        { conversationId: 'c1', startedAt: 100, endedAt: 200, status: 'done', toolTrace: [] },
+        { conversationId: 'c1', startedAt: 300, endedAt: null, status: 'running', toolTrace: [] },
       ],
     })
     const s = taskSummary(t)
@@ -327,7 +333,7 @@ describe('task.current 的只读摘要（A1）', () => {
     const t = T({
       goal: '整理周报',
       status: 'done',
-      runs: [{ conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done' }],
+      runs: [{ conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done', toolTrace: [] }],
     })
     expect(taskSummary(t)).toBe('当前任务：整理周报\n状态：完成；最近一次运行：完成（记录 1 次运行）')
   })
@@ -344,5 +350,189 @@ describe('task.current 的只读摘要（A1）', () => {
     const s = taskSummary(T({ goal: '第一行\n第二行\t第三' }))
     expect(s).toContain('当前任务：第一行 第二行 第三')
     expect(s.split('\n')).toHaveLength(2) // 当前任务行 + 状态行
+  })
+})
+
+/**
+ * 工具执行链（C4，2026-12-02）：判据③「执行可追溯」的落地点。
+ *
+ * 三条主线：
+ * 1. **落点**：执行链挂在**最近一次运行**上（工具是在当前这一轮里执行的）；
+ * 2. **坏档**：坏条目逐条丢弃，一条坏的不连累好的；
+ * 3. **上限**：一次运行 `TRACE_MAX_PER_RUN` 条、整份文档 `TRACE_MAX_TOTAL` 条，**丢最旧的**。
+ */
+
+const mkEntry = (id: string, over: Partial<ToolTraceEntry> = {}): ToolTraceEntry => ({
+  id,
+  name: 'todo_add',
+  source: 'builtin',
+  risk: 'write',
+  approval: 'always',
+  decision: 'allowed',
+  argsText: '{"text":"买牛奶"}',
+  resultText: '已加：买牛奶',
+  ok: true,
+  error: null,
+  startedAt: 1000,
+  endedAt: 1042,
+  durationMs: 42,
+  ...over,
+})
+
+describe('执行链：追加（C4）', () => {
+  it('落到最近一次运行上；别的任务一个字节都不动', () => {
+    const out = appendToolTrace([T(), T({ id: 't2' })], 't1', mkEntry('c1'))
+    expect(out[0]!.runs[0]!.toolTrace).toHaveLength(1)
+    expect(out[0]!.runs[0]!.toolTrace[0]!.id).toBe('c1')
+    expect(out[1]!.runs[0]!.toolTrace).toHaveLength(0)
+  })
+
+  it('有多次运行时，落在**最后一次**（工具是在当前这一轮里执行的）', () => {
+    const multi = T({
+      runs: [
+        { conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done', toolTrace: [mkEntry('old')] },
+        { conversationId: 'c2', startedAt: 3, endedAt: null, status: 'running', toolTrace: [] },
+      ],
+    })
+    const out = appendToolTrace([multi], 't1', mkEntry('new'))
+    expect(out[0]!.runs[0]!.toolTrace.map((e) => e.id)).toEqual(['old'])
+    expect(out[0]!.runs[1]!.toolTrace.map((e) => e.id)).toEqual(['new'])
+  })
+
+  it('**不动 updatedAt**：执行链是过程记录，不是"有新进展"', () => {
+    const out = appendToolTrace([T({ updatedAt: 100 })], 't1', mkEntry('c1'))
+    expect(out[0]!.updatedAt).toBe(100)
+  })
+
+  it('找不到任务就原样返回（不新建任务、不挂到别人身上）', () => {
+    const list = [T({ id: 't1' })]
+    const out = appendToolTrace(list, 'nope', mkEntry('c1'))
+    expect(out).toEqual(list)
+    expect(out[0]!.runs[0]!.toolTrace).toHaveLength(0)
+  })
+})
+
+describe('执行链：读档（坏条目丢它自己）', () => {
+  it('旧档没有 toolTrace 键 → 空链（不整条 run 作废）', () => {
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      tasks: [{ ...T(), runs: [{ conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done' }] }],
+    })
+    const [t] = parseTasksDoc(raw)
+    expect(t!.runs[0]!.toolTrace).toEqual([])
+  })
+
+  it('坏的 trace 条目逐条丢，好的照留', () => {
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      tasks: [
+        {
+          ...T(),
+          runs: [
+            {
+              conversationId: 'c1',
+              startedAt: 1,
+              endedAt: 2,
+              status: 'done',
+              toolTrace: [mkEntry('good'), { id: 'no-name' }, 'nope', null, mkEntry('good2')],
+            },
+          ],
+        },
+      ],
+    })
+    const [t] = parseTasksDoc(raw)
+    expect(t!.runs[0]!.toolTrace.map((e) => e.id)).toEqual(['good', 'good2'])
+  })
+
+  it('一次运行的条数上限：超了留最近的', () => {
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      tasks: [
+        {
+          ...T(),
+          runs: [
+            {
+              conversationId: 'c1',
+              startedAt: 1,
+              endedAt: 2,
+              status: 'done',
+              toolTrace: Array.from({ length: TRACE_MAX_PER_RUN + 5 }, (_, i) => mkEntry(`s${i}`)),
+            },
+          ],
+        },
+      ],
+    })
+    const [t] = parseTasksDoc(raw)
+    expect(t!.runs[0]!.toolTrace).toHaveLength(TRACE_MAX_PER_RUN)
+    expect(t!.runs[0]!.toolTrace.at(-1)!.id).toBe(`s${TRACE_MAX_PER_RUN + 4}`)
+  })
+})
+
+describe('执行链：整份文档的预算（丢最旧的）', () => {
+  it('跨任务共算一个预算；超了从最旧的任务开始削', () => {
+    const per = 120
+    const mk = (id: string, updatedAt: number): Task => ({
+      ...T({ id, updatedAt }),
+      runs: [
+        {
+          conversationId: null,
+          startedAt: 1,
+          endedAt: 2,
+          status: 'done',
+          toolTrace: Array.from({ length: per }, (_, i) => mkEntry(`${id}-${i}`)),
+        },
+      ],
+    })
+    // 新在前：t2 最新、t0 最旧
+    const out = normalizeTasks([mk('t2', 300), mk('t1', 200), mk('t0', 100)])
+    const total = out.reduce((n, t) => n + t.runs.reduce((m, r) => m + r.toolTrace.length, 0), 0)
+    expect(total).toBe(TRACE_MAX_TOTAL)
+    // 最旧的那条任务被削到只剩最近的若干条
+    const cut = per * 3 - TRACE_MAX_TOTAL
+    const t0 = out.find((t) => t.id === 't0')!
+    expect(t0.runs[0]!.toolTrace).toHaveLength(per - cut)
+    expect(t0.runs[0]!.toolTrace[0]!.id).toBe(`t0-${cut}`)
+    // 新的两条一条没少
+    expect(out.find((t) => t.id === 't2')!.runs[0]!.toolTrace).toHaveLength(per)
+  })
+
+  it('没超预算就不动它（不重建对象）', () => {
+    const list = [T()]
+    expect(normalizeTasks(list)[0]).toBe(list[0])
+  })
+})
+
+describe('执行链：序列化往返', () => {
+  it('写进去读回来一条不少（链跟着任务同格）', () => {
+    const withTrace = appendToolTrace([T()], 't1', mkEntry('c1'))
+    const doc = JSON.parse(serializeTasks(withTrace))
+    expect(doc.tasks[0].runs[0].toolTrace).toHaveLength(1)
+    const back = parseTasksDoc(serializeTasks(withTrace))
+    expect(back[0]!.runs[0]!.toolTrace[0]).toMatchObject({ id: 'c1', name: 'todo_add' })
+  })
+})
+
+/**
+ * 任务页的执行链视图（源码守卫）。
+ *
+ * 任务页是**桌面专属**页面（网页版如实说明"这一页不会有任务"），所以 E2E 跑不到它 ——
+ * 仓里没有 `@vue/test-utils` / jsdom，组件层也没有测试设施。于是这一页的判据
+ * 只能是**源码守卫**：该出现的标记在、不该出现的执行器不在。
+ */
+describe('任务页：执行链视图（源码守卫）', () => {
+  const PANEL = readFileSync(resolve(__dirname, '../../src/vue/components/TaskPanel.vue'), 'utf8')
+
+  it('逐条渲染：工具名 / 审批结果 / 成败 / 耗时 / 参数摘要', () => {
+    for (const mark of ['data-task-trace', 'data-trace-entry', 'data-trace-name', 'data-trace-ok', 'data-trace-decision']) {
+      expect(PANEL, `任务页应渲染 ${mark}`).toContain(mark)
+    }
+    expect(PANEL).toContain('durationMs')
+    expect(PANEL).toContain('decisionText')
+  })
+
+  it('仍然**只读**：不执行、不发请求、不计时器（与定时页同一条边界）', () => {
+    for (const gone of ['invoke(', 'setInterval', 'setTimeout(', 'recordTrace(', 'startRun(']) {
+      expect(PANEL, `任务页不该出现 ${gone}`).not.toContain(gone)
+    }
   })
 })

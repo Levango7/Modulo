@@ -94,6 +94,8 @@ import ChatTimeline from './ChatTimeline.vue'
 import { createToolExecutor, type ToolAsk } from '../toolExec'
 import type { TasksApi } from '../useTasks'
 import { pickCurrentTask, taskSummary } from '../tasks'
+import { traceEntryFrom, type ToolTraceEntry } from '../toolTrace'
+import { toolEntryOfAction } from '../toolRegistry'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
 
@@ -1061,11 +1063,72 @@ function writeAction(a: AiAction): string | undefined {
  * 判定、审批、执行、结算都在 `toolExec` 里，组件只剩 `await` 与界面。
  */
 const localToolNames = toolSpecs().map((t) => t.name)
+
+/**
+ * **执行链记账（C4，2026-12-02）：这一步记在哪条任务上？**
+ *
+ * 优先用本轮的 `currentTaskId`；它已被结算清空时（`@@act` 的「照做」发生在流结束、
+ * 任务已结算之后），改按**当前会话**反查 —— 与 `task.current` 工具同一口径
+ * （`streamConv` → 坞当前会话 → 最后才回落到本轮临时指针）。
+ *
+ * 找不到任务就**不记**：执行链是那条任务的链，没有归属的记录挂不上去
+ * （凭空建一条任务是对用户撒谎）。
+ */
+function traceTaskId(): string | null {
+  if (currentTaskId) return currentTaskId
+  const conv = streamConv.value ?? sessions.activeId.value
+  const found = conv ? tasks?.findByConversation(conv) : undefined
+  return found?.id ?? null
+}
+
+/** 记一条执行记录（形状由 `toolTrace` 那层统一，两条路同源） */
+function emitTrace(entry: ToolTraceEntry): void {
+  const id = traceTaskId()
+  if (!id || !tasks) return
+  tasks.recordTrace(id, entry)
+}
+
+/** `@@act` 那条路的单条执行序号（工具调用路用工具步 id，不需要这个） */
+let traceSeq = 0
+
+/**
+ * `@@act` 批处理里的**单条执行**（C4）：也进执行链。
+ *
+ * 这一路与原生 tool-calling 是两条不同的路，但都是"AI 动了用户的数据" ——
+ * 只记其中一条，这条链就只说了一半的事。用户点过「照做」= 整批已批准，
+ * 所以每一条的 decision 都是 `allowed`（不是 `auto`：那一条对用户是"你点的"）。
+ */
+function tracedApply(a: AiAction): string | void | undefined {
+  const entry = toolEntryOfAction(a.type)
+  const id = `act-${++traceSeq}`
+  const startedAt = Date.now()
+  const base = {
+    id,
+    name: entry?.wireName ?? a.type,
+    source: 'builtin' as const,
+    risk: entry?.risk ?? ('unknown' as const),
+    approval: entry?.approval ?? ('always' as const),
+    decision: 'allowed' as const,
+    args: a,
+    startedAt,
+  }
+  try {
+    const out = toolRunner.apply(a)
+    emitTrace(traceEntryFrom({ ...base, result: out ?? null, ok: true, error: null, endedAt: Date.now() }))
+    return out
+  } catch (e) {
+    emitTrace(traceEntryFrom({ ...base, result: null, ok: false, error: String(e), endedAt: Date.now() }))
+    throw e
+  }
+}
+
 const toolRunner = createToolExecutor({
   route: (name) => routeToolCall(name, localToolNames, turnIndex),
   actionCtx,
   apply: writeAction,
   mcpCall: mcpExec.callTool,
+  now: () => Date.now(),
+  onTrace: emitTrace,
 })
 
 /** 提议块顶上一句话（按状态变；只有坏行时单独一句 —— 别写成"等你点头"） */
@@ -1087,7 +1150,7 @@ function actsHead(t: Turn): string {
 function runActs(i: number): void {
   const t = turns.value[i]
   if (!t?.actions?.length || t.actionsState !== 'pending') return
-  const r = runActions(t.actions, toolRunner.apply)
+  const r = runActions(t.actions, tracedApply)
   const note = actionsNote(t.actions, r)
   turns.value[i] = { ...t, actionsState: 'done', actionsNote: note, actSteps: actStepStatuses(t.actions, r) }
   // v1.2（agent 循环）：把逐条结果回喂给模型，让它接着往下办。**只续这一轮** ——

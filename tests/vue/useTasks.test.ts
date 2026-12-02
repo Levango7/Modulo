@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createTasks } from '../../src/vue/useTasks'
 import { memoryStorage } from '../../src/vue/store'
 import { TASKS_DOC_KEY, TASKS_MAX } from '../../src/vue/tasks'
+import type { ToolTraceEntry } from '../../src/vue/toolTrace'
 
 /**
  * 任务账本的存储胶水（C3，2026-11-30）：构造时读档、每次变更落盘。
@@ -153,5 +154,75 @@ describe('坏档', () => {
     const t = api.start('用真时钟建一条')
     expect(t.createdAt).toBeGreaterThan(0)
     expect(createTasks(storage).tasks.value).toHaveLength(1)
+  })
+})
+
+/**
+ * 执行链的落盘胶水（C4）：记一条 → 盘上有 → 重开读得到。
+ *
+ * 这一层只钉"写下去就还在"：链与任务**同格**（`modulo.tasks.v1` 的 `runs[].toolTrace`），
+ * 所以没有单独的键 —— 删任务时链跟着删，也不留孤儿。
+ */
+const ENTRY = (id: string): ToolTraceEntry => ({
+  id,
+  name: 'todo_add',
+  source: 'builtin',
+  risk: 'write',
+  approval: 'always',
+  decision: 'allowed',
+  argsText: '{"text":"买牛奶"}',
+  resultText: '已加：买牛奶',
+  ok: true,
+  error: null,
+  startedAt: 1000,
+  endedAt: 1042,
+  durationMs: 42,
+})
+
+describe('recordTrace：执行链落盘（C4）', () => {
+  it('记一条 → 盘上有 → 重开读得到（连字段都在）', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    const t = api.start('整理今天的待办')
+    api.recordTrace(t.id, ENTRY('c1'))
+    const doc = JSON.parse(storage.get(TASKS_DOC_KEY) ?? '{}')
+    expect(doc.tasks[0].runs[0].toolTrace).toHaveLength(1)
+    const reopened = createTasks(storage, at(100))
+    expect(reopened.tasks.value[0]!.runs[0]!.toolTrace[0]).toMatchObject({
+      id: 'c1',
+      name: 'todo_add',
+      decision: 'allowed',
+      ok: true,
+      durationMs: 42,
+    })
+  })
+
+  it('追加是追加（两次记 → 两条，都在最近一次运行上）', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    const t = api.start('两件事')
+    api.recordTrace(t.id, ENTRY('c1'))
+    api.recordTrace(t.id, ENTRY('c2'))
+    expect(api.tasks.value[0]!.runs[0]!.toolTrace.map((e) => e.id)).toEqual(['c1', 'c2'])
+  })
+
+  it('目标任务不在 → **一个字节都不写**（不新建任务、不空写盘）', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    api.start('唯一那条')
+    const before = storage.get(TASKS_DOC_KEY)
+    api.recordTrace('nope', ENTRY('c1'))
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+    expect(api.tasks.value[0]!.runs[0]!.toolTrace).toHaveLength(0)
+  })
+
+  it('删掉任务 → 链跟着没（不留孤儿数据）', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    const t = api.start('待删的')
+    api.recordTrace(t.id, ENTRY('c1'))
+    api.remove(t.id)
+    const doc = JSON.parse(storage.get(TASKS_DOC_KEY) ?? '{}')
+    expect(doc.tasks).toHaveLength(0)
   })
 })

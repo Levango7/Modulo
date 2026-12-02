@@ -33,6 +33,7 @@ import type { ToolResult } from './aiChat'
 import { truncateResult } from './aiChat'
 import type { ToolApproval, ToolRisk } from './toolRegistry'
 import { MCP_TOOL_META, toolEntryOf } from './toolRegistry'
+import { traceEntryFrom, type TraceDecision, type ToolTraceEntry } from './toolTrace'
 
 /** 路由形状（`mcpTools.routeToolCall` 的返回值；这里只是为调用方起个别名，不再重复声明） */
 export type ToolRouteLike = ToolRoute
@@ -103,6 +104,16 @@ export interface ToolRunnerDeps {
   apply: (a: AiAction) => string | void | undefined
   /** MCP 调用（真 IPC）；连不上由它抛出 */
   mcpCall: (serverId: string, tool: string, args: Record<string, unknown>) => Promise<McpCallResult>
+  /**
+   * 执行链回调（C4）：**每一步都报一条** —— 成功、失败、被用户拒绝，一样不少。
+   *
+   * 装在这层是因为它是**唯一执行路由**：只有在这里记账，才不会出现
+   * "某条路漏记 ⇒ 这条链是假的"。`@@act` 那条路（用户点「照做」）另在调用侧记，
+   * 但形状同源（都走 `toolTrace.traceEntryFrom`）。
+   */
+  onTrace?: (entry: ToolTraceEntry) => void
+  /** 时钟（毫秒）；测试可注入，生产走 `Date.now` */
+  now?: () => number
 }
 
 /** 发往 Rust 之前的参数上限（与 Rust 侧 `MCP_ARGS_MAX` 同值：64 KiB）；超了直接不发 */
@@ -157,10 +168,39 @@ export interface ToolRunner {
  */
 export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
   const applyOne = (a: AiAction) => runOneAction(a, deps.apply)
+  const now = deps.now ?? (() => Date.now())
   return {
     apply: deps.apply,
     async runStep(step, ask) {
       const route = deps.route(step.name)
+      const startedAt = now()
+      const { risk, approval } = approvalFor(step.name, route)
+      // 只读工具自动走（decision = auto）；要点头的那条，等答案出来才知道是允许还是拒绝
+      let decision: TraceDecision = 'auto'
+      /**
+       * **执行链的唯一出口**（C4）：每一步无论成败、无论有没有执行过，都报一条。
+       * 放在这里而不是各分支里，是因为"漏记一条"就等于这条链是假的 ——
+       * 而链的价值恰恰在于它不撒谎。
+       */
+      const finish = (r: ToolResult): ToolResult => {
+        deps.onTrace?.(
+          traceEntryFrom({
+            id: step.id,
+            name: step.name,
+            source: route.kind === 'mcp' ? 'mcp' : 'builtin',
+            risk,
+            approval,
+            decision,
+            args: step.args,
+            result: r.result,
+            ok: r.ok,
+            error: r.error,
+            startedAt,
+            endedAt: now(),
+          }),
+        )
+        return r
+      }
       if (needsApproval(step.name, route)) {
         let ok = false
         try {
@@ -168,47 +208,48 @@ export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
         } catch {
           ok = false
         }
+        decision = ok ? 'allowed' : 'denied'
         if (!ok) {
           // 与工具失败同一条通道回喂；主语写给模型看，别让它下一轮重复同一个调用
-          return { id: step.id, name: step.name, ok: false, result: null, error: TOOL_DENY_TEXT, truncated: false }
+          return finish({ id: step.id, name: step.name, ok: false, result: null, error: TOOL_DENY_TEXT, truncated: false })
         }
       }
       if (route.kind === 'mcp') {
         const args = snapshotArgs(step.args)
         if (!args) {
-          return { id: step.id, name: step.name, ok: false, result: null, error: MCP_ARGS_BAD_TEXT, truncated: false }
+          return finish({ id: step.id, name: step.name, ok: false, result: null, error: MCP_ARGS_BAD_TEXT, truncated: false })
         }
         try {
           const r = await deps.mcpCall(route.serverId, route.tool, args)
           const line = mcpResultLine(step.name, r)
           if (r.isError) {
-            return { id: step.id, name: step.name, ok: false, result: null, error: line, truncated: false }
+            return finish({ id: step.id, name: step.name, ok: false, result: null, error: line, truncated: false })
           }
-          return { id: step.id, name: step.name, ok: true, result: line, error: null, truncated: false }
+          return finish({ id: step.id, name: step.name, ok: true, result: line, error: null, truncated: false })
         } catch {
           // 传输失败（spawn / RPC）：只给稳定文案。`String(err)` 可能带本机命令路径 / 用户名，
           // 而这条 error 会随回喂与历史出机器 —— 细节留在本机，不进对话。
-          return {
+          return finish({
             id: step.id,
             name: step.name,
             ok: false,
             result: null,
             error: `${step.name}：${MCP_TRANSPORT_FAIL_TEXT}`,
             truncated: false,
-          }
+          })
         }
       }
       // 本地 / 未知名：与 `@@act` 完全同一套校验闸门（模型换条路进来，门槛不许跟着变低）
       const one = actionFromToolCall(step.name, step.args, deps.actionCtx())
       if ('bad' in one) {
-        return { id: step.id, name: step.name, ok: false, result: null, error: one.bad, truncated: false }
+        return finish({ id: step.id, name: step.name, ok: false, result: null, error: one.bad, truncated: false })
       }
       const run = applyOne(one)
       if (!run.ok) {
-        return { id: step.id, name: step.name, ok: false, result: null, error: run.error, truncated: false }
+        return finish({ id: step.id, name: step.name, ok: false, result: null, error: run.error, truncated: false })
       }
       const cut = truncateResult(run.value ?? '')
-      return { id: step.id, name: step.name, ok: true, result: cut.text || null, error: null, truncated: cut.truncated }
+      return finish({ id: step.id, name: step.name, ok: true, result: cut.text || null, error: null, truncated: cut.truncated })
     },
   }
 }

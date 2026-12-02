@@ -16,6 +16,7 @@ import type { ActionContext, AiAction } from '../../src/vue/aiActions'
 import type { McpCallResult } from '../../src/vue/mcpTools'
 import { MCP_TOOL_META, TOOL_ENTRIES } from '../../src/vue/toolRegistry'
 import { TOOL_RESULT_MAX } from '../../src/vue/aiChat'
+import type { ToolTraceEntry } from '../../src/vue/toolTrace'
 
 /**
  * C2 审批判定的判据（2026-11-30）与 C2.1 / C2.2 唯一执行路由的判据（2026-12-01）。
@@ -181,6 +182,9 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     const mcpCalls: Array<{ serverId: string; tool: string; args: Record<string, unknown> }> = []
     const asked: string[] = []
     const routed: string[] = []
+    const traces: ToolTraceEntry[] = []
+    // 注入时钟：每调一次走 25ms ⇒ 一步的耗时恒为 25ms（断言不靠真时钟）
+    let tick = 0
     const runner = createToolExecutor({
       route: (name) => {
         routed.push(name)
@@ -195,13 +199,19 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
         mcpCalls.push({ serverId, tool, args })
         return (over.mcp ?? MCP_ECHO)(serverId, tool, args)
       },
+      onTrace: (e) => traces.push(e),
+      now: () => {
+        const v = 1000 + tick
+        tick += 25
+        return v
+      },
     })
     const ask = async (s: { name: string }): Promise<boolean> => {
       asked.push(s.name)
       if (over.askThrows) throw new Error('UI 没接上')
       return !over.deny
     }
-    return { runner, applied, mcpCalls, asked, routed, ask }
+    return { runner, applied, mcpCalls, asked, routed, ask, traces }
   }
 
   it('本地：直接跑同一道校验闸门 + 写入口，结果截断后回填', async () => {
@@ -379,5 +389,126 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     expect(snap).toEqual({ a: { b: 1 } })
     src.a.b = 2
     expect(snap).toEqual({ a: { b: 1 } })
+  })
+
+  /**
+   * 执行链（C4，2026-12-02）：**唯一执行路由每一步都报一条**。
+ *
+ * 这是判据③「执行可追溯」的第一半 —— 链能不能信，全看这几条：
+ * 1. **一步一条**（成功、失败、被拒，一样不少）：漏记的链是假的；
+ * 2. **审批结果如实记**（auto / allowed / denied）："谁点的"必须看得见；
+ * 3. **成败与耗时如实记**（注入时钟，断言不靠真时钟）。
+ */
+describe('执行链：每一步都报一条（C4）', () => {
+  const step = (name: string, args: unknown = { text: '买牛奶' }) => ({ id: 'c1', name, args })
+
+  it('只读工具：自动执行 → decision = auto，来源与风险照注册表', async () => {
+    const { runner, ask, traces } = makeRunner()
+    await runner.runStep(step('context_read', {}), ask)
+    expect(traces).toHaveLength(1)
+    expect(traces[0]).toMatchObject({
+      id: 'c1',
+      name: 'context_read',
+      source: 'builtin',
+      risk: 'read',
+      approval: 'auto',
+      decision: 'auto',
+      ok: true,
+      durationMs: 25,
+    })
+  })
+
+  it('写工具被允许 → decision = allowed；参数与结果进摘要', async () => {
+    const { runner, ask, traces } = makeRunner()
+    await runner.runStep(step('todo_add'), ask)
+    expect(traces).toHaveLength(1)
+    expect(traces[0]).toMatchObject({
+      decision: 'allowed',
+      risk: 'write',
+      ok: true,
+      argsText: '{"text":"买牛奶"}',
+      resultText: '已加：买牛奶',
+      error: null,
+    })
+  })
+
+  it('写工具被拒绝 → decision = denied，**一步都没执行**（但照样有记录）', async () => {
+    const { runner, applied, ask, traces } = makeRunner({ deny: true })
+    await runner.runStep(step('todo_add'), ask)
+    expect(applied).toHaveLength(0)
+    expect(traces).toHaveLength(1)
+    expect(traces[0]).toMatchObject({ decision: 'denied', ok: false })
+    expect(traces[0]!.resultText).toBe('')
+  })
+
+  it('问的回调抛错 → 也按 denied 记（用户没点头就是没点头）', async () => {
+    const { runner, ask, traces } = makeRunner({ askThrows: true })
+    await runner.runStep(step('todo_add'), ask)
+    expect(traces[0]).toMatchObject({ decision: 'denied', ok: false })
+  })
+
+  it('工具失败 → ok = false，错误进摘要（不留结果）', async () => {
+    const { runner, ask, traces } = makeRunner({
+      apply: () => {
+        throw new Error('版面上没有这张卡')
+      },
+    })
+    await runner.runStep(step('todo_add'), ask)
+    expect(traces[0]).toMatchObject({ ok: false, decision: 'allowed' })
+    expect(traces[0]!.error).toContain('版面上没有这张卡')
+    expect(traces[0]!.resultText).toBe('')
+  })
+
+  it('MCP：来源是 mcp、风险未知、逐次确认', async () => {
+    const { runner, ask, traces } = makeRunner({
+      route: { kind: 'mcp', serverId: 's1', tool: 'echo' },
+    })
+    await runner.runStep(step('echo'), ask)
+    expect(traces[0]).toMatchObject({
+      source: 'mcp',
+      risk: 'unknown',
+      approval: 'always',
+      decision: 'allowed',
+      ok: true,
+    })
+  })
+
+  it('未知工具名（校验不过）→ 也有一条（失败的执行也要留痕）', async () => {
+    const { runner, ask, traces } = makeRunner()
+    await runner.runStep(step('nope'), ask)
+    expect(traces).toHaveLength(1)
+    expect(traces[0]!.ok).toBe(false)
+  })
+
+  it('没装 onTrace 也不报错（记账是可选的，执行不受影响）', async () => {
+    const runner = createToolExecutor({
+      route: () => ({ kind: 'local' }),
+      actionCtx: () => ({ moduleIds: [], docIds: [], skillIds: [], titles: [] }) as unknown as ActionContext,
+      apply: () => '好了',
+      mcpCall: async () => ({ text: 'x', isError: false, truncated: false }),
+    })
+    const r = await runner.runStep({ id: 'c9', name: 'todo_add', args: { text: 'x' } }, async () => true)
+    expect(r.ok).toBe(true)
+  })
+  })
+})
+
+describe('组件侧：执行链接线（源码守卫）', () => {
+  const DOCK = readFileSync(resolve(__dirname, '../../src/vue/components/ChatDock.vue'), 'utf8')
+
+  it('执行器装上了 onTrace；两条路（工具调用 / @@act）都记', () => {
+    expect(DOCK).toMatch(/onTrace: emitTrace/)
+    expect(DOCK).toMatch(/runActions\(t\.actions, tracedApply\)/)
+    expect(DOCK).toMatch(/tasks\.recordTrace\(id, entry\)/)
+  })
+
+  it('`@@act` 那条路的每条执行都记一条（不是只记工具调用那一条路）', () => {
+    expect(DOCK).toMatch(/function tracedApply\(/)
+    expect(DOCK.match(/emitTrace\(traceEntryFrom\(/g) ?? []).toHaveLength(2)
+  })
+
+  it('记在哪条任务上：本轮指针优先，被结算清空后按当前会话反查', () => {
+    expect(DOCK).toMatch(/function traceTaskId\(\)/)
+    expect(DOCK).toMatch(/findByConversation\(conv\)/)
   })
 })

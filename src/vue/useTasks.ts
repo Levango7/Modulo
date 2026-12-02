@@ -8,6 +8,7 @@
 import { ref, type Ref } from 'vue'
 import type { StorageAdapter } from './store'
 import {
+  appendToolTrace,
   attachConversation,
   findTaskByConversation,
   newTask,
@@ -21,6 +22,7 @@ import {
   type Task,
   type TaskEndStatus,
 } from './tasks'
+import type { ToolTraceEntry } from './toolTrace'
 
 export interface TasksApi {
   tasks: Ref<Task[]>
@@ -34,6 +36,12 @@ export interface TasksApi {
   findByConversation(conversationId: string): Task | undefined
   /** 同一会话的后续消息：追加一次运行、状态回 running（C3.1，reviewer I-3） */
   reopen(id: string): void
+  /**
+   * 记一条工具执行记录（C4）：落到这条任务**最近一次运行**的执行链上，并落盘。
+   *
+   * 找不到任务就**什么都不做**（不新建任务、不落盘）—— 没有任务就没有链可挂。
+   */
+  recordTrace(id: string, entry: ToolTraceEntry): void
   /** 两步删除的第二下 */
   remove(id: string): void
 }
@@ -82,6 +90,12 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     reopen(id) {
       commit(startRun(tasks.value, id, stamp()))
+    },
+    recordTrace(id, entry) {
+      // 没有目标任务就**不写盘**：一次没有归属的写会把整份文档重写一遍，
+      // 而内容一个字节都没变 —— 那是白写，还把「写盘频率」这条纪律弄脏了。
+      if (!tasks.value.some((t) => t.id === id)) return
+      commit(appendToolTrace(tasks.value, id, entry))
     },
     findByConversation(conversationId) {
       return findTaskByConversation(tasks.value, conversationId)

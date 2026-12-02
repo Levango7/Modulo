@@ -17,7 +17,14 @@
  *
  * `owner` / `revision` / `externalRunId` 是**给节点执行预留的字段**：v1 只读不清，
  * 将来任务权威在节点时靠它们做双向同步，避免「界面说跑着、节点说没跑」。
+ *
+ * **执行链（C4，2026-12-02）**：每次运行里带一条 `toolTrace` —— 工具 / 参数摘要 /
+ * 结果摘要 / 成败 / 审批结果 / 耗时。**它与任务同格**（不是另一份文档），
+ * 理由与 `cron.ts` / `workflow.ts` 的"定义 + 运行记录同一格"同款：删除任务时
+ * 执行链跟着删（不留孤儿），写一次落盘就够（不跨文档对账）。
  */
+
+import { capTrace, sanitizeTrace, TRACE_MAX_TOTAL, type ToolTraceEntry } from './toolTrace'
 
 export const TASKS_DOC_KEY = 'modulo.tasks.v1'
 /** 账本上限：超了按 `updatedAt` 丢最旧的（任务不是日志，留太多只是噪音） */
@@ -50,6 +57,8 @@ export interface TaskRun {
   startedAt: number
   endedAt: number | null
   status: TaskStatus
+  /** 这一次运行里的工具执行链（C4）；旧档没有这个键 = 空链 */
+  toolTrace: ToolTraceEntry[]
 }
 
 export interface Task {
@@ -112,7 +121,15 @@ function cleanRun(v: unknown): TaskRun | null {
   if (!status) return null
   const conv = typeof v.conversationId === 'string' && v.conversationId ? v.conversationId : null
   const endedAt = num(v.endedAt)
-  return { conversationId: conv, startedAt, endedAt, status }
+  // 执行链：逐条清洗，坏条目丢它自己（不许一条坏记录把整次运行作废）
+  const trace: ToolTraceEntry[] = []
+  if (Array.isArray(v.toolTrace)) {
+    for (const e of v.toolTrace) {
+      const one = sanitizeTrace(e)
+      if (one) trace.push(one)
+    }
+  }
+  return { conversationId: conv, startedAt, endedAt, status, toolTrace: capTrace(trace) }
 }
 
 function cleanTask(v: unknown): Task | null {
@@ -173,7 +190,7 @@ export function parseTasksDoc(raw: string | null): Task[] {
 }
 
 export function serializeTasks(tasks: readonly Task[]): string {
-  return JSON.stringify({ schemaVersion: 1, tasks: [...tasks].sort(byRecent).slice(0, TASKS_MAX) })
+  return JSON.stringify({ schemaVersion: 1, tasks: normalizeTasks(tasks) })
 }
 
 /** 新任务：`running` + 一条还没挂上会话的 run（会话 id 由 `ai_chat` 返回后回填） */
@@ -185,7 +202,7 @@ export function newTask(goal: string, id: string, at: number): Task {
     updatedAt: at,
     status: 'running',
     conversationId: null,
-    runs: [{ conversationId: null, startedAt: at, endedAt: null, status: 'running' }],
+    runs: [{ conversationId: null, startedAt: at, endedAt: null, status: 'running', toolTrace: [] }],
   }
 }
 
@@ -200,7 +217,13 @@ export function startRun(tasks: readonly Task[], id: string, at: number): Task[]
     if (t.id !== id) return t
     const runs = [
       ...t.runs,
-      { conversationId: t.conversationId, startedAt: at, endedAt: null, status: 'running' as const },
+      {
+        conversationId: t.conversationId,
+        startedAt: at,
+        endedAt: null,
+        status: 'running' as const,
+        toolTrace: [] as ToolTraceEntry[],
+      },
     ].slice(-TASK_RUNS_MAX)
     return { ...t, runs, status: 'running', updatedAt: at }
   })
@@ -208,7 +231,54 @@ export function startRun(tasks: readonly Task[], id: string, at: number): Task[]
 
 /** 排序 + 封顶的不变量（每次变更后都过一遍：页面读的是内存里的这一份） */
 export function normalizeTasks(tasks: readonly Task[]): Task[] {
-  return [...tasks].sort(byRecent).slice(0, TASKS_MAX)
+  return capTraceBudget([...tasks].sort(byRecent).slice(0, TASKS_MAX))
+}
+
+/**
+ * 整份文档的执行链预算（C4）：跨任务、跨运行共算 `TRACE_MAX_TOTAL` 条，**丢最旧的**。
+ *
+ * "最旧"按时间算：任务清单是**新在前**，所以从**尾**（最旧的任务）、
+ * 再从每条任务的**头**（最早的运行）开始丢；丢完放回原来的位置。
+ * 单条运行的条数上限另有 `capTrace` 管（读档时逐条清洗后立刻封顶）。
+ */
+function capTraceBudget(tasks: readonly Task[]): Task[] {
+  let total = 0
+  for (const t of tasks) for (const r of t.runs) total += r.toolTrace.length
+  let drop = total - TRACE_MAX_TOTAL
+  if (drop <= 0) return [...tasks]
+  const out = tasks.map((t) => ({
+    ...t,
+    runs: t.runs.map((r) => ({ ...r, toolTrace: [...r.toolTrace] })),
+  }))
+  for (let i = out.length - 1; i >= 0 && drop > 0; i--) {
+    const runs = out[i]!.runs
+    for (let j = 0; j < runs.length && drop > 0; j++) {
+      const cut = Math.min(drop, runs[j]!.toolTrace.length)
+      runs[j]!.toolTrace = runs[j]!.toolTrace.slice(cut)
+      drop -= cut
+    }
+  }
+  return out
+}
+
+/**
+ * 追加一条执行记录（C4）：落到**这条任务最近一次运行**上。
+ *
+ * 为什么是"最近一次"：一条任务可以有多次运行（同一会话的后续消息），
+ * 而工具是在**当前这一轮**里执行的 —— 那就是最近一次。找不到任务就原样返回
+ * （**不新建**：没有任务就没有执行链可挂，凭空造一条任务是对用户撒谎）。
+ *
+ * **不动 `updatedAt`**：执行链是"过程记录"，不是"这条任务有新进展"；
+ * 让它顶掉任务列表的排序会让正在跑的任务在列表里乱跳。
+ */
+export function appendToolTrace(tasks: readonly Task[], id: string, entry: ToolTraceEntry): Task[] {
+  return tasks.map((t) => {
+    if (t.id !== id) return t
+    const runs = t.runs.map((r, i) =>
+      i === t.runs.length - 1 ? { ...r, toolTrace: capTrace([...r.toolTrace, entry]) } : r,
+    )
+    return { ...t, runs }
+  })
 }
 
 /** 回填会话 id：任务与它最近一次「还没挂上会话」的 run 一起写 */
