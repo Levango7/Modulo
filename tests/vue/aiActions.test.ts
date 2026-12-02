@@ -797,9 +797,9 @@ describe('F4c-1：工具调用走与 @@act 同一道闸门', () => {
     expect(viaTool).toEqual({ bad: viaText.bad[0] })
   })
 
-  it('toolSpecs：14 条、名字合法且不重复、描述非空、required 的键都在 properties 里', () => {
+  it('toolSpecs：15 条、名字合法且不重复、描述非空、required 的键都在 properties 里', () => {
     const specs = toolSpecs()
-    expect(specs).toHaveLength(14)
+    expect(specs).toHaveLength(15)
     const names = specs.map((s) => s.name)
     for (const n of names) expect(n).toMatch(/^[a-zA-Z0-9_-]{1,64}$/)
     expect(new Set(names).size).toBe(names.length)
@@ -959,7 +959,7 @@ describe('AI 动作 v1.9：按标题定点（title 折进 moduleId / instanceId�
 
   it('toolSpecs：8 个卡目标型带 title 参数，memory.add / knowledge.add / skill.add 没有，required 全不变', () => {
     const specs = toolSpecs()
-    expect(specs).toHaveLength(14)
+    expect(specs).toHaveLength(15)
     const withTitle = specs.filter((s) => 'title' in (s.parameters.properties as Record<string, unknown>))
     expect(withTitle.map((s) => s.name).sort()).toEqual(
       ['add_card', 'context_read', 'countdown_set', 'habit_check', 'ledger_add', 'sticky_append', 'todo_add', 'todo_done'].sort(),
@@ -1186,9 +1186,9 @@ describe('第四十一笔：跨卡批处理 —— 单条补齐 todo.done + 批�
     })
   })
 
-  it('工具面：toolSpecs 14 条含三条新（含 titles 数组参数）', () => {
+  it('工具面：toolSpecs 15 条含三条新（含 titles 数组参数）', () => {
     const specs = toolSpecs()
-    expect(specs).toHaveLength(14)
+    expect(specs).toHaveLength(15)
     const byName = Object.fromEntries(specs.map((s) => [s.name, s]))
     expect(byName.todo_done_many.parameters.required).toEqual(['titles'])
     expect(byName.habit_check_many.parameters.required).toEqual(['titles'])
@@ -1247,6 +1247,51 @@ describe('A1：只读任务工具 task.current（2026-12-01）', () => {
 
   it('撤销归属只读：说了也没有改动', () => {
     expect(undoHint([{ type: 'task.current' }])).toBe('这次只读，没有改动')
+  })
+})
+
+describe('C5：任务计划 task.plan（2026-12-02）', () => {
+  const parse = (steps: unknown) =>
+    actionFromObject({ type: 'task.plan', steps } as Record<string, unknown>, ctx())
+  const rejected = (steps: unknown): string => {
+    const r = parse(steps)
+    return 'bad' in r ? r.bad : ''
+  }
+
+  it('解析：标题收敛、状态缺省 todo、未知字段丢掉', () => {
+    expect(
+      parse([
+        { title: ' 先读工作区 ', status: 'doing', noise: 1 },
+        { title: '写结论' },
+      ]),
+    ).toEqual({
+      type: 'task.plan',
+      steps: [{ title: '先读工作区', status: 'doing' }, { title: '写结论' }],
+    })
+  })
+
+  it('边界：空 / 超 12 步 / 重复标题 / 空标题 / 超长标题 / 坏状态都拒收', () => {
+    expect(rejected([])).toContain('没有给步骤')
+    expect(rejected(Array.from({ length: 13 }, (_, i) => ({ title: `步骤 ${i}` })))).toContain('最多 12 步')
+    expect(rejected([{ title: '同一件' }, { title: '同一件' }])).toContain('重复')
+    expect(rejected([{ title: '  ' }])).toContain('没有标题')
+    expect(rejected([{ title: '长'.repeat(121) }])).toContain('标题太长')
+    expect(rejected([{ title: '做事', status: 'paused' }])).toContain('状态看不懂')
+    expect(rejected([{ title: '做事' }, 'x'])).toContain('不是对象')
+  })
+
+  it('人话 / 指令 / 撤销提示：计划是元数据，不进撤销栈', () => {
+    const plan: AiAction = { type: 'task.plan', steps: [{ title: '读' }, { title: '写' }] }
+    expect(actionLabel(plan)).toBe('更新计划（2 步）')
+    expect(actionPrompt()).toContain('"type":"task.plan"')
+    expect(actionPrompt()).toContain('状态可选')
+    expect(undoHint([plan])).toBe('计划变更不进撤销栈')
+    expect(undoHint([plan, { type: 'todo.add', text: 'x' }])).toBe(
+      '卡片改动可以 Ctrl+Z 撤销；计划变更不进撤销栈',
+    )
+    expect(undoHint([plan, { type: 'memory.add', text: 'x' }])).toBe(
+      '记忆 / 资料 / 技能这类新增不在撤销栈里（可在设置或对应页删除）；计划变更不进撤销栈',
+    )
   })
 })
 

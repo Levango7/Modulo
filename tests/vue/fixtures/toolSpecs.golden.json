@@ -322,5 +322,42 @@
       "properties": {},
       "required": []
     }
+  },
+  {
+    "name": "task_plan",
+    "description": "给当前任务定计划或更新进度：steps 是 1–12 步，每步 title + 可选 status（todo / doing / done）。这是提案，用户确认后才落账。",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "description": "计划步骤（1–12 步；标题不重复，状态可选）",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "这一步做什么（最多 120 字）"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "todo",
+                  "doing",
+                  "done"
+                ],
+                "description": "步骤状态（可选，缺省 todo）"
+              }
+            },
+            "required": [
+              "title"
+            ]
+          }
+        }
+      },
+      "required": [
+        "steps"
+      ]
+    }
   }
 ]

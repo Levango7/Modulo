@@ -1076,6 +1076,16 @@ function writeAction(a: AiAction): string | undefined {
       (convId && tasks ? tasks.findByConversation(convId) : undefined) ??
       pickCurrentTask(currentTaskId, list)
     return taskSummary(found)
+  } else if (a.type === 'task.plan') {
+    // C5：计划写的是任务账本，不写用户卡片内容。按当前会话找任务；
+    // `done{tool}` 可能先于 `ai_chat` 响应（会话 id 未挂），回落到本轮临时 task id。
+    const convId = streamConv.value ?? sessions.activeId.value
+    const found =
+      (convId && tasks ? tasks.findByConversation(convId) : undefined) ??
+      (tasks ? pickCurrentTask(currentTaskId, tasks.tasks.value) : undefined)
+    if (!found || !tasks) throw new Error('这条会话还没有任务，计划无处可放')
+    tasks.setPlan(found.id, a.steps)
+    return `计划已更新（${a.steps.length} 步）`
   }
   return undefined
 }

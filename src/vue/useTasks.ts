@@ -17,11 +17,13 @@ import {
   appendToolTraceToTask,
   removeTask,
   serializeTasks,
+  setTaskPlan,
   settleTask,
   startRun,
   TASKS_DOC_KEY,
   type Task,
   type TaskEndStatus,
+  type TaskStepStatus,
   type ToolTrace,
 } from './tasks'
 
@@ -41,6 +43,8 @@ export interface TasksApi {
   recordTool(conversationId: string, trace: ToolTrace): void
   /** C4：按本轮任务 id 记轨迹 —— `done` 先于会话 id 落库时也不丢（reviewer I-2） */
   recordToolForTask(taskId: string, trace: ToolTrace): void
+  /** C5：用一份新计划替换任务计划（空计划 / 任务不存在时静默跳过） */
+  setPlan(taskId: string, steps: readonly { title: string; status?: TaskStepStatus }[]): void
   /** 两步删除的第二下 */
   remove(id: string): void
 }
@@ -97,6 +101,10 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     recordToolForTask(taskId, trace) {
       const next = appendToolTraceToTask(tasks.value, taskId, trace, stamp())
+      if (next !== tasks.value) commit([...next])
+    },
+    setPlan(taskId, steps) {
+      const next = setTaskPlan(tasks.value, taskId, steps, stamp())
       if (next !== tasks.value) commit([...next])
     },
     findByConversation(conversationId) {

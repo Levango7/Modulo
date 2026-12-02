@@ -10,6 +10,7 @@ import {
   parseTasksDoc,
   removeTask,
   serializeTasks,
+  setTaskPlan,
   settleTask,
   startRun,
   TASK_GOAL_MAX,
@@ -542,5 +543,80 @@ describe('C4：工具轨迹（toolTrace）', () => {
     expect(stored).toHaveLength(TASK_RUN_TOOLS_MAX)
     expect(stored[0]!.name).toBe('t5')
     expect(stored.at(-1)!.name).toBe('t24')
+  })
+})
+
+describe('C5：任务计划（plan）', () => {
+  it('setTaskPlan：替换计划、按顺序生成 id、更新 updatedAt；别的任务原引用', () => {
+    const a = T({ id: 'a', updatedAt: 1 })
+    const b = T({ id: 'b' })
+    const next = setTaskPlan([a, b], 'a', [{ title: '读工作区', status: 'doing' }, { title: '写结论' }], 9)
+    expect(next[0]!.plan).toEqual([
+      { id: 's1', title: '读工作区', status: 'doing' },
+      { id: 's2', title: '写结论', status: 'todo' },
+    ])
+    expect(next[0]!.updatedAt).toBe(9)
+    expect(next[1]).toBe(b)
+    const cut = setTaskPlan([a], 'a', [{ title: '长'.repeat(130) }], 10)
+    expect(Array.from(cut[0]!.plan![0]!.title)).toHaveLength(120)
+  })
+
+  it('找不到任务 / 空计划 ⇒ 原样返回同一引用', () => {
+    const list = [T({ id: 'a' })]
+    expect(setTaskPlan(list, 'nope', [{ title: 'x' }], 1)).toBe(list)
+    expect(setTaskPlan(list, '', [{ title: 'x' }], 1)).toBe(list)
+    expect(setTaskPlan(list, 'a', [], 1)).toBe(list)
+    expect(setTaskPlan(list, 'a', [{ title: '   ' }], 1)).toBe(list)
+  })
+
+  it('读档：坏步骤丢弃、状态缺省 todo、旧档没有 plan 字段照常读', () => {
+    const raw = JSON.stringify({
+      tasks: [
+        {
+          id: 'a',
+          goal: '目标',
+          createdAt: 1,
+          updatedAt: 1,
+          status: 'running',
+          conversationId: null,
+          runs: [],
+          plan: [
+            { title: '甲', status: 'done' },
+            { title: ' ', status: 'x' },
+            'bad',
+            { title: 5 },
+            { title: '长'.repeat(130) },
+            { title: '乙' },
+          ],
+        },
+        {
+          id: 'b',
+          goal: '目标',
+          createdAt: 1,
+          updatedAt: 1,
+          status: 'running',
+          conversationId: null,
+          runs: [],
+        },
+      ],
+    })
+    const [a, b] = parseTasksDoc(raw)
+    expect(a!.plan).toEqual([
+      { id: 's1', title: '甲', status: 'done' },
+      { id: 's2', title: '长'.repeat(120), status: 'todo' },
+      { id: 's3', title: '乙', status: 'todo' },
+    ])
+    expect(b!.plan).toBeUndefined()
+  })
+
+  it('taskSummary：有计划时多一行进度（不影响无计划任务的旧文案）', () => {
+    const withPlan = T({
+      plan: [
+        { id: 's1', title: '读', status: 'done' },
+        { id: 's2', title: '写', status: 'doing' },
+      ],
+    })
+    expect(taskSummary(withPlan)).toContain('计划：2 步（1 完成 / 1 进行中）')
+    expect(taskSummary(T({ plan: [] })).split('\n')).toHaveLength(2)
   })
 })

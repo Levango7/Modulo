@@ -23,6 +23,7 @@
  */
 
 import { MEMORY_TEXT_MAX } from './aiMemory'
+import { TASK_PLAN_STEPS_MAX, TASK_PLAN_TITLE_MAX, type TaskStepStatus } from './tasks'
 import { builtinToolSpecs, TOOL_ENTRIES, type ToolSpecLite } from './toolRegistry'
 
 /** 下发形状的真身在注册表；老调用方继续从本文件 import（类型只此一处定义） */
@@ -108,6 +109,9 @@ export type AiAction =
   // A1（通用 agent 转型，2026-12-01）：只读当前任务（目标 / 状态 / 运行次数与最近一次状态）
   // —— 不读消息正文、不跨会话、不列全部任务（正本 §12.127）
   | { type: 'task.current' }
+  // C5（通用 agent 转型，2026-12-02）：给当前任务定计划 / 更新计划状态。
+  // 仍是「提议」：用户点「照做」才落账；原生工具调用走 C2 审批闸门。
+  | { type: 'task.plan'; steps: { title: string; status?: TaskStepStatus }[] }
 
 /**
  * 版面上的一张卡实例（胶水层从板上 items 解析给纯层校验用，第十八笔）。
@@ -519,6 +523,38 @@ function actionFromFolded(o: Record<string, unknown>, ctx: ActionContext): AiAct
   }
   // A1 只读当前任务：无参数（多余字段忽略 —— 与 context.read 看清单同口径）
   if (type === 'task.current') return { type: 'task.current' }
+  // C5 计划：steps 是 1–12 步的对象数组；标题非空、状态三值、标题不许重复
+  if (type === 'task.plan') {
+    const raw = o.steps
+    if (!Array.isArray(raw) || raw.length === 0) {
+      return { bad: `它想更新计划，但没有给步骤（steps 要是 1–${TASK_PLAN_STEPS_MAX} 个步骤的数组）` }
+    }
+    if (raw.length > TASK_PLAN_STEPS_MAX) {
+      return { bad: `它一次给了 ${raw.length} 步（最多 ${TASK_PLAN_STEPS_MAX} 步）—— 拆成阶段，先给一份短计划` }
+    }
+    const steps: { title: string; status?: TaskStepStatus }[] = []
+    const seen = new Set<string>()
+    for (let i = 0; i < raw.length; i++) {
+      const one = raw[i]
+      if (!isRec(one)) return { bad: `计划的第 ${i + 1} 步不是对象（要 {"title":"…","status":"todo"}）` }
+      const title = str(one.title).trim()
+      if (!title) return { bad: `计划的第 ${i + 1} 步没有标题` }
+      if (Array.from(title).length > TASK_PLAN_TITLE_MAX) {
+        return { bad: `计划的第 ${i + 1} 步标题太长（最多 ${TASK_PLAN_TITLE_MAX} 字）` }
+      }
+      if (seen.has(title)) return { bad: `计划里有重复的步骤「${clip(title, 24)}」—— 每一步要能分开勾选` }
+      seen.add(title)
+      if (one.status !== undefined) {
+        if (one.status !== 'todo' && one.status !== 'doing' && one.status !== 'done') {
+          return { bad: `计划的第 ${i + 1} 步状态看不懂（只认 todo / doing / done）` }
+        }
+        steps.push({ title, status: one.status })
+      } else {
+        steps.push({ title })
+      }
+    }
+    return { type: 'task.plan', steps }
+  }
   return { bad: `它想做「${clip(type || '（没写 type）', 24)}」这件事 —— 这一版还不会` }
 }
 
@@ -676,6 +712,8 @@ export function actionLabel(
     }
     case 'task.current':
       return '看一眼当前任务'
+    case 'task.plan':
+      return `更新计划（${a.steps.length} 步）`
   }
 }
 
@@ -801,7 +839,10 @@ export function runActions(
  * - `no-undo`：新增到自有库（记忆 / 资料 / 技能），不进撤销栈；
  * - `readonly`：什么都不改（`context.read`）。
  */
-const UNDO_KIND: Record<AiAction['type'], 'card-undo' | 'no-undo' | 'readonly'> = {
+const UNDO_KIND: Record<
+  AiAction['type'],
+  'card-undo' | 'no-undo' | 'metadata' | 'readonly'
+> = {
   addCard: 'card-undo',
   'todo.add': 'card-undo',
   'ledger.add': 'card-undo',
@@ -816,6 +857,7 @@ const UNDO_KIND: Record<AiAction['type'], 'card-undo' | 'no-undo' | 'readonly'> 
   'skill.add': 'no-undo',
   'context.read': 'readonly',
   'task.current': 'readonly',
+  'task.plan': 'metadata',
 }
 
 /**
@@ -827,6 +869,15 @@ const UNDO_KIND: Record<AiAction['type'], 'card-undo' | 'no-undo' | 'readonly'> 
 export function undoHint(actions: readonly AiAction[]): string {
   const kinds = actions.map((a) => UNDO_KIND[a.type])
   if (!kinds.some((k) => k !== 'readonly')) return '这次只读，没有改动'
+  if (kinds.includes('metadata')) {
+    const parts: string[] = []
+    if (kinds.includes('card-undo')) parts.push('卡片改动可以 Ctrl+Z 撤销')
+    if (kinds.includes('no-undo')) {
+      parts.push('记忆 / 资料 / 技能这类新增不在撤销栈里（可在设置或对应页删除）')
+    }
+    parts.push('计划变更不进撤销栈')
+    return parts.join('；')
+  }
   if (kinds.some((k) => k === 'no-undo')) {
     return '卡片改动可以 Ctrl+Z 撤销；记忆 / 资料 / 技能这类新增不在撤销栈里（可在设置或对应页删除）'
   }
@@ -958,6 +1009,7 @@ export function actionPrompt(): string {
     `- \`${ACTION_PREFIX} {"type":"context.read","moduleId":"sticky","full":true}\` —— 读整张卡不截断（长内容用，最多 ${ACTION_READ_FULL_MAX} 字；不给 full 就只取开头 ${ACTION_READ_MAX} 字）；`,
     `- \`${ACTION_PREFIX} {"type":"context.read","query":"体检"}\` —— 按内容找东西（在**卡片 / 资料 / 技能**里找写到过这些词的那些，最多 ${ACTION_SEARCH_MAX} 条，每条给关键词前后一小段；词与词之间是「都要出现」；与 moduleId / instanceId / full / docId / skillId 互斥）。`,
     `- \`${ACTION_PREFIX} {"type":"task.current"}\` —— 看一眼当前这条任务（目标 / 状态 / 运行次数与最近一次状态；**只读**，不读消息正文，也不列别的会话）。`,
+    `- \`${ACTION_PREFIX} {"type":"task.plan","steps":[{"title":"先看工作区","status":"doing"},{"title":"写出结论","status":"todo"}]}\` —— 给当前任务定计划 / 更新进度（1–${TASK_PLAN_STEPS_MAX} 步，状态可选 todo / doing / done；**提案，用户点「照做」才生效**）。开始干活前先给 3–6 步；某一步开始或完成时，提交更新后的整份计划。`,
     `同一张卡开了多张实例时（比如两块「习惯」），在动作里加 \`"instanceId":"habit:2"\` 就能定点写那一张；不给就写第一张。实例 id 从 \`context.read\` 看一眼版面清单里抄。`,
     `不想数 id 也可以：在要定点的动作里加 \`"title":"习惯（2）"\`（单实例写卡名，比如 \`"title":"待办"\`；多实例写带序号的标签，从 \`context.read\` 的清单里一字不差地抄）；title 与 moduleId / instanceId / moduleIds 只能给一个。`,
     `一次最多 ${ACTION_MAX_PER_REPLY} 个。动作只是提议 —— 用户点「照做」才会生效，所以正文里照常把你要做的事说清楚；不需要动手就不要写动作行。`,

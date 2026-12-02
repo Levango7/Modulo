@@ -17,7 +17,7 @@ import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { TasksApi } from '../useTasks'
 import type { Task } from '../tasks'
-import { TASK_STATUS_LABEL as STATUS_TEXT } from '../tasks'
+import { TASK_STATUS_LABEL as STATUS_TEXT, TASK_STEP_STATUS_LABEL as STEP_TEXT } from '../tasks'
 import { isDesktop } from '../useShell'
 
 const api = inject<TasksApi | null>('tasks', null)
@@ -93,6 +93,18 @@ async function openConversation(t: Task): Promise<void> {
           <span class="meta">{{ STATUS_TEXT[t.status] }} · {{ when(t.updatedAt) }}</span>
         </div>
         <p v-if="lastTools(t)" class="tp-tools" :data-task-tools="t.id">{{ lastTools(t) }}</p>
+        <div v-if="t.plan?.length" class="tp-plan" :data-task-plan="t.id">
+          <span class="tp-plan-head">
+            计划：{{ t.plan.filter((s) => s.status === 'done').length }} / {{ t.plan.length }} 完成
+          </span>
+          <ol class="tp-plan-steps">
+            <li v-for="s in t.plan" :key="s.id" :data-step-status="s.status">
+              <span class="step-dot" />
+              <span class="step-title">{{ s.title }}</span>
+              <span class="step-state">{{ STEP_TEXT[s.status] }}</span>
+            </li>
+          </ol>
+        </div>
         <div class="tp-actions">
           <button
             v-if="t.conversationId"
@@ -199,5 +211,56 @@ async function openConversation(t: Task): Promise<void> {
   margin: 2px 0 0;
   font-size: 11px;
   color: var(--text-3);
+}
+.tp-plan {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+}
+.tp-plan-head {
+  font-size: 11px;
+  color: var(--text-3);
+}
+.tp-plan-steps {
+  list-style: none;
+  margin: 5px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.tp-plan-steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.step-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: none;
+}
+.tp-plan-steps li[data-step-status='doing'] .step-dot {
+  background: var(--accent);
+}
+.tp-plan-steps li[data-step-status='done'] .step-dot {
+  background: var(--c-green);
+}
+.step-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.step-state {
+  font-size: 10px;
+  color: var(--text-3);
+  flex: none;
 }
 </style>

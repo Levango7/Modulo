@@ -274,4 +274,27 @@ export const TOOL_ENTRIES: readonly BuiltinToolEntry[] = [
     '只读地看一眼当前这条任务：目标、状态、运行次数与最近一次运行的状态。不读消息正文，也不列别的会话。',
     {},
   ),
+  // C5（2026-12-02）：任务计划 —— 写的是任务账本里的计划元数据，不写用户卡片内容；
+  // 仍是 write / always：用户点「照做」或原生工具审批后才落账。
+  entry(
+    'task.plan',
+    'task_plan',
+    '更新任务计划',
+    '给当前任务定计划或更新进度：steps 是 1–12 步，每步 title + 可选 status（todo / doing / done）。这是提案，用户确认后才落账。',
+    {
+      steps: {
+        type: 'array',
+        description: '计划步骤（1–12 步；标题不重复，状态可选）',
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: '这一步做什么（最多 120 字）' },
+            status: { type: 'string', enum: ['todo', 'doing', 'done'], description: '步骤状态（可选，缺省 todo）' },
+          },
+          required: ['title'],
+        },
+      },
+    },
+    ['steps'],
+  ),
 ]
