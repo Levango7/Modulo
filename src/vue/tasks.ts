@@ -26,6 +26,8 @@ export const TASKS_MAX = 50
 export const TASK_RUNS_MAX = 10
 /** 单次运行最多留多少条工具轨迹（环形保留最近） */
 export const TASK_RUN_TOOLS_MAX = 20
+/** 读取旧台账时的扫描上限：损坏文件塞十万条也只走最后 200 条 */
+const TOOL_TRACE_SCAN_MAX = 200
 /** 工具名 / 参数摘要的展示上限（摘要只用于审计，不存结果正文） */
 export const TOOL_TRACE_NAME_MAX = 64
 export const TOOL_TRACE_HINT_MAX = 80
@@ -122,8 +124,11 @@ export function pickCurrentTask(
   return tasks.find((t) => t.id === currentTaskId)
 }
 
-const clipTrace = (s: string, max: number): string =>
-  Array.from(s).length <= max ? s : Array.from(s).slice(0, max).join('')
+const clipTrace = (s: string, max: number): string => {
+  if (s.length <= max) return s
+  // 先按 UTF-16 窗口截断再按码点收口：损坏/手改台账里塞超长串时不整份展开
+  return Array.from(s.slice(0, max * 4)).slice(0, max).join('')
+}
 
 /** 工具轨迹清洗：坏条目丢弃；名 / 摘要截断；ms 只认非负有限数 */
 function cleanToolTrace(v: unknown): ToolTrace | null {
@@ -149,7 +154,8 @@ function cleanRun(v: unknown): TaskRun | null {
   const conv = typeof v.conversationId === 'string' && v.conversationId ? v.conversationId : null
   const endedAt = num(v.endedAt)
   const tools: ToolTrace[] = []
-  for (const x of Array.isArray(v.tools) ? v.tools : []) {
+  const rawTools = Array.isArray(v.tools) ? v.tools.slice(-TOOL_TRACE_SCAN_MAX) : []
+  for (const x of rawTools) {
     const one = cleanToolTrace(x)
     if (one) tools.push(one)
   }

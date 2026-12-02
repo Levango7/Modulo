@@ -1254,7 +1254,7 @@ describe('actionPrompt 与注册表同源（C4 覆盖守卫）', () => {
   it('注册表里每个工具都出现在 actionPrompt（防「注册了但模型看不见」）', () => {
     const prompt = actionPrompt()
     for (const e of TOOL_ENTRIES) {
-      expect(prompt, `${e.wireName}（${e.actionType}）没进提示词`).toContain(e.actionType)
+      expect(prompt, `${e.wireName}（${e.actionType}）没进提示词`).toContain(`"type":"${e.actionType}"`)
     }
   })
 })

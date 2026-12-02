@@ -385,8 +385,21 @@ describe('工具时间线（toolStart / toolEnd / round 的归并点）', () => 
     expect(long?.endsWith('…')).toBe(true)
     // 疑似密钥的键只显示打码（工具参数里不该有一眼可读的凭据）
     expect(toolArgsHint({ apiKey: 'sk-123', query: 'q' })).toBe('apiKey=（已隐藏）；query=q')
+    // C4 安全复审 I-1：键名不可靠，值里的凭据同样要打码后才允许落台账
+    expect(toolArgsHint({ authorization: 'Bearer sk-live-abcdef123456' })).toBe('authorization=（已隐藏）')
+    expect(toolArgsHint({ url: 'https://host/v1?api_key=sk-live-abc12345&x=1' })).toBe(
+      'url=https://host/v1?api_key=（已隐藏）&x=1',
+    )
+    expect(toolArgsHint({ headers: ['Authorization: Bearer sk-live-abc12345'] })).toBe(
+      'headers=Authorization: Bearer （已隐藏）',
+    )
+    expect(toolArgsHint({ databaseUrl: 'postgres://user:pw123@host/db' })).toBe(
+      'databaseUrl=postgres://user:（已隐藏）@host/db',
+    )
+    expect(toolArgsHint({ note: 'token=abcdef&next=1' })).toBe('note=token=（已隐藏）&next=1')
     // 数组用「、」连接；对象不递归（只显示"（对象）"，不把整份文档倒到审批行）
     expect(toolArgsHint({ titles: ['甲', '乙'] })).toBe('titles=甲、乙')
+    expect(toolArgsHint({ titles: ['甲', '乙', '丙', '丁'] })).toBe('titles=甲、乙、丙')
     expect(toolArgsHint({ payload: { deep: 1 } })).toBe('payload=（对象）')
     // 没有可读参数：不画
     expect(toolArgsHint(null)).toBeNull()

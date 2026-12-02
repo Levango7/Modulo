@@ -7444,20 +7444,25 @@ CSS **197.94 kB**；E2E **200 条**。
 **实现（都不删数据、不开新执行通道）**
 
 - **`toolTrace`**：`TaskRun` 新增**可选** `tools: ToolTrace[]`（`name` / `argsHint`
-  （沿用 `toolArgsHint` 的脱敏规则）/ `ok` / `ms`，**不复制结果正文**；上限
-  `TASK_RUN_TOOLS_MAX=20`，坏条目逐条丢弃，旧档没有字段逐字兼容）。
+  （沿用 `toolArgsHint` 的脱敏规则；安全复审后加**值级**脱敏：Bearer / Basic、常见
+  key 前缀、URL query 与 userinfo、`token=` 形态，键名扩到 authorization / cookie /
+  credential 等）/ `ok` / `ms`，**不复制结果正文**；上限
+  `TASK_RUN_TOOLS_MAX=20`，坏条目逐条丢弃，旧档没有字段逐字兼容；读档只扫最后
+  200 条，超长字符串先按窗口截断再按码点收口）。
   `appendToolTrace` 按会话找到**最近一次对应 run** 追加；`useTasks.recordTool` 落盘
   （找不到任务 / 会话时返回同一引用、不空写）。ChatDock 在工具步结算后记录，
   耗时**扣除等用户确认的时间**。任务页显示最近一次运行的「工具 N 次（成功 M）· 名字」。
-- **`actionPrompt` 覆盖守卫**：注册表里每个 `actionType` 必须出现在提示词里 ——
-  不重写文案，只防「注册了但模型看不见」（两条传输同源）。
+- **`actionPrompt` 覆盖守卫**：注册表里每个 `actionType` 必须精确出现在提示词里
+  （按 `"type":"<actionType>"` 全 token 匹配，防 `todo.done` 被子串 `todo.done_many`
+  假过）—— 不重写文案，只防「注册了但模型看不见」（两条传输同源）。
 - **只读历史用量**：设置 → 实验室显示「对话历史 N 条；自动清理未启用」——
   只读会话清单条数，零 IPC、零删除。
 
 **判据**：`appendToolTrace`（追加到对应 run / 引用不变 / 上限 / 读档清洗）+ `recordTool`
-（落盘 / 无会话不写盘）+ prompt 覆盖守卫 + E2E（工具步在任务账本里留下轨迹、设置显示
-历史用量）。单测 **157 文件 / 2882 条**；`tasks.ts` 四项覆盖 **100%**；
-JS **735.83 kB** / CSS **198.02 kB**；E2E **200 条**。
+（落盘 / 无会话不写盘）+ argsHint 值级脱敏负例（authorization / URL `?api_key=` /
+headers 数组 / databaseUrl userinfo / `token=`）+ prompt 覆盖守卫 + E2E（工具步在任务
+账本里留下轨迹、设置显示历史用量）。单测 **157 文件 / 2882 条**；`tasks.ts` 四项覆盖
+**100%**；JS **735.83 kB** / CSS **198.02 kB**；E2E **200 条**。
 
 **登记不做**：`ai/history.json` 自动淘汰（明确不启用）、外部工具 / MCP 硬化 / 新 Rust
 命令 / 新 IPC、`enabled` 默认与 `fired` / `missed` 上限、`actionPrompt` 全量投影重写

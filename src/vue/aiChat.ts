@@ -443,14 +443,40 @@ export const TOOL_DETAIL_MAX = 80
 /** 参数摘要的字数帽（审批行一行放得下） */
 export const ARGS_HINT_MAX = 80
 /** 疑似密钥的键（参数值不落界面、也不进回喂以外的任何地方） */
-const SECRET_ARG_KEY = /key|token|secret|password|passwd/i
+const SECRET_ARG_KEY = /key|token|secret|password|passwd|pwd|credential|authorization|cookie|passphrase|signature/i
+
+/** 单个参数值的展示上限：避免超长字符串在脱敏前被整份复制 */
+const ARG_VALUE_MAX = 300
+
+/**
+ * 值级脱敏（C4 安全复审 I-1）：键名不可靠 —— `headers` / `url` / `databaseUrl`
+ * 里同样可能带凭据，而 C4 会把 `argsHint` 落进任务台账。落盘前按常见凭据形态
+ * 把值里的令牌打掉；这是**展示与审计用的摘要**，不是全文，宁可多打不可漏打。
+ */
+const SECRET_VALUE_RULES: Array<[RegExp, string]> = [
+  [/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1（已隐藏）'],
+  [/(Basic\s+)[A-Za-z0-9+/=]{6,}/gi, '$1（已隐藏）'],
+  [/\bsk-[A-Za-z0-9_-]{8,}/g, 'sk-（已隐藏）'],
+  [/\bgh[pousr]_[A-Za-z0-9]{16,}/g, 'gh*_（已隐藏）'],
+  [/\bAKIA[0-9A-Z]{16}\b/g, 'AKIA（已隐藏）'],
+  [/\bAIza[0-9A-Za-z_-]{20,}/g, 'AIza（已隐藏）'],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '（已隐藏 JWT）'],
+  [/([?&](?:api[_-]?key|key|token|access_token|secret|password|signature)=)[^&\s]+/gi, '$1（已隐藏）'],
+  [/\b(token|api[_-]?key|secret|password)=([^\s&;]+)/gi, '$1=（已隐藏）'],
+  [/(:\/\/[^/\s:@]+:)[^@\s/]+@/g, '$1（已隐藏）@'],
+]
+
+function redactArgValue(value: string): string {
+  const bounded = value.length > ARG_VALUE_MAX ? `${value.slice(0, ARG_VALUE_MAX)}…` : value
+  return SECRET_VALUE_RULES.reduce((text, [pattern, repl]) => text.replace(pattern, repl), bounded)
+}
 
 /**
  * 工具参数 → 一行可读摘要（C2，安全复审 I-1）。
  *
- * 只取前三个标量字段（`key=值`），数组用「、」连起来，疑似密钥的键显示「（已隐藏）」，
- * 超过 `ARGS_HINT_MAX` 按码点截断加省略号。**不做深递归**：参数在一层里够读，
- * 递归既难截断也容易把整份文档倒到审批行上。
+ * 只取前三个标量字段（`key=值`），数组最多前三项用「、」连起来，疑似密钥的键显示「（已隐藏）」，
+ * 值按常见凭据形态二次脱敏，超过 `ARGS_HINT_MAX` 按码点截断加省略号。**不做深递归**：
+ * 参数在一层里够读，递归既难截断也容易把整份文档倒到审批行上。
  */
 export function toolArgsHint(args: unknown): string | null {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return null
@@ -458,7 +484,11 @@ export function toolArgsHint(args: unknown): string | null {
   for (const [k, v] of Object.entries(args as Record<string, unknown>)) {
     if (parts.length >= 3) break
     if (v === null || v === undefined) continue
-    const raw = Array.isArray(v) ? v.map((x) => String(x)).join('、') : typeof v === 'object' ? '（对象）' : String(v)
+    const raw = Array.isArray(v)
+      ? v.slice(0, 3).map((x) => redactArgValue(String(x))).join('、')
+      : typeof v === 'object'
+        ? '（对象）'
+        : redactArgValue(String(v))
     const shown = SECRET_ARG_KEY.test(k) ? '（已隐藏）' : raw
     parts.push(`${k}=${shown}`)
   }
