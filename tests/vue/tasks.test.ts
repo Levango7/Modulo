@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  appendTaskArtifact,
   appendToolTrace,
   appendToolTraceToTask,
   attachConversation,
@@ -18,6 +19,7 @@ import {
   settleTask,
   startRun,
   TASK_GOAL_MAX,
+  TASK_ARTIFACTS_MAX,
   TASK_RUNS_MAX,
   TASK_RUN_TOOLS_MAX,
   TASKS_MAX,
@@ -676,5 +678,75 @@ describe('C6：运行耗时（runDuration）', () => {
     expect(next[0]!.runs[0]!.endedAt).toBe(2)
     const own = T({ id: 'b', status: 'running', owner: 'node-1' })
     expect(settleStaleTask([own], 'b', 9)[0]).toBe(own)
+  })
+})
+
+describe('C7：任务产物账本（artifacts）', () => {
+  it('appendTaskArtifact：追加、id 顺序、更新 updatedAt；别的任务原引用', () => {
+    const a = T({ id: 'a', updatedAt: 1 })
+    const b = T({ id: 'b' })
+    const next = appendTaskArtifact([a, b], 'a', { kind: 'todo.add', label: '待办：买牛奶' }, 5)
+    expect(next[0]!.artifacts).toEqual([
+      { id: 'a1', kind: 'todo.add', label: '待办：买牛奶', at: 5 },
+    ])
+    expect(next[0]!.updatedAt).toBe(5)
+    expect(next[1]).toBe(b)
+  })
+
+  it('找不到任务 / 空标签 ⇒ 同一引用', () => {
+    const list = [T({ id: 'a' })]
+    expect(appendTaskArtifact(list, 'nope', { kind: 'x', label: 'y' }, 1)).toBe(list)
+    expect(appendTaskArtifact(list, '', { kind: 'x', label: 'y' }, 1)).toBe(list)
+    expect(appendTaskArtifact(list, 'a', { kind: '', label: 'y' }, 1)).toBe(list)
+    expect(appendTaskArtifact(list, 'a', { kind: 'x', label: '  ' }, 1)).toBe(list)
+  })
+
+  it('上限：只保留最近 TASK_ARTIFACTS_MAX 条', () => {
+    let list: readonly Task[] = [T({ id: 'a' })]
+    for (let i = 0; i < TASK_ARTIFACTS_MAX + 3; i++) {
+      list = appendTaskArtifact(list, 'a', { kind: 'todo.add', label: `产物 ${i}` }, i)
+    }
+    const artifacts = list[0]!.artifacts ?? []
+    expect(artifacts).toHaveLength(TASK_ARTIFACTS_MAX)
+    expect(artifacts[0]!.label).toBe('产物 3')
+    expect(artifacts.at(-1)!.label).toBe(`产物 ${TASK_ARTIFACTS_MAX + 2}`)
+  })
+
+  it('读档：坏条目丢弃、超长标签截断、旧档没有 artifacts 照常读', () => {
+    const raw = JSON.stringify({
+      tasks: [
+        {
+          id: 'a',
+          goal: '目标',
+          createdAt: 1,
+          updatedAt: 1,
+          status: 'done',
+          conversationId: null,
+          runs: [],
+          artifacts: [
+            { kind: 'todo.add', label: '待办：x', at: 2 },
+            { kind: '', label: 'bad', at: 3 },
+            { kind: 'x', label: ' ', at: 4 },
+            'bad',
+            { kind: 'memory.add', label: '长'.repeat(200), at: 5 },
+          ],
+        },
+        {
+          id: 'b',
+          goal: '目标',
+          createdAt: 1,
+          updatedAt: 1,
+          status: 'done',
+          conversationId: null,
+          runs: [],
+        },
+      ],
+    })
+    const [a, b] = parseTasksDoc(raw)
+    expect(a!.artifacts).toEqual([
+      { id: 'a1', kind: 'todo.add', label: '待办：x', at: 2 },
+      { id: 'a2', kind: 'memory.add', label: '长'.repeat(120), at: 5 },
+    ])
+    expect(b!.artifacts).toBeUndefined()
   })
 })

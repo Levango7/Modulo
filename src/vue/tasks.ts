@@ -36,6 +36,10 @@ export const TASK_GOAL_MAX = 200
 /** C5：任务计划最多几步 / 每步标题上限（计划是给人看的，不写正文） */
 export const TASK_PLAN_STEPS_MAX = 12
 export const TASK_PLAN_TITLE_MAX = 120
+/** C7：任务产物账本上限 / 单条标签上限（只记「产出了什么」，不复制结果正文） */
+export const TASK_ARTIFACTS_MAX = 30
+export const TASK_ARTIFACT_KIND_MAX = 48
+export const TASK_ARTIFACT_LABEL_MAX = 120
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'cancelled'
 /** 终态（结算只认这三个） */
@@ -53,6 +57,15 @@ export const TASK_STEP_STATUS_LABEL: Record<TaskStepStatus, string> = {
   todo: '待办',
   doing: '进行中',
   done: '完成',
+}
+
+/** C7：一次写入在任务账本里留下的产物（只有标签，不复制正文 / 不存结果） */
+export interface TaskArtifact {
+  id: string
+  /** 动作类型（`todo.add` / `memory.add` / `knowledge.add` …） */
+  kind: string
+  label: string
+  at: number
 }
 
 const STEP_STATUSES: readonly TaskStepStatus[] = ['todo', 'doing', 'done']
@@ -103,6 +116,8 @@ export interface Task {
   runs: TaskRun[]
   /** C5：agent 提议、用户「照做」后落账的计划（可选；旧档没有字段 = 无计划） */
   plan?: TaskStep[]
+  /** C7：任务写入过的产物（只记标签；可选，旧档没有字段 = 空） */
+  artifacts?: TaskArtifact[]
   /** 节点权威预留：v1 不写，只做往返保留 */
   owner?: string
   revision?: number
@@ -228,6 +243,27 @@ function clipStepTitle(s: string): string {
   return chars.length <= TASK_PLAN_TITLE_MAX ? chars.join('') : chars.slice(0, TASK_PLAN_TITLE_MAX).join('')
 }
 
+/** 产物标签 / 类型按码点截断 */
+function clipArtifact(s: string, max: number): string {
+  const chars = Array.from(s.trim())
+  return chars.length <= max ? chars.join('') : chars.slice(0, max).join('')
+}
+
+/** 读档 / 写盘共用的产物清洗：坏条目丢弃、上限、id 按顺序生成 */
+function cleanArtifacts(v: unknown): TaskArtifact[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  const out: TaskArtifact[] = []
+  for (const x of v.slice(-TASK_ARTIFACTS_MAX)) {
+    if (!isRec(x) || typeof x.kind !== 'string' || typeof x.label !== 'string') continue
+    const kind = clipArtifact(x.kind, TASK_ARTIFACT_KIND_MAX)
+    const label = clipArtifact(x.label, TASK_ARTIFACT_LABEL_MAX)
+    const at = num(x.at)
+    if (!kind || !label || at === null) continue
+    out.push({ id: `a${out.length + 1}`, kind, label, at })
+  }
+  return out.length ? out : undefined
+}
+
 /** 读档 / 写盘共用的计划清洗：坏步丢弃、上限、状态只认三值（缺省待办） */
 function cleanPlan(v: unknown): TaskStep[] | undefined {
   if (!Array.isArray(v)) return undefined
@@ -270,6 +306,26 @@ export function setTaskPlan(
   return tasks.map((t, i) => (i === idx ? { ...t, plan, updatedAt: at } : t))
 }
 
+/**
+ * 追加一条任务产物（C7）。只存 kind / label / at，不复制结果正文；
+ * 找不到任务 / 标签为空 ⇒ 原样返回同一引用（调用方据此跳过落盘）。
+ */
+export function appendTaskArtifact(
+  tasks: readonly Task[],
+  taskId: string,
+  artifact: { kind: string; label: string },
+  at: number,
+): readonly Task[] {
+  if (!taskId) return tasks
+  const one = cleanArtifacts([{ ...artifact, at }])?.[0]
+  if (!one) return tasks
+  const idx = tasks.findIndex((t) => t.id === taskId)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const artifacts = [...(task.artifacts ?? []), one].slice(-TASK_ARTIFACTS_MAX)
+  return tasks.map((t, i) => (i === idx ? { ...t, artifacts, updatedAt: at } : t))
+}
+
 function cleanTask(v: unknown): Task | null {
   if (!isRec(v)) return null
   const id = typeof v.id === 'string' && v.id.trim() ? v.id.trim() : null
@@ -296,6 +352,8 @@ function cleanTask(v: unknown): Task | null {
   }
   const plan = cleanPlan(v.plan)
   if (plan) task.plan = plan
+  const artifacts = cleanArtifacts(v.artifacts)
+  if (artifacts) task.artifacts = artifacts
   // 节点权威预留字段：原样往返（只认对形状的），不认识就丢
   if (typeof v.owner === 'string' && v.owner) task.owner = v.owner
   if (typeof v.revision === 'number' && Number.isFinite(v.revision)) task.revision = v.revision

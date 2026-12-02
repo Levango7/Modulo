@@ -722,6 +722,31 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 
+  it('C7 产物：@@act todo.add 照做后任务账本留标签，任务页可见', async () => {
+    const errs: string[] = []
+    const page = await open(
+      { replies: ['@@act {"type":"todo.add","text":"买牛奶"}', '好。'] },
+      errs,
+    )
+    await expand(page)
+    await ask(page, '加一条待办：买牛奶')
+    await page.waitForSelector('[data-ai-acts]', { timeout: 15000 })
+    await click(page, '[data-ai-act-run]')
+    await page.waitForSelector('[data-ai-acts-note]', { timeout: 10000 })
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { artifacts?: { label?: string }[] }[] }
+        return doc.tasks?.[0]?.artifacts?.some((a) => a.label === '待办：买牛奶') === true
+      },
+      { timeout: 15000 },
+    )
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
+    expect(await text(page, '[data-task-artifacts]')).toContain('待办：买牛奶')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
   it('C5 计划：done 先于 ai_chat 响应时，@@act 仍按本轮 task id 落账（会话链接未挂也不丢）', async () => {
     const errs: string[] = []
     const page = await open(

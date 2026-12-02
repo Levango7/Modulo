@@ -13,6 +13,7 @@ import {
   newTask,
   normalizeTasks,
   parseTasksDoc,
+  appendTaskArtifact,
   appendToolTrace,
   appendToolTraceToTask,
   removeTask,
@@ -46,6 +47,8 @@ export interface TasksApi {
   recordToolForTask(taskId: string, trace: ToolTrace): void
   /** C5：用一份新计划替换任务计划（空计划 / 任务不存在时静默跳过） */
   setPlan(taskId: string, steps: readonly { title: string; status?: TaskStepStatus }[]): void
+  /** C7：给任务追加一条产物（只记 kind/label，不复制正文；找不到任务静默跳过） */
+  recordArtifact(taskId: string, artifact: { kind: string; label: string }): void
   /** 两步删除的第二下 */
   remove(id: string): void
 }
@@ -106,6 +109,10 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     setPlan(taskId, steps) {
       const next = setTaskPlan(tasks.value, taskId, steps, stamp())
+      if (next !== tasks.value) commit([...next])
+    },
+    recordArtifact(taskId, artifact) {
+      const next = appendTaskArtifact(tasks.value, taskId, artifact, stamp())
       if (next !== tasks.value) commit([...next])
     },
     findByConversation(conversationId) {

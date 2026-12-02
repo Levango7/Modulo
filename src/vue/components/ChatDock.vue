@@ -74,6 +74,7 @@ import {
   actionResultText,
   actionsNote,
   actStepStatuses,
+  artifactOf,
   isActionResult,
   parseActions,
   runActions,
@@ -732,6 +733,15 @@ async function runToolPhase(
       }
       if (turnTaskId) tasks?.recordToolForTask(turnTaskId, trace)
       else if (convId) tasks?.recordTool(convId, trace)
+      // C7：原生工具写成功时同样落产物
+      const artifact = r.ok && r.action ? artifactOf(r.action) : null
+      if (artifact && tasks) {
+        if (turnTaskId) tasks.recordArtifact(turnTaskId, artifact)
+        else if (convId) {
+          const found = tasks.findByConversation(convId)
+          if (found) tasks.recordArtifact(found.id, artifact)
+        }
+      }
     }
     if (token !== streamToken) break
     if (askedAborted) break
@@ -1152,6 +1162,15 @@ function runActs(i: number): void {
         // 优先按本轮 task id 记：会话 id 可能还没挂上（done 先于 ai_chat 响应）
         if (turnTaskId) tasks.recordToolForTask(turnTaskId, trace)
         else if (convId) tasks.recordTool(convId, trace)
+        // C7：成功的写入同时落一条产物标签（读 / 计划不算产物）
+        const artifact = ok ? artifactOf(a) : null
+        if (artifact) {
+          if (turnTaskId) tasks.recordArtifact(turnTaskId, artifact)
+          else if (convId) {
+            const found = tasks.findByConversation(convId)
+            if (found) tasks.recordArtifact(found.id, artifact)
+          }
+        }
       }
     }
   }
