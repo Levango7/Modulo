@@ -17,7 +17,13 @@ import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { TasksApi } from '../useTasks'
 import type { Task } from '../tasks'
-import { TASK_STATUS_LABEL as STATUS_TEXT, TASK_STEP_STATUS_LABEL as STEP_TEXT, runDuration } from '../tasks'
+import {
+  TASK_STATUS_LABEL as STATUS_TEXT,
+  TASK_STEP_STATUS_LABEL as STEP_TEXT,
+  formatRunTools,
+  runDuration,
+  runListLabel,
+} from '../tasks'
 import { isDesktop } from '../useShell'
 
 const api = inject<TasksApi | null>('tasks', null)
@@ -30,13 +36,6 @@ const openRuns = ref<string | null>(null)
 
 function toggleRuns(id: string): void {
   openRuns.value = openRuns.value === id ? null : id
-}
-
-/** C6：一次运行的工具链（只给名字与成败；参数/结果留在会话里） */
-function runTools(run: Task['runs'][number]): string {
-  const tools = run.tools ?? []
-  if (!tools.length) return '没有工具调用'
-  return tools.map((x) => `${x.ok ? '✓' : '✗'} ${x.name}`).join(' · ')
 }
 
 function when(at: number): string {
@@ -118,11 +117,17 @@ async function openConversation(t: Task): Promise<void> {
           </ol>
         </div>
         <div v-if="t.runs.length" class="tp-runs">
-          <button class="tp-runs-toggle" :data-task-runs-toggle="t.id" @click="toggleRuns(t.id)">
-            运行 {{ t.runs.length }} 次
+          <button
+            class="tp-runs-toggle"
+            :data-task-runs-toggle="t.id"
+            :aria-expanded="openRuns === t.id"
+            :aria-controls="'task-runs-' + t.id"
+            @click="toggleRuns(t.id)"
+          >
+            {{ runListLabel(t.runs.length) }}
             <span>{{ openRuns === t.id ? '收起' : '展开' }}</span>
           </button>
-          <ol v-if="openRuns === t.id" class="tp-run-list">
+          <ol v-if="openRuns === t.id" :id="'task-runs-' + t.id" class="tp-run-list">
             <li
               v-for="(r, i) in t.runs"
               :key="i"
@@ -134,10 +139,11 @@ async function openConversation(t: Task): Promise<void> {
                 <span>{{ STATUS_TEXT[r.status] }}</span>
                 <span>{{ runDuration(r) }}</span>
               </div>
-              <p class="tp-run-tools" :data-run-tools="t.id + ':' + i">{{ runTools(r) }}</p>
+              <p class="tp-run-tools" :data-run-tools="t.id + ':' + i">{{ formatRunTools(r.tools) }}</p>
               <button
                 v-if="r.conversationId"
                 class="link"
+                :aria-label="`查看 ${when(r.startedAt)} 那次会话`"
                 @click="openConversation({ ...t, conversationId: r.conversationId })"
               >
                 查看那次会话

@@ -18,6 +18,7 @@ import {
   removeTask,
   serializeTasks,
   setTaskPlan,
+  settleStaleTask,
   settleTask,
   startRun,
   TASKS_DOC_KEY,
@@ -62,7 +63,7 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
   let stale = false
   for (const t of list) {
     if (t.status !== 'running' || t.owner || t.externalRunId) continue
-    list = settleTask(list, t.id, 'cancelled', stamp())
+    list = settleStaleTask(list, t.id, stamp())
     stale = true
   }
   const tasks = ref<Task[]>(normalizeTasks(list))

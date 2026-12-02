@@ -580,10 +580,17 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(toolsSummary).toContain('工具 1 次（成功 1）')
     expect(toolsSummary).toContain('task_current')
     // C6：任务页可展开运行详情，看到那次运行的工具链
-    await page.click('[data-task-runs-toggle]')
-    await page.waitForSelector('[data-task-run]', { timeout: 10000 })
-    expect(await page.$eval('[data-task-run]', (el) => el.getAttribute('data-run-status'))).toBe('done')
-    expect(await text(page, '[data-task-run] [data-run-tools]')).toContain('task_current')
+    const taskId = await page.$eval('[data-task]', (el) => el.getAttribute('data-task') ?? '')
+    expect(taskId).not.toBe('')
+    await page.click(`[data-task-runs-toggle="${taskId}"]`)
+    await page.waitForFunction(
+      () => {
+        const id = document.querySelector('[data-task]')?.getAttribute('data-task') ?? ''
+        return id !== '' && document.querySelector(`[data-task-run="${id}:0"]`)?.getAttribute('data-run-status') === 'done'
+      },
+      { timeout: 15000 },
+    )
+    expect(await text(page, `[data-task-run="${taskId}:0"] [data-run-tools]`)).toContain('task_current')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
