@@ -48,6 +48,7 @@ import {
   permNote,
   stripMention,
   summaryText,
+  toolArgsHint,
   toolResultLine,
   turnsFromHistory,
   type CardChoice,
@@ -692,9 +693,12 @@ async function runToolPhase(
      * `@@act` 那条路（`runActs`）不经这里：用户点过「照做」= 整批批准，不二次弹确认。
      */
     let askedAborted = false
+    let askWaitMs = 0
     const ask = async (): Promise<boolean> => {
       setToolStepState(idx, s.id, 'pending')
+      const waitFrom = Date.now()
       const ok = await waitApproval(s.id)
+      askWaitMs += Date.now() - waitFrom
       // 等答案期间被顶掉 / 按了停止：既不执行，也不补 ToolEnd（收尾统一由 stop 路径结算）
       if (token !== streamToken || aborted) {
         askedAborted = true
@@ -703,7 +707,10 @@ async function runToolPhase(
       if (ok) setToolStepState(idx, s.id, 'running')
       return ok
     }
+    const runFrom = Date.now()
     const r = await executeToolStep(s, ask)
+    // C4：纯执行耗时（扣除等用户确认的时间）；结果正文不复制，只记审计轨迹
+    const elapsedMs = Math.max(0, Date.now() - runFrom - askWaitMs)
     if (token !== streamToken) break
     if (askedAborted) break
     /**
@@ -725,6 +732,16 @@ async function runToolPhase(
     turns.value[idx] = {
       ...cur,
       tools: applyToolEvent(cur.tools, { t: 'toolEnd', id: r.id, ok: r.ok, result: r.result, error: r.error }),
+    }
+    // C4：执行可追溯 —— 工具名 / 脱敏参数摘要 / 成败 / 纯执行耗时记到当前运行
+    const convId = streamConv.value ?? sessions.activeId.value
+    if (convId) {
+      tasks?.recordTool(convId, {
+        name: s.name,
+        argsHint: toolArgsHint(s.args) ?? '',
+        ok: r.ok,
+        ms: elapsedMs,
+      })
     }
     if (aborted) break
   }

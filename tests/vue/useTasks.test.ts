@@ -155,3 +155,27 @@ describe('坏档', () => {
     expect(createTasks(storage).tasks.value).toHaveLength(1)
   })
 })
+
+describe('C4：recordTool 落盘', () => {
+  it('按会话追加到最近一次运行并落盘；重开读得到', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('看工具轨迹')
+    a.attachRun(t.id, 'conv-1')
+    a.recordTool('conv-1', { name: 'todo_add', argsHint: 'text: 买牛奶', ok: true, ms: 5 })
+    const b = createTasks(storage, at(200))
+    // stale 规则会把这轮收为已停止，但轨迹不受影响
+    expect(b.tasks.value[0]!.runs.at(-1)!.tools).toEqual([
+      { name: 'todo_add', argsHint: 'text: 买牛奶', ok: true, ms: 5 },
+    ])
+  })
+
+  it('没有对应会话：不写盘、不崩（保持旧内容逐字节不变）', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(1))
+    a.start('x')
+    const before = storage.get(TASKS_DOC_KEY)
+    a.recordTool('nope', { name: 'x', argsHint: '', ok: true, ms: 1 })
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})

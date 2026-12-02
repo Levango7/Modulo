@@ -183,6 +183,11 @@ describe.skipIf(skip)('F-10 设置分组（桌面形态）', () => {
       ),
       '能力清单是只读的，不该有任何控件',
     ).toBe(0)
+    // C4 决策：history 不启用自动淘汰 —— 设置里只做只读用量说明
+    expect(await has(page, '.panel [data-ai-history-usage]')).toBe(true)
+    expect(await page.$eval('[data-ai-history-usage]', (el) => el.textContent ?? '')).toContain(
+      '自动清理未启用',
+    )
 
     // 关于：版本 + 重播引导
     await clickGroup(page, 'about')

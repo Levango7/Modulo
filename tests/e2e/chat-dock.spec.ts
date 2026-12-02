@@ -554,6 +554,25 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
       () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 2,
       { timeout: 15000 },
     )
+    // C4：执行可追溯 —— 任务账本的最近一次运行里要有这一步的轨迹（名 / 成 / 耗时）
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { runs?: { tools?: { name?: string }[] }[] }[] }
+        const run = doc.tasks?.[0]?.runs?.at(-1)
+        return !!run?.tools?.some((x) => x.name === 'task_current')
+      },
+      { timeout: 15000 },
+    )
+    const trace = await page.evaluate(() => {
+      const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+      const doc = JSON.parse(raw) as {
+        tasks: { runs: { tools?: { name: string; ok: boolean; ms: number; argsHint: string }[] }[] }[]
+      }
+      return doc.tasks[0]!.runs.at(-1)!.tools ?? []
+    })
+    expect(trace).toEqual([expect.objectContaining({ name: 'task_current', ok: true })])
+    expect(trace[0]!.ms).toBeGreaterThanOrEqual(0)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 

@@ -38,6 +38,7 @@ import {
   type AiAction,
   type ActionContext,
 } from '../../src/vue/aiActions'
+import { TOOL_ENTRIES } from '../../src/vue/toolRegistry'
 
 const ctx = (over: Partial<ActionContext> = {}): ActionContext => ({
   moduleIds: ['todo', 'sticky', 'ledger', 'clock'],
@@ -1246,6 +1247,15 @@ describe('A1：只读任务工具 task.current（2026-12-01）', () => {
 
   it('撤销归属只读：说了也没有改动', () => {
     expect(undoHint([{ type: 'task.current' }])).toBe('这次只读，没有改动')
+  })
+})
+
+describe('actionPrompt 与注册表同源（C4 覆盖守卫）', () => {
+  it('注册表里每个工具都出现在 actionPrompt（防「注册了但模型看不见」）', () => {
+    const prompt = actionPrompt()
+    for (const e of TOOL_ENTRIES) {
+      expect(prompt, `${e.wireName}（${e.actionType}）没进提示词`).toContain(e.actionType)
+    }
   })
 })
 

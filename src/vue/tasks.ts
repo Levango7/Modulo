@@ -24,6 +24,11 @@ export const TASKS_DOC_KEY = 'modulo.tasks.v1'
 export const TASKS_MAX = 50
 /** 单条任务最多留几次运行（重试的历史） */
 export const TASK_RUNS_MAX = 10
+/** 单次运行最多留多少条工具轨迹（环形保留最近） */
+export const TASK_RUN_TOOLS_MAX = 20
+/** 工具名 / 参数摘要的展示上限（摘要只用于审计，不存结果正文） */
+export const TOOL_TRACE_NAME_MAX = 64
+export const TOOL_TRACE_HINT_MAX = 80
 /** 目标（首条消息）截到多少字 —— 任务页一行放得下 */
 export const TASK_GOAL_MAX = 200
 
@@ -45,11 +50,24 @@ export function cutGoal(s: string): string {
   return chars.length <= TASK_GOAL_MAX ? chars.join('') : chars.slice(0, TASK_GOAL_MAX).join('')
 }
 
+/** 一次工具调用的审计轨迹（C4）：只存名 / 脱敏参数摘要 / 成败 / 耗时，不存结果正文 */
+export interface ToolTrace {
+  /** wire 名（`todo_add` / `task_current` / MCP 工具名） */
+  name: string
+  /** 参数摘要（沿用 `toolArgsHint` 的脱敏规则；空串 = 没有可展示参数） */
+  argsHint: string
+  ok: boolean
+  /** 纯执行耗时（毫秒；等待用户确认的时间已扣除） */
+  ms: number
+}
+
 export interface TaskRun {
   conversationId: string | null
   startedAt: number
   endedAt: number | null
   status: TaskStatus
+  /** C4：这次运行里执行过的工具轨迹（可选；旧档没有字段 = 空，逐字兼容） */
+  tools?: ToolTrace[]
 }
 
 export interface Task {
@@ -104,6 +122,24 @@ export function pickCurrentTask(
   return tasks.find((t) => t.id === currentTaskId)
 }
 
+const clipTrace = (s: string, max: number): string =>
+  Array.from(s).length <= max ? s : Array.from(s).slice(0, max).join('')
+
+/** 工具轨迹清洗：坏条目丢弃；名 / 摘要截断；ms 只认非负有限数 */
+function cleanToolTrace(v: unknown): ToolTrace | null {
+  if (!isRec(v)) return null
+  if (typeof v.name !== 'string' || !v.name.trim()) return null
+  if (typeof v.ok !== 'boolean') return null
+  const ms = num(v.ms)
+  if (ms === null) return null
+  return {
+    name: clipTrace(v.name.trim(), TOOL_TRACE_NAME_MAX),
+    argsHint: typeof v.argsHint === 'string' ? clipTrace(v.argsHint, TOOL_TRACE_HINT_MAX) : '',
+    ok: v.ok,
+    ms: Math.round(ms),
+  }
+}
+
 function cleanRun(v: unknown): TaskRun | null {
   if (!isRec(v)) return null
   const startedAt = num(v.startedAt)
@@ -112,7 +148,18 @@ function cleanRun(v: unknown): TaskRun | null {
   if (!status) return null
   const conv = typeof v.conversationId === 'string' && v.conversationId ? v.conversationId : null
   const endedAt = num(v.endedAt)
-  return { conversationId: conv, startedAt, endedAt, status }
+  const tools: ToolTrace[] = []
+  for (const x of Array.isArray(v.tools) ? v.tools : []) {
+    const one = cleanToolTrace(x)
+    if (one) tools.push(one)
+  }
+  return {
+    conversationId: conv,
+    startedAt,
+    endedAt,
+    status,
+    ...(tools.length ? { tools: tools.slice(-TASK_RUN_TOOLS_MAX) } : {}),
+  }
 }
 
 function cleanTask(v: unknown): Task | null {
@@ -243,6 +290,29 @@ export function settleTask(
 
 export function findTaskByConversation(tasks: readonly Task[], conversationId: string): Task | undefined {
   return tasks.find((t) => t.conversationId === conversationId || t.runs.some((r) => r.conversationId === conversationId))
+}
+
+/**
+ * 向「当前会话最近一次运行」追加一条工具轨迹（C4）。
+ * 找不到任务 / 会话没有对应 run ⇒ **原样返回同一引用**（调用方据此跳过落盘）。
+ */
+export function appendToolTrace(
+  tasks: readonly Task[],
+  conversationId: string,
+  trace: ToolTrace,
+  at: number,
+): readonly Task[] {
+  const one = cleanToolTrace(trace)
+  if (!one || !conversationId) return tasks
+  const idx = tasks.findIndex((t) => t.runs.some((r) => r.conversationId === conversationId))
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  // 从最近一次往前找这次会话的 run（idx 已保证至少有一个）
+  const runIdx = task.runs.map((r) => r.conversationId).lastIndexOf(conversationId)
+  const run = task.runs[runIdx]!
+  const tools = [...(run.tools ?? []), one].slice(-TASK_RUN_TOOLS_MAX)
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, tools } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
 }
 
 export function removeTask(tasks: readonly Task[], id: string): Task[] {
