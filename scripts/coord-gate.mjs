@@ -66,6 +66,25 @@ const git = (...args) =>
 
 const ci = !!process.env.CI;
 const bypass = process.argv.includes('--bypass') || /no-coord-gate/.test(process.env.COMMIT_MESSAGE || '');
+/**
+ * `COORD_SKIP_GIT=1`：只跑**不碰 git** 的判据（1 陈旧认领 / 5 机器资源），判据 2 / 3 / 4 整条跳过。
+ *
+ * 为什么要有它（2026-12-02 实测）：判据 3 要逐本地分支跑 `rev-parse` / `rev-list`，
+ * 还要**联网**查一次远端 tag（`ls-remote --tags origin`，本机实测 7.4 s）——
+ * 于是一次门调用 ≈ 29 s（standalone）。而 `tests/scripts/coord-gate-row-split.test.ts`
+ * 要验的是**板表行怎么切列**，却每次都把整道门连着 git 与网络跑一遍：
+ * 它的子进程预算 60 s（2026-10-28 为 Windows 慢进程从 20 s 放宽过一次），
+ * 实测每个子进程 51–58 s —— **贴着预算跑，偶发超时**，而且这个绿/红与"切列对不对"无关。
+ *
+ * **它不是逃生阀**：逃生阀（`no-coord-gate`）是"这次改动不必登记"，会连判据 1 一起跳过；
+ * 这一条只关掉**需要 git 的那几条**，判据 1（陈旧认领，正是那个用例要测的）照跑。
+ * 另有一处刻意的不同：判据 4（临时脚本进了版本库）**不受 `no-coord-gate` 影响**（既有纪律），
+ * 这里同理 —— 它读的是 git 索引，要跳过只能显式写 `COORD_SKIP_GIT=1`。
+ *
+ * **输出必须自曝**：跳过时门会打一行明说跳了什么 —— 一个"看起来全绿"的输出若不说明
+ * 少了哪几条判据，就会被当成完整结论，那比红更坏。
+ */
+const skipGit = process.env.COORD_SKIP_GIT === '1';
 /** 只跑判据 5：让人开工前先自查资源撞没撞，也让测试起子进程时不带上 git 那几条的噪声 */
 const ONLY_RES = process.argv.includes('--resources-only');
 
@@ -164,7 +183,7 @@ const remoteHasTag = (name) => {
 //
 // 只盯真正有风险的那一类：**提交只活在本地对象库**。已推远端的分支本身就是锚点，
 // 它有没有合不该由这道门来管（那是 PR 的事）。
-if (!bypass && !ONLY_RES) {
+if (!bypass && !ONLY_RES && !skipGit) {
   let locals = [];
   try {
     locals = git('branch', '--format=%(refname:short)').split('\n').filter(Boolean);
@@ -268,7 +287,8 @@ if (!ONLY_RES && existsSync(BOARD)) {
 }
 
 // ── 判据 2：本次提交动了产品面但没登记 ────────────────────────────────────
-if (!bypass && !ONLY_RES) {
+// `COORD_SKIP_GIT=1` 时整条跳过（它要 `git diff` 看本次改了什么）；理由见 `skipGit` 处。
+if (!bypass && !ONLY_RES && !skipGit) {
   let changed = [];
   let messages = '';
   // 浅克隆下 HEAD~1 / origin/master 可能不存在 —— 拿不到就跳过这条判据，不猜
@@ -333,7 +353,8 @@ if (!bypass && !ONLY_RES) {
 //
 // 这条**刻意不进 `if (!bypass)`**：`no-coord-gate` 逃生阀的语义是"这次改动不必登记"，
 // 而"临时脚本已经在版本库里"是既成事实，与登记与否无关。让它被逃生阀放行 = 又一道死门。
-if (!ONLY_RES) {
+// 同理，`COORD_SKIP_GIT=1` 也不放行它 —— 它读的是 git 索引，要跳过只能显式写出来。
+if (!ONLY_RES && !skipGit) {
   let tracked = [];
   try {
     tracked = git('ls-files').split('\n').filter(Boolean);
@@ -588,6 +609,7 @@ const ownerOfPorts = (ports) => {
 console.log(ONLY_RES ? '协调板登记门禁 —— 只跑判据 5（机器资源撞车）' : '协调板登记门禁');
 console.log(`  陈旧认领阈值：${STALE_HOURS} 小时 · 板子：${BOARD}`);
 if (bypass) console.log('  已按 --bypass / no-coord-gate 跳过判据 1-3（**判据 4、5 不受逃生阀影响**，理由见各自注释）');
+if (skipGit) console.log('  已按 COORD_SKIP_GIT=1 跳过判据 2/3/4（只跑**不碰 git** 的判据 1 陈旧认领 / 5 机器资源）—— 本次输出**不是**全判据的结论');
 
 for (const n of notes) console.log(`\n· 现查\n  ${n}`);
 for (const w of warns) console.log(`\n⚠ 警告\n  · ${w}`);
