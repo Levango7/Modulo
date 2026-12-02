@@ -7518,6 +7518,14 @@ E2E `@@act task.plan` 真落账并在任务页显示步骤。单测 **157 文件
 `conversationId` 打开。**不新增**存储字段 / IPC / Rust 命令 / 执行通道；不显示 argsHint
 与结果正文（仍在会话里）；不加重跑 / 恢复按钮。
 
-**判据**：`runDuration` 单测（未结束 / running / 秒 / 分 / 时钟倒挂）；E2E 任务页展开
-运行详情，看到当次运行的 `task_current` 轨迹。单测 **157 文件 / 2903 条**；E2E
+**判据**：`runDuration` 单测（未结束 / running / 秒 / 分 / 时钟倒挂）；`formatRunTools`
+（空 / ✓✗ / 20 步封顶）与 `runListLabel`（10 次封顶）单测；E2E 任务页展开运行详情，
+看到当次运行的 `task_current` 轨迹。单测 **157 文件 / 2903 条**；E2E
 **203 条**；受测层分支覆盖 **96.18%**；JS **744.81 kB** / CSS **199.59 kB**。
+
+**C6.1 回执修补（#403 → `249cac5`，reviewer 3 Important）**：启动时的陈旧运行收口
+改用 `settleStaleTask` —— 任务标「已停止」、run 标 cancelled，但**不写 `endedAt`**，
+`runDuration` 对未知结束说「未记录结束」，不把关机到重启的停机时长算成运行时长；
+运行/工具封顶时分别标「最近 N 次运行」「仅显示最近 20 步」；空轨迹说「没有工具记录」
+（旧档只是没有**记录**，不等于没调用）；补 `aria-expanded` / `aria-controls` 与会话按钮
+`aria-label`。E2E 按 task id 等 run 结为 done 再断言，避免结算迟到抖动。
