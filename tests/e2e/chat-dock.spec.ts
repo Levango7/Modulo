@@ -579,6 +579,11 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     const toolsSummary = await text(page, '[data-task-tools]')
     expect(toolsSummary).toContain('工具 1 次（成功 1）')
     expect(toolsSummary).toContain('task_current')
+    // C6：任务页可展开运行详情，看到那次运行的工具链
+    await page.click('[data-task-runs-toggle]')
+    await page.waitForSelector('[data-task-run]', { timeout: 10000 })
+    expect(await page.$eval('[data-task-run]', (el) => el.getAttribute('data-run-status'))).toBe('done')
+    expect(await text(page, '[data-task-run] [data-run-tools]')).toContain('task_current')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 

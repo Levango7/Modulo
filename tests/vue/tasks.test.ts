@@ -9,6 +9,7 @@ import {
   normalizeTasks,
   parseTasksDoc,
   removeTask,
+  runDuration,
   serializeTasks,
   setTaskPlan,
   settleTask,
@@ -619,5 +620,27 @@ describe('C5：任务计划（plan）', () => {
     })
     expect(taskSummary(withPlan)).toContain('计划：2 步（1 完成 / 1 进行中）')
     expect(taskSummary(T({ plan: [] })).split('\n')).toHaveLength(2)
+  })
+})
+
+describe('C6：运行耗时（runDuration）', () => {
+  const run = (startedAt: number, endedAt: number | null, status: Task['runs'][number]['status']) => ({
+    conversationId: null,
+    startedAt,
+    endedAt,
+    status,
+  })
+
+  it('未结束：running 说进行中，其它状态如实说未记录结束', () => {
+    expect(runDuration(run(1, null, 'running'))).toBe('进行中')
+    expect(runDuration(run(1, null, 'done'))).toBe('未记录结束')
+  })
+
+  it('秒 / 分展示；时钟倒挂按 0 秒', () => {
+    expect(runDuration(run(10, 10, 'done'))).toBe('0 秒')
+    expect(runDuration(run(10, 69, 'done'))).toBe('59 秒')
+    expect(runDuration(run(10, 70, 'done'))).toBe('1 分')
+    expect(runDuration(run(10, 385, 'done'))).toBe('6 分 15 秒')
+    expect(runDuration(run(100, 50, 'done'))).toBe('0 秒')
   })
 })

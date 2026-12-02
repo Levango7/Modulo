@@ -118,6 +118,19 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
 }
 
 /**
+ * 一次运行的耗时（C6 任务页运行详情）：秒级、人话；时钟倒挂按 0。
+ * `endedAt === null` 时只有 running 能说「进行中」，其它状态如实说「未记录结束」。
+ */
+export function runDuration(run: TaskRun): string {
+  if (run.endedAt === null) return run.status === 'running' ? '进行中' : '未记录结束'
+  const sec = Math.max(0, run.endedAt - run.startedAt)
+  if (sec < 60) return `${sec} 秒`
+  const min = Math.floor(sec / 60)
+  const rest = sec % 60
+  return rest ? `${min} 分 ${rest} 秒` : `${min} 分`
+}
+
+/**
  * 当前任务的只读摘要（agent 工具 `task.current` 用）：
  * 只给目标 / 状态 / 运行次数与最近一次状态 —— **不读消息正文、不跨会话**。
  * 空态如实说「还没有任务」，不编。目标折成单行：工具结果按 `- ` 逐行拼装，

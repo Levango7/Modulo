@@ -17,7 +17,7 @@ import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { TasksApi } from '../useTasks'
 import type { Task } from '../tasks'
-import { TASK_STATUS_LABEL as STATUS_TEXT, TASK_STEP_STATUS_LABEL as STEP_TEXT } from '../tasks'
+import { TASK_STATUS_LABEL as STATUS_TEXT, TASK_STEP_STATUS_LABEL as STEP_TEXT, runDuration } from '../tasks'
 import { isDesktop } from '../useShell'
 
 const api = inject<TasksApi | null>('tasks', null)
@@ -26,6 +26,18 @@ const bus = inject<CommandBus | null>('commandBus', null)
 
 const list = computed(() => api?.tasks.value ?? [])
 const confirm = ref<string | null>(null)
+const openRuns = ref<string | null>(null)
+
+function toggleRuns(id: string): void {
+  openRuns.value = openRuns.value === id ? null : id
+}
+
+/** C6：一次运行的工具链（只给名字与成败；参数/结果留在会话里） */
+function runTools(run: Task['runs'][number]): string {
+  const tools = run.tools ?? []
+  if (!tools.length) return '没有工具调用'
+  return tools.map((x) => `${x.ok ? '✓' : '✗'} ${x.name}`).join(' · ')
+}
 
 function when(at: number): string {
   const d = Math.floor((Date.now() - at * 1000) / 60000)
@@ -102,6 +114,34 @@ async function openConversation(t: Task): Promise<void> {
               <span class="step-dot" />
               <span class="step-title">{{ s.title }}</span>
               <span class="step-state">{{ STEP_TEXT[s.status] }}</span>
+            </li>
+          </ol>
+        </div>
+        <div v-if="t.runs.length" class="tp-runs">
+          <button class="tp-runs-toggle" :data-task-runs-toggle="t.id" @click="toggleRuns(t.id)">
+            运行 {{ t.runs.length }} 次
+            <span>{{ openRuns === t.id ? '收起' : '展开' }}</span>
+          </button>
+          <ol v-if="openRuns === t.id" class="tp-run-list">
+            <li
+              v-for="(r, i) in t.runs"
+              :key="i"
+              :data-task-run="t.id + ':' + i"
+              :data-run-status="r.status"
+            >
+              <div class="tp-run-head">
+                <span>{{ when(r.startedAt) }}</span>
+                <span>{{ STATUS_TEXT[r.status] }}</span>
+                <span>{{ runDuration(r) }}</span>
+              </div>
+              <p class="tp-run-tools" :data-run-tools="t.id + ':' + i">{{ runTools(r) }}</p>
+              <button
+                v-if="r.conversationId"
+                class="link"
+                @click="openConversation({ ...t, conversationId: r.conversationId })"
+              >
+                查看那次会话
+              </button>
             </li>
           </ol>
         </div>
@@ -262,5 +302,46 @@ async function openConversation(t: Task): Promise<void> {
   font-size: 10px;
   color: var(--text-3);
   flex: none;
+}
+.tp-runs {
+  margin-top: 6px;
+}
+.tp-runs-toggle {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 10.5px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+.tp-runs-toggle span {
+  margin-left: 6px;
+  color: var(--text-2);
+}
+.tp-run-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tp-run-list li {
+  border-left: 2px solid var(--line);
+  padding-left: 9px;
+}
+.tp-run-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.tp-run-tools {
+  margin: 2px 0 0;
+  font-size: 10.5px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 </style>
