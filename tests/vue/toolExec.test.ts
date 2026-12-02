@@ -10,6 +10,7 @@ import {
   needsApproval,
   snapshotArgs,
   TOOL_DENY_TEXT,
+  toolElapsedMs,
   type ToolRouteLike,
 } from '../../src/vue/toolExec'
 import type { ActionContext, AiAction } from '../../src/vue/aiActions'
@@ -31,6 +32,16 @@ import { TOOL_RESULT_MAX } from '../../src/vue/aiChat'
 const LOCAL: ToolRouteLike = { kind: 'local' }
 const MCP: ToolRouteLike = { kind: 'mcp', serverId: 's1', tool: 'whatever' }
 const UNKNOWN: ToolRouteLike = { kind: 'unknown' }
+
+describe('C4：工具纯执行耗时（reviewer I-4）', () => {
+  it('扣除等审批时间；负等待 / 时钟倒挂都按 0 收口', () => {
+    expect(toolElapsedMs(1000, 1500, 0)).toBe(500)
+    expect(toolElapsedMs(1000, 1500, 300)).toBe(200)
+    expect(toolElapsedMs(1000, 1500, 900)).toBe(0)
+    expect(toolElapsedMs(1500, 1000, 0)).toBe(0)
+    expect(toolElapsedMs(1000, 1500, -50)).toBe(500)
+  })
+})
 
 describe('内置写工具：逐次确认', () => {
   // 手抄的 wire 名全集（security M-3a：不拿 `risk` 字段自证 —— 新工具若被误标 read，

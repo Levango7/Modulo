@@ -17,6 +17,7 @@ import { computed, inject, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import type { StorageAdapter } from '../store'
 import type { MemoryApi } from '../useMemory'
+import type { AiSessionsApi } from '../useAiSessions'
 import {
   AI_DOC_KEY,
   addProvider,
@@ -54,6 +55,13 @@ const storage = inject<StorageAdapter>('storage')!
  * 删除走两步（第一次只是「待确认」，第二次同一行才真删）—— 与会议记录删除同款手法。
  */
 const memory = inject<MemoryApi>('memory')!
+/** 只读历史用量（C4 决策：不启用自动淘汰）：会话条数来自已加载的会话清单，零 IPC */
+const aiSessions = inject<AiSessionsApi | null>('aiSessions', null)
+// 加载中 / 读取失败时条数未知 —— 不显示「0 条」装作读到了（reviewer I-5）
+const historyCount = computed(() => {
+  if (!aiSessions || aiSessions.loading.value || aiSessions.error.value) return null
+  return aiSessions.items.value.length
+})
 const memories = computed(() => memory.entries.value)
 const pendingRemove = ref<string | null>(null)
 function askRemove(id: string): void {
@@ -213,6 +221,10 @@ const keyLines = computed(() =>
     </p>
 
     <p v-if="notice" class="notice" role="alert" data-ai-notice>{{ notice }}</p>
+
+    <p v-if="historyCount !== null" class="muted small" data-ai-history-usage>
+      对话历史：{{ historyCount }} 条。<b>自动清理未启用</b> —— 旧会话不会因为条数或体积被自动删除。
+    </p>
 
     <ul v-if="providers.length" class="list">
       <li v-for="p in providers" :key="p.id" :data-provider="p.id">

@@ -48,6 +48,7 @@ import {
   permNote,
   stripMention,
   summaryText,
+  toolArgsHint,
   toolResultLine,
   turnsFromHistory,
   type CardChoice,
@@ -91,7 +92,8 @@ import { isDesktop } from '../useShell'
 import { localDay } from '../reminders'
 import { habitOf, stickyOf, todosOf, writeCountdown, writeHabit, writeSticky } from '../instanceData'
 import ChatTimeline from './ChatTimeline.vue'
-import { createToolExecutor, type ToolAsk } from '../toolExec'
+import { createToolExecutor, toolElapsedMs, type ToolAsk } from '../toolExec'
+import { toolEntryOfAction } from '../toolRegistry'
 import type { TasksApi } from '../useTasks'
 import { pickCurrentTask, taskSummary } from '../tasks'
 import ChatComposer from './ChatComposer.vue'
@@ -586,7 +588,7 @@ async function streamTurn(
         attachActions(idx)
         streamConv.value = null
         stoppable.value = true
-        void runToolPhase(idx, usedChips, round, token)
+        void runToolPhase(idx, usedChips, round, token, turnTaskId)
         scrollDown()
         continue
       }
@@ -672,6 +674,7 @@ async function runToolPhase(
   usedChips: CardChoice[],
   round: number,
   token: number,
+  turnTaskId: string | null,
 ): Promise<void> {
   const steps = (turns.value[idx]?.tools?.steps ?? []).filter((s) => s.step === 'running')
   const results: ToolResult[] = []
@@ -692,9 +695,12 @@ async function runToolPhase(
      * `@@act` 那条路（`runActs`）不经这里：用户点过「照做」= 整批批准，不二次弹确认。
      */
     let askedAborted = false
+    let askWaitMs = 0
     const ask = async (): Promise<boolean> => {
       setToolStepState(idx, s.id, 'pending')
+      const waitFrom = Date.now()
       const ok = await waitApproval(s.id)
+      askWaitMs += Date.now() - waitFrom
       // 等答案期间被顶掉 / 按了停止：既不执行，也不补 ToolEnd（收尾统一由 stop 路径结算）
       if (token !== streamToken || aborted) {
         askedAborted = true
@@ -703,7 +709,26 @@ async function runToolPhase(
       if (ok) setToolStepState(idx, s.id, 'running')
       return ok
     }
+    const runFrom = Date.now()
     const r = await executeToolStep(s, ask)
+    // C4：纯执行耗时（扣除等用户确认的时间）；结果正文不复制，只记审计轨迹
+    const elapsedMs = toolElapsedMs(runFrom, Date.now(), askWaitMs)
+    /**
+     * C4（reviewer I-2c）：**这一条已经真的执行了** —— 即使随后发现这一轮被顶掉，
+     * 审计也必须落账（否则副作用在、轨迹却没了）。等待审批期间被顶掉的（未执行）
+     * 不记。归因优先用本轮 task id，`done` 先于会话 id 回来的时序也不丢。
+     */
+    if (!askedAborted) {
+      const convId = streamConv.value ?? sessions.activeId.value
+      const trace = {
+        name: s.name,
+        argsHint: toolArgsHint(s.args) ?? '',
+        ok: r.ok,
+        ms: elapsedMs,
+      }
+      if (turnTaskId) tasks?.recordToolForTask(turnTaskId, trace)
+      else if (convId) tasks?.recordTool(convId, trace)
+    }
     if (token !== streamToken) break
     if (askedAborted) break
     /**
@@ -1087,7 +1112,32 @@ function actsHead(t: Turn): string {
 function runActs(i: number): void {
   const t = turns.value[i]
   if (!t?.actions?.length || t.actionsState !== 'pending') return
-  const r = runActions(t.actions, toolRunner.apply)
+  /**
+   * C4 reviewer C-1：`@@act` 不走 `runToolPhase`，但用户点「照做」= 整批已批准、
+   * 这里就是真正的工具执行点。逐条包一层记录（首败即停的语义仍由 `runActions` 管）：
+   * 成功 / 抛错都留一条，结果正文不入账。
+   */
+  const convId = streamConv.value ?? sessions.activeId.value
+  const tracedApply = (a: AiAction): string | void | undefined => {
+    const from = Date.now()
+    let ok = false
+    try {
+      const out = toolRunner.apply(a)
+      ok = true
+      return out
+    } finally {
+      if (convId && tasks) {
+        const { type, ...rest } = a
+        tasks.recordTool(convId, {
+          name: toolEntryOfAction(type)?.wireName ?? type,
+          argsHint: toolArgsHint(rest) ?? '',
+          ok,
+          ms: toolElapsedMs(from, Date.now(), 0),
+        })
+      }
+    }
+  }
+  const r = runActions(t.actions, tracedApply)
   const note = actionsNote(t.actions, r)
   turns.value[i] = { ...t, actionsState: 'done', actionsNote: note, actSteps: actStepStatuses(t.actions, r) }
   // v1.2（agent 循环）：把逐条结果回喂给模型，让它接着往下办。**只续这一轮** ——

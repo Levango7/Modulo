@@ -56,6 +56,14 @@ export function approvalFor(name: string, route: ToolRouteLike): ApprovalDecisio
 }
 
 /**
+ * C4：一步工具的**纯执行耗时**（reviewer I-4）。
+ * 扣除等用户确认的时间；时钟倒挂 / 负的等待值都按 0 收口，不产生负数。
+ */
+export function toolElapsedMs(startedAt: number, finishedAt: number, waitMs: number): number {
+  return Math.max(0, finishedAt - startedAt - Math.max(0, waitMs))
+}
+
+/**
  * 要不要现在打断用户。
  *
  * **没有 bypass 参数**（C2 安全复审 M-1）：`@@act` 的「照做」根本不经过这里 ——

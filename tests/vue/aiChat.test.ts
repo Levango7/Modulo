@@ -385,9 +385,38 @@ describe('工具时间线（toolStart / toolEnd / round 的归并点）', () => 
     expect(long?.endsWith('…')).toBe(true)
     // 疑似密钥的键只显示打码（工具参数里不该有一眼可读的凭据）
     expect(toolArgsHint({ apiKey: 'sk-123', query: 'q' })).toBe('apiKey=（已隐藏）；query=q')
+    // C4 安全复审 I-1：键名不可靠，值里的凭据同样要打码后才允许落台账
+    expect(toolArgsHint({ authorization: 'Bearer sk-live-abcdef123456' })).toBe('authorization=（已隐藏）')
+    expect(toolArgsHint({ url: 'https://host/v1?api_key=sk-live-abc12345&x=1' })).toBe(
+      'url=https://host/v1?api_key=（已隐藏）&x=1',
+    )
+    expect(toolArgsHint({ headers: ['Authorization: Bearer sk-live-abc12345'] })).toBe(
+      'headers=Authorization: Bearer （已隐藏）',
+    )
+    expect(toolArgsHint({ databaseUrl: 'postgres://user:pw123@host/db' })).toBe(
+      'databaseUrl=postgres://user:（已隐藏）@host/db',
+    )
+    expect(toolArgsHint({ note: 'token=abcdef&next=1' })).toBe('note=token=（已隐藏）&next=1')
     // 数组用「、」连接；对象不递归（只显示"（对象）"，不把整份文档倒到审批行）
     expect(toolArgsHint({ titles: ['甲', '乙'] })).toBe('titles=甲、乙')
+    expect(toolArgsHint({ titles: ['甲', '乙', '丙', '丁'] })).toBe('titles=甲、乙、丙')
     expect(toolArgsHint({ payload: { deep: 1 } })).toBe('payload=（对象）')
+    // 第二轮安全复审：整词短键 / 驼峰键 / 预签名 URL / 普通文本不误伤
+    expect(toolArgsHint({ auth: 'raw-token-value' })).toBe('auth=（已隐藏）')
+    expect(toolArgsHint({ sessionId: 's-1', author: '张三' })).toBe('sessionId=（已隐藏）；author=张三')
+    expect(toolArgsHint({ note: 'client_secret=abc123' })).toBe('note=client_secret=（已隐藏）')
+    expect(toolArgsHint({ note: 'https://s3/x?X-Amz-Signature=abc123&sig=def456' })).toBe(
+      'note=https://s3/x?X-Amz-Signature=（已隐藏）&sig=（已隐藏）',
+    )
+    // 键名本身也可能是凭据：键也过一遍值级脱敏
+    expect(toolArgsHint({ 'sk-live-abcdefgh': 'x' })).toBe('sk-（已隐藏）=x')
+    // 长 JWT：先在有界窗口里打码，再截展示长度（不能因为超长跳过规则）
+    const jwt = `eyJ${'a'.repeat(120)}.${'b'.repeat(120)}.${'c'.repeat(120)}`
+    expect(toolArgsHint({ note: jwt })).toBe('note=（已隐藏 JWT）')
+    const huge = toolArgsHint({ note: 'x'.repeat(5000) })
+    expect(huge).toHaveLength(ARGS_HINT_MAX + 1)
+    // 普通文本不能被 Basic/Bearer 误伤（审批行要看得见要写什么）
+    expect(toolArgsHint({ text: 'Basic Python 入门' })).toBe('text=Basic Python 入门')
     // 没有可读参数：不画
     expect(toolArgsHint(null)).toBeNull()
     expect(toolArgsHint([1, 2])).toBeNull()

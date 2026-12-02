@@ -44,6 +44,15 @@ function drop(id: string): void {
   api?.remove(id)
 }
 
+/** C4：最近一次运行的工具轨迹摘要（只给次数 / 成功数 / 名字；参数与结果留在会话里） */
+function lastTools(t: Task): string {
+  const run = t.runs[t.runs.length - 1]
+  if (!run?.tools?.length) return ''
+  const ok = run.tools.filter((x) => x.ok).length
+  const names = [...new Set(run.tools.map((x) => x.name))].slice(0, 4).join('、')
+  return `最近一次运行：工具 ${run.tools.length} 次（成功 ${ok}）· ${names}`
+}
+
 /**
  * 看那次对话：**先切页、再 load**（与定时页同一顺序 —— ChatDock 的 watcher 没有
  * `immediate`，先 load 后切页会打开一页空对话）。
@@ -83,6 +92,7 @@ async function openConversation(t: Task): Promise<void> {
           <span class="goal">{{ t.goal }}</span>
           <span class="meta">{{ STATUS_TEXT[t.status] }} · {{ when(t.updatedAt) }}</span>
         </div>
+        <p v-if="lastTools(t)" class="tp-tools" :data-task-tools="t.id">{{ lastTools(t) }}</p>
         <div class="tp-actions">
           <button
             v-if="t.conversationId"
@@ -184,5 +194,10 @@ async function openConversation(t: Task): Promise<void> {
 }
 .link.del[data-confirm='true'] {
   color: var(--c-red);
+}
+.tp-tools {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--text-3);
 }
 </style>

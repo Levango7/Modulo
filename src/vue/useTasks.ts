@@ -13,6 +13,8 @@ import {
   newTask,
   normalizeTasks,
   parseTasksDoc,
+  appendToolTrace,
+  appendToolTraceToTask,
   removeTask,
   serializeTasks,
   settleTask,
@@ -20,6 +22,7 @@ import {
   TASKS_DOC_KEY,
   type Task,
   type TaskEndStatus,
+  type ToolTrace,
 } from './tasks'
 
 export interface TasksApi {
@@ -34,6 +37,10 @@ export interface TasksApi {
   findByConversation(conversationId: string): Task | undefined
   /** 同一会话的后续消息：追加一次运行、状态回 running（C3.1，reviewer I-3） */
   reopen(id: string): void
+  /** C4：把一步工具轨迹记到「当前会话最近一次运行」（找不到任务/会话就静默跳过） */
+  recordTool(conversationId: string, trace: ToolTrace): void
+  /** C4：按本轮任务 id 记轨迹 —— `done` 先于会话 id 落库时也不丢（reviewer I-2） */
+  recordToolForTask(taskId: string, trace: ToolTrace): void
   /** 两步删除的第二下 */
   remove(id: string): void
 }
@@ -82,6 +89,15 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     reopen(id) {
       commit(startRun(tasks.value, id, stamp()))
+    },
+    recordTool(conversationId, trace) {
+      const next = appendToolTrace(tasks.value, conversationId, trace, stamp())
+      // 没有对应任务 / run 时 appendToolTrace 返回同一引用 —— 不空写一遍盘
+      if (next !== tasks.value) commit([...next])
+    },
+    recordToolForTask(taskId, trace) {
+      const next = appendToolTraceToTask(tasks.value, taskId, trace, stamp())
+      if (next !== tasks.value) commit([...next])
     },
     findByConversation(conversationId) {
       return findTaskByConversation(tasks.value, conversationId)
