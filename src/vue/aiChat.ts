@@ -509,7 +509,7 @@ export function toolArgsHint(args: unknown): string | null {
                 const title = Array.from(redactArgValue(one.title.trim())).slice(0, 12).join('')
                 // steps 缺省状态就是待办（与账本同口径）；其它对象数组不凭空加状态
                 const statusKey =
-                  typeof one.status === 'string' && one.status in TASK_STEP_STATUS_LABEL
+                  typeof one.status === 'string' && Object.hasOwn(TASK_STEP_STATUS_LABEL, one.status)
                     ? one.status
                     : k === 'steps'
                       ? 'todo'

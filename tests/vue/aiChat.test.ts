@@ -413,7 +413,10 @@ describe('工具时间线（toolStart / toolEnd / round 的归并点）', () => 
     expect(toolArgsHint({ payloads: [{ deep: 1 }] })).toBe('payloads=（对象）')
     // 非 steps 的对象数组不凭空加状态；steps 的坏状态回落「待办」
     expect(toolArgsHint({ items: [{ title: '自定义' }] })).toBe('items=自定义')
+    expect(toolArgsHint({ items: [{ title: '有状态', status: 'done' }] })).toBe('items=有状态（完成）')
     expect(toolArgsHint({ steps: [{ title: '无状态', status: 'bogus' }] })).toBe('steps=无状态（待办）')
+    // 原型链上的名字不能当成合法状态（否则审批行会显示函数源码）
+    expect(toolArgsHint({ steps: [{ title: '原型链', status: 'toString' }] })).toBe('steps=原型链（待办）')
     expect(toolArgsHint({ titles: ['甲', '乙', '丙', '丁'] })).toBe('titles=甲、乙、丙')
     expect(toolArgsHint({ payload: { deep: 1 } })).toBe('payload=（对象）')
     // 第二轮安全复审：整词短键 / 驼峰键 / 预签名 URL / 普通文本不误伤

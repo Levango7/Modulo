@@ -1305,6 +1305,17 @@ describe('C5：任务计划 task.plan（2026-12-02）', () => {
     })
     expect(label).toContain('第二步（完成）')
     expect(label).toContain('第三步（待办）')
+    const allEmoji = actionLabel({
+      type: 'task.plan',
+      steps: [
+        { title: '😀'.repeat(20), status: 'done' },
+        { title: '😁'.repeat(20), status: 'doing' },
+        { title: '😂'.repeat(20), status: 'todo' },
+      ],
+    })
+    expect(allEmoji).toContain('（完成）')
+    expect(allEmoji).toContain('（进行中）')
+    expect(allEmoji).toContain('（待办）')
   })
 })
 

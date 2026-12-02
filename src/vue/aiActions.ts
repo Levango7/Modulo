@@ -727,7 +727,8 @@ export function actionLabel(
           return `${title}（${TASK_STEP_STATUS_LABEL[s.status ?? 'todo']}）`
         })
         .join('、')
-      return `更新计划（${a.steps.length} 步）：${clip(preview, 60)}`
+      // 最后按码点收口（不是 UTF-16 slice）：三个 12-emoji 标题也不会切代理对 / 丢后两步状态
+      return `更新计划（${a.steps.length} 步）：${Array.from(preview).slice(0, 60).join('')}`
     }
   }
 }

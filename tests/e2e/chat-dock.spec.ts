@@ -729,8 +729,12 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     await page.waitForFunction(
       () => {
         const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
-        const doc = JSON.parse(raw) as { tasks?: { plan?: { title?: string }[] }[] }
-        return doc.tasks?.[0]?.plan?.some((s) => s.title === '先读') === true
+        const doc = JSON.parse(raw) as {
+          tasks?: { plan?: { title?: string }[]; runs?: { tools?: { name?: string }[] }[] }[]
+        }
+        const task = doc.tasks?.[0]
+        return task?.plan?.some((s) => s.title === '先读') === true &&
+          task?.runs?.at(-1)?.tools?.some((x) => x.name === 'task_plan') === true
       },
       { timeout: 15000 },
     )
