@@ -56,17 +56,18 @@ describe('内置写工具：逐次确认', () => {
     'memory_add',
     'skill_add',
     'sticky_append',
+    'task_plan',
     'todo_add',
     'todo_done',
     'todo_done_many',
   ]
 
-  it('14 条内置里恰好 12 条写工具（只读是 context_read 与 task_current）', () => {
-    expect(TOOL_ENTRIES).toHaveLength(14)
+  it('15 条内置里恰好 13 条写工具（只读是 context_read 与 task_current）', () => {
+    expect(TOOL_ENTRIES).toHaveLength(15)
     expect(TOOL_ENTRIES.filter((e) => e.wireName !== 'context_read' && e.wireName !== 'task_current').map((e) => e.wireName).sort()).toEqual(WRITE_NAMES)
   })
 
-  it('这 12 条每一条都要求点头（按名字逐条，不看 risk 字段）', () => {
+  it('这 13 条每一条都要求点头（按名字逐条，不看 risk 字段）', () => {
     for (const name of WRITE_NAMES) {
       expect(needsApproval(name, LOCAL), `${name} 必须逐次确认`).toBe(true)
       expect(approvalFor(name, LOCAL)).toEqual({ risk: 'write', approval: 'always' })

@@ -33,10 +33,29 @@ export const TOOL_TRACE_NAME_MAX = 64
 export const TOOL_TRACE_HINT_MAX = 80
 /** 目标（首条消息）截到多少字 —— 任务页一行放得下 */
 export const TASK_GOAL_MAX = 200
+/** C5：任务计划最多几步 / 每步标题上限（计划是给人看的，不写正文） */
+export const TASK_PLAN_STEPS_MAX = 12
+export const TASK_PLAN_TITLE_MAX = 120
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'cancelled'
 /** 终态（结算只认这三个） */
 export type TaskEndStatus = Exclude<TaskStatus, 'running'>
+
+export type TaskStepStatus = 'todo' | 'doing' | 'done'
+/** 计划里的一步（id 由账本按顺序生成，模型不填 id） */
+export interface TaskStep {
+  id: string
+  title: string
+  status: TaskStepStatus
+}
+
+export const TASK_STEP_STATUS_LABEL: Record<TaskStepStatus, string> = {
+  todo: '待办',
+  doing: '进行中',
+  done: '完成',
+}
+
+const STEP_STATUSES: readonly TaskStepStatus[] = ['todo', 'doing', 'done']
 
 const STATUSES: readonly TaskStatus[] = ['running', 'done', 'failed', 'cancelled']
 
@@ -82,6 +101,8 @@ export interface Task {
   /** 主会话（`runs` 里最近一次有 id 的那条同源） */
   conversationId: string | null
   runs: TaskRun[]
+  /** C5：agent 提议、用户「照做」后落账的计划（可选；旧档没有字段 = 无计划） */
+  plan?: TaskStep[]
   /** 节点权威预留：v1 不写，只做往返保留 */
   owner?: string
   revision?: number
@@ -109,7 +130,12 @@ export function taskSummary(task: Task | undefined): string {
     ? `；最近一次运行：${TASK_STATUS_LABEL[last.status]}（记录 ${task.runs.length} 次运行）`
     : '；还没有运行记录'
   const goal = task.goal.replace(/\s+/g, ' ').trim()
-  return `当前任务：${goal}\n状态：${TASK_STATUS_LABEL[task.status]}${tail}`
+  const plan = task.plan?.length
+    ? `\n计划：${task.plan.length} 步（${task.plan.filter((s) => s.status === 'done').length} 完成 / ${
+        task.plan.filter((s) => s.status === 'doing').length
+      } 进行中）`
+    : ''
+  return `当前任务：${goal}\n状态：${TASK_STATUS_LABEL[task.status]}${tail}${plan}`
 }
 
 /**
@@ -168,6 +194,54 @@ function cleanRun(v: unknown): TaskRun | null {
   }
 }
 
+/** 计划标题按码点截断；空白标题丢弃 */
+function clipStepTitle(s: string): string {
+  const chars = Array.from(s.trim())
+  return chars.length <= TASK_PLAN_TITLE_MAX ? chars.join('') : chars.slice(0, TASK_PLAN_TITLE_MAX).join('')
+}
+
+/** 读档 / 写盘共用的计划清洗：坏步丢弃、上限、状态只认三值（缺省待办） */
+function cleanPlan(v: unknown): TaskStep[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  const steps: TaskStep[] = []
+  const seen = new Set<string>()
+  for (const x of v.slice(0, TASK_PLAN_STEPS_MAX)) {
+    if (!isRec(x) || typeof x.title !== 'string') continue
+    const title = clipStepTitle(x.title)
+    if (!title || seen.has(title)) continue
+    seen.add(title)
+    const status = STEP_STATUSES.includes(x.status as TaskStepStatus)
+      ? (x.status as TaskStepStatus)
+      : 'todo'
+    steps.push({ id: `s${steps.length + 1}`, title, status })
+  }
+  return steps.length ? steps : undefined
+}
+
+/** 模型面交来的计划步 → 账本形状（id 由顺序生成；空标题丢弃） */
+export function normalizePlanSteps(
+  steps: readonly { title: string; status?: TaskStepStatus }[],
+): TaskStep[] {
+  return cleanPlan(steps) ?? []
+}
+
+/**
+ * 用一份新计划替换任务计划（C5）。计划是 agent 的元数据，状态由用户在「照做」时批准；
+ * 找不到任务 / 计划为空 ⇒ 原样返回同一引用（调用方据此跳过落盘）。
+ */
+export function setTaskPlan(
+  tasks: readonly Task[],
+  taskId: string,
+  steps: readonly { title: string; status?: TaskStepStatus }[],
+  at: number,
+): readonly Task[] {
+  const plan = normalizePlanSteps(steps)
+  if (!taskId || !plan.length) return tasks
+  const idx = tasks.findIndex((t) => t.id === taskId)
+  if (idx < 0) return tasks
+  return tasks.map((t, i) => (i === idx ? { ...t, plan, updatedAt: at } : t))
+}
+
 function cleanTask(v: unknown): Task | null {
   if (!isRec(v)) return null
   const id = typeof v.id === 'string' && v.id.trim() ? v.id.trim() : null
@@ -192,6 +266,8 @@ function cleanTask(v: unknown): Task | null {
     conversationId: conv,
     runs: runs.slice(-TASK_RUNS_MAX),
   }
+  const plan = cleanPlan(v.plan)
+  if (plan) task.plan = plan
   // 节点权威预留字段：原样往返（只认对形状的），不认识就丢
   if (typeof v.owner === 'string' && v.owner) task.owner = v.owner
   if (typeof v.revision === 'number' && Number.isFinite(v.revision)) task.revision = v.revision

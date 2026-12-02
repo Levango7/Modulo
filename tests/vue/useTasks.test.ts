@@ -201,3 +201,28 @@ describe('C4：recordToolForTask（done 先于会话 id 的时序）', () => {
     expect(storage.get(TASKS_DOC_KEY)).toBe(before)
   })
 })
+
+describe('C5：setPlan 落盘', () => {
+  it('计划写盘、重开读得到（id 按顺序生成）', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('先定计划')
+    a.setPlan(t.id, [{ title: '读工作区', status: 'doing' }, { title: '写结论' }])
+    const b = createTasks(storage, at(200))
+    expect(b.tasks.value[0]!.plan).toEqual([
+      { id: 's1', title: '读工作区', status: 'doing' },
+      { id: 's2', title: '写结论', status: 'todo' },
+    ])
+  })
+
+  it('任务不存在 / 空计划：不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(1))
+    const t = a.start('x')
+    const before = storage.get(TASKS_DOC_KEY)
+    a.setPlan('nope', [{ title: 'x' }])
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+    a.setPlan(t.id, [])
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})

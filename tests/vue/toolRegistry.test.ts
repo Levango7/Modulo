@@ -17,14 +17,14 @@ import {
  * 1. **wire 逐字节不变** —— 黄金夹具是**重构前**从原 `toolSpecs()` 抓的基线快照
  *    （`tests/vue/fixtures/toolSpecs.golden.json`）；注册表只要抄错一个字、挪一个顺序，
  *    这条当场红。
- * 2. **覆盖穷尽** —— 14 个动作 ↔ 14 条注册表项一一对应，没有孤儿 wire 名，
+ * 2. **覆盖穷尽** —— 15 个动作 ↔ 15 条注册表项一一对应，没有孤儿 wire 名，
  *    也没有哪个动作漏登记（漏了模型就永远调不到它）。
  * 3. **风险分类穷尽** —— 每条非 read 即 write；`context.read` 与 `task.current` 是只读。
  */
 
 const GOLDEN_RAW = readFileSync(resolve(__dirname, 'fixtures/toolSpecs.golden.json'), 'utf8')
 
-/** 动作类型的显式全集（14 个）—— 与 `AiAction['type']` 手抄对照，正是为了让"漏一个"当场红 */
+/** 动作类型的显式全集（15 个）—— 与 `AiAction['type']` 手抄对照，正是为了让"漏一个"当场红 */
 const ALL_ACTIONS: AiAction['type'][] = [
   'addCard',
   'todo.add',
@@ -40,6 +40,7 @@ const ALL_ACTIONS: AiAction['type'][] = [
   'todo.done_many',
   'habit.check_many',
   'task.current',
+  'task.plan',
 ]
 
 describe('wire 形状与基线逐字节相同', () => {
@@ -56,8 +57,8 @@ describe('wire 形状与基线逐字节相同', () => {
     ])
   })
 
-  it('14 条，名字合法且不重复', () => {
-    expect(TOOL_ENTRIES).toHaveLength(14)
+  it('15 条，名字合法且不重复', () => {
+    expect(TOOL_ENTRIES).toHaveLength(15)
     const names = TOOL_ENTRIES.map((e) => e.wireName)
     expect(new Set(names).size).toBe(names.length)
     for (const n of names) expect(n).toMatch(/^[a-zA-Z0-9_-]{1,64}$/)
@@ -76,14 +77,14 @@ describe('wire 形状与基线逐字节相同', () => {
 })
 
 describe('覆盖穷尽：动作 ↔ 注册表一一对应', () => {
-  it('14 个动作每个都恰好有一条注册表项', () => {
+  it('15 个动作每个都恰好有一条注册表项', () => {
     for (const t of ALL_ACTIONS) {
       const hits = TOOL_ENTRIES.filter((e) => e.actionType === t)
       expect(hits, `动作 ${t} 的注册表条目数`).toHaveLength(1)
     }
   })
 
-  it('注册表里没有孤儿 actionType（都在 14 个之内）', () => {
+  it('注册表里没有孤儿 actionType（都在 15 个之内）', () => {
     for (const e of TOOL_ENTRIES) {
       expect(e.actionType, `${e.wireName} 缺 actionType`).toBeTruthy()
       expect(ALL_ACTIONS).toContain(e.actionType as AiAction['type'])

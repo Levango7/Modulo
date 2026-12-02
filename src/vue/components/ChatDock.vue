@@ -131,6 +131,8 @@ const mcpExec = inject<McpExecutionApi>('mcpExecution')!
  */
 type Turn = ChatTurn & {
   actSteps?: ActStep[]
+  /** C5：这一轮所属的 task id —— `@@act` 在任务结算后仍能定位计划归属 */
+  taskId?: string | null
   /**
    * 结构化工具事件摊成的时间线状态（P1a）。**与 `actSteps` 各存一份**：
    * 一个来自「照做」的 `RunResult`，一个来自流里的 `toolStart`/`toolEnd`，
@@ -254,6 +256,8 @@ function settleCurrentTask(status: 'done' | 'failed' | 'cancelled'): void {
  * 每次用户主动发新消息时清掉（`runTurn`）。
  */
 let aborted = false
+/** C5：`@@act` 同步执行期间的本轮 task id（`runActs` 设置 / 清空；不跨轮存活） */
+let actTaskId: string | null = null
 /**
  * **一轮对话**下发的工具清单与它的路由索引（J1 执行半）。
  *
@@ -552,7 +556,7 @@ async function streamTurn(
   turns.value = [
     ...turns.value,
     { role: 'user', content: text, status: 'done', error: null },
-    { role: 'assistant', content: '', status: 'streaming', error: null, usedChips },
+    { role: 'assistant', content: '', status: 'streaming', error: null, usedChips, taskId: turnTaskId },
   ]
   busy.value = true
   const token = bumpToken()
@@ -1074,8 +1078,18 @@ function writeAction(a: AiAction): string | undefined {
     const list = tasks?.tasks.value ?? []
     const found =
       (convId && tasks ? tasks.findByConversation(convId) : undefined) ??
-      pickCurrentTask(currentTaskId, list)
+      pickCurrentTask(actTaskId ?? currentTaskId, list)
     return taskSummary(found)
+  } else if (a.type === 'task.plan') {
+    // C5：计划写的是任务账本，不写用户卡片内容。按当前会话找任务；
+    // `done{tool}` 可能先于 `ai_chat` 响应（会话 id 未挂），回落到本轮临时 task id / @@act 轮次 id。
+    const convId = streamConv.value ?? sessions.activeId.value
+    const found =
+      (convId && tasks ? tasks.findByConversation(convId) : undefined) ??
+      (tasks ? pickCurrentTask(actTaskId ?? currentTaskId, tasks.tasks.value) : undefined)
+    if (!found || !tasks) throw new Error('这条会话还没有任务，计划无处可放')
+    tasks.setPlan(found.id, a.steps)
+    return `计划已更新（${a.steps.length} 步）`
   }
   return undefined
 }
@@ -1118,6 +1132,7 @@ function runActs(i: number): void {
    * 成功 / 抛错都留一条，结果正文不入账。
    */
   const convId = streamConv.value ?? sessions.activeId.value
+  const turnTaskId = t.taskId ?? null
   const tracedApply = (a: AiAction): string | void | undefined => {
     const from = Date.now()
     let ok = false
@@ -1126,18 +1141,28 @@ function runActs(i: number): void {
       ok = true
       return out
     } finally {
-      if (convId && tasks) {
+      if (tasks) {
         const { type, ...rest } = a
-        tasks.recordTool(convId, {
+        const trace = {
           name: toolEntryOfAction(type)?.wireName ?? type,
           argsHint: toolArgsHint(rest) ?? '',
           ok,
           ms: toolElapsedMs(from, Date.now(), 0),
-        })
+        }
+        // 优先按本轮 task id 记：会话 id 可能还没挂上（done 先于 ai_chat 响应）
+        if (turnTaskId) tasks.recordToolForTask(turnTaskId, trace)
+        else if (convId) tasks.recordTool(convId, trace)
       }
     }
   }
-  const r = runActions(t.actions, tracedApply)
+  actTaskId = turnTaskId
+  const r = (() => {
+    try {
+      return runActions(t.actions, tracedApply)
+    } finally {
+      actTaskId = null
+    }
+  })()
   const note = actionsNote(t.actions, r)
   turns.value[i] = { ...t, actionsState: 'done', actionsNote: note, actSteps: actStepStatuses(t.actions, r) }
   // v1.2（agent 循环）：把逐条结果回喂给模型，让它接着往下办。**只续这一轮** ——
