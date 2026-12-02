@@ -573,6 +573,12 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     })
     expect(trace).toEqual([expect.objectContaining({ name: 'task_current', ok: true })])
     expect(trace[0]!.ms).toBeGreaterThanOrEqual(0)
+    // C4 reviewer I-3：任务页确实把轨迹摘要渲染出来（不是只有账本里写了）
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-tools]', { timeout: 15000 })
+    const toolsSummary = await text(page, '[data-task-tools]')
+    expect(toolsSummary).toContain('工具 1 次（成功 1）')
+    expect(toolsSummary).toContain('task_current')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -601,6 +607,15 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(blob).toContain('当前任务')
     expect(blob).toContain('看看当前任务做到哪了')
     expect(blob).not.toContain('还没有任务')
+    // C4 reviewer C-1：`@@act` 批也必须在任务账本里留下轨迹（不是只有原生 tool-call 路径写）
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { runs?: { tools?: { name?: string }[] }[] }[] }
+        return !!doc.tasks?.[0]?.runs?.at(-1)?.tools?.some((x) => x.name === 'task_current')
+      },
+      { timeout: 15000 },
+    )
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 

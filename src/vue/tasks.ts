@@ -321,6 +321,32 @@ export function appendToolTrace(
   return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
 }
 
+/**
+ * 向指定任务的**最近一次运行**追加一条工具轨迹（C4 reviewer I-2）。
+ *
+ * 工具可能在 `ai_chat` 响应回来之前就执行完（`done` 先到的时序），这时会话 id 还没挂到
+ * run 上；按本轮捕获的 task id 记录，轨迹就不会静默丢失。找不到任务 / 没有 run ⇒
+ * **原样返回同一引用**（调用方据此跳过落盘）。
+ */
+export function appendToolTraceToTask(
+  tasks: readonly Task[],
+  taskId: string,
+  trace: ToolTrace,
+  at: number,
+): readonly Task[] {
+  const one = cleanToolTrace(trace)
+  if (!one || !taskId) return tasks
+  const idx = tasks.findIndex((t) => t.id === taskId)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  if (!task.runs.length) return tasks
+  const runIdx = task.runs.length - 1
+  const run = task.runs[runIdx]!
+  const tools = [...(run.tools ?? []), one].slice(-TASK_RUN_TOOLS_MAX)
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, tools } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
+}
+
 export function removeTask(tasks: readonly Task[], id: string): Task[] {
   return tasks.filter((t) => t.id !== id)
 }

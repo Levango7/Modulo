@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   appendToolTrace,
+  appendToolTraceToTask,
   attachConversation,
   cutGoal,
   findTaskByConversation,
@@ -439,11 +440,107 @@ describe('C4：工具轨迹（toolTrace）', () => {
     const next = appendToolTrace(
       list,
       'c1',
-      { name: 'n'.repeat(100), ok: true, ms: 1 } as unknown as Parameters<typeof appendToolTrace>[2],
+      { name: 'n'.repeat(100), argsHint: 'h'.repeat(200), ok: true, ms: 1 } as unknown as Parameters<
+        typeof appendToolTrace
+      >[2],
       2,
     ) as readonly Task[]
     const trace = next[0]!.runs[0]!.tools![0]!
-    expect(trace.argsHint).toBe('')
+    expect(trace.argsHint.length).toBe(80)
     expect(trace.name.length).toBe(64)
+  })
+
+  it('按 task id 记：会话还没挂上时也不丢（done 先于 ai_chat 响应的时序）', () => {
+    const t = T({ id: 'a', conversationId: null, runs: [run('')], updatedAt: 1 })
+    const other = T({ id: 'b', conversationId: 'c2', runs: [run('c2')] })
+    const next = appendToolTraceToTask([t, other], 'a', { name: 'todo_add', argsHint: 'text: x', ok: true, ms: 5 }, 7)
+    expect(next[0]!.runs[0]!.tools).toEqual([{ name: 'todo_add', argsHint: 'text: x', ok: true, ms: 5 }])
+    expect(next[0]!.updatedAt).toBe(7)
+    expect(next[1]).toBe(other)
+    const list = [t]
+    expect(
+      appendToolTraceToTask(
+        list,
+        'a',
+        { name: 'x', ok: 'yes' } as unknown as Parameters<typeof appendToolTraceToTask>[2],
+        1,
+      ),
+    ).toBe(list)
+    expect(appendToolTraceToTask(list, 'nope', { name: 'x', argsHint: '', ok: true, ms: 1 }, 1)).toBe(list)
+    expect(appendToolTraceToTask(list, '', { name: 'x', argsHint: '', ok: true, ms: 1 }, 1)).toBe(list)
+    const noRuns = [T({ id: 'b', runs: [] })]
+    expect(appendToolTraceToTask(noRuns, 'b', { name: 'x', argsHint: '', ok: true, ms: 1 }, 1)).toBe(noRuns)
+    const twice = appendToolTraceToTask(next, 'a', { name: 'todo_done', argsHint: '', ok: true, ms: 2 }, 8)
+    expect(twice[0]!.runs[0]!.tools).toHaveLength(2)
+    const multi = T({ id: 'm', runs: [run('c1'), run('c2')] })
+    const mnext = appendToolTraceToTask([multi], 'm', { name: 'x', argsHint: '', ok: true, ms: 1 }, 4)
+    expect('tools' in mnext[0]!.runs[0]!).toBe(false)
+    expect(mnext[0]!.runs[1]!.tools).toHaveLength(1)
+  })
+
+  it('额外字段（结果正文）不会随轨迹落账：只保留 name / argsHint / ok / ms', () => {
+    const t = T({ conversationId: 'c1', runs: [run('c1')] })
+    const next = appendToolTrace(
+      [t],
+      'c1',
+      { name: 'todo_add', argsHint: 'text: x', ok: true, ms: 3, result: '秘密正文', error: 'stack' } as unknown as Parameters<
+        typeof appendToolTrace
+      >[2],
+      2,
+    )
+    expect(next[0]!.runs[0]!.tools).toEqual([{ name: 'todo_add', argsHint: 'text: x', ok: true, ms: 3 }])
+  })
+
+  it('读档：超长名 / 摘要先截断，保存到盘上的仍是 64 / 80，且扫描只覆盖尾部窗口', () => {
+    const huge = {
+      name: 'n'.repeat(10_000),
+      argsHint: 'h'.repeat(10_000),
+      ok: true,
+      ms: 1,
+    }
+    const make = (tools: unknown[]) => JSON.stringify({
+      tasks: [
+        {
+          id: 'a',
+          goal: '目标',
+          createdAt: 1,
+          updatedAt: 1,
+          status: 'running',
+          conversationId: 'c1',
+          runs: [{ conversationId: 'c1', startedAt: 1, endedAt: null, status: 'running', tools }],
+        },
+      ],
+    })
+    const one = parseTasksDoc(make([huge]))[0]!
+    expect(one.runs[0]!.tools![0]!.name.length).toBe(64)
+    expect(one.runs[0]!.tools![0]!.argsHint.length).toBe(80)
+
+    // 250 条里只有首尾两条合法：只扫最后 200 条 ⇒ 首条被窗口丢、尾条保留
+    const tools = Array.from({ length: 250 }, (_, i) =>
+      i === 0 ? { name: 'first', ok: true, ms: 1 } : i === 249 ? { name: 'last', ok: true, ms: 1 } : { bad: i },
+    )
+    const names = (parseTasksDoc(make(tools))[0]!.runs[0]!.tools ?? []).map((x) => x.name)
+    expect(names).toEqual(['last'])
+  })
+
+  it('读档：25 条合法轨迹只保留最近 20 条（不是最早 20 条）', () => {
+    const tools = Array.from({ length: 25 }, (_, i) => ({ name: `t${i}`, ok: true, ms: i }))
+    const raw = JSON.stringify({
+      tasks: [
+        {
+          id: 'a',
+          goal: '目标',
+          createdAt: 1,
+          updatedAt: 1,
+          status: 'running',
+          conversationId: 'c1',
+          runs: [{ conversationId: 'c1', startedAt: 1, endedAt: null, status: 'running', tools }],
+        },
+      ],
+    })
+    const stored = parseTasksDoc(raw)[0]!.runs[0]!.tools ?? []
+    expect(stored).toHaveLength(TASK_RUN_TOOLS_MAX)
+    expect(stored[0]!.name).toBe('t5')
+    expect(stored.at(-1)!.name).toBe('t24')
   })
 })

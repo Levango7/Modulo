@@ -57,7 +57,11 @@ const storage = inject<StorageAdapter>('storage')!
 const memory = inject<MemoryApi>('memory')!
 /** 只读历史用量（C4 决策：不启用自动淘汰）：会话条数来自已加载的会话清单，零 IPC */
 const aiSessions = inject<AiSessionsApi | null>('aiSessions', null)
-const historyCount = computed(() => aiSessions?.items.value.length ?? null)
+// 加载中 / 读取失败时条数未知 —— 不显示「0 条」装作读到了（reviewer I-5）
+const historyCount = computed(() => {
+  if (!aiSessions || aiSessions.loading.value || aiSessions.error.value) return null
+  return aiSessions.items.value.length
+})
 const memories = computed(() => memory.entries.value)
 const pendingRemove = ref<string | null>(null)
 function askRemove(id: string): void {

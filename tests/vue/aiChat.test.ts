@@ -401,6 +401,22 @@ describe('工具时间线（toolStart / toolEnd / round 的归并点）', () => 
     expect(toolArgsHint({ titles: ['甲', '乙'] })).toBe('titles=甲、乙')
     expect(toolArgsHint({ titles: ['甲', '乙', '丙', '丁'] })).toBe('titles=甲、乙、丙')
     expect(toolArgsHint({ payload: { deep: 1 } })).toBe('payload=（对象）')
+    // 第二轮安全复审：整词短键 / 驼峰键 / 预签名 URL / 普通文本不误伤
+    expect(toolArgsHint({ auth: 'raw-token-value' })).toBe('auth=（已隐藏）')
+    expect(toolArgsHint({ sessionId: 's-1', author: '张三' })).toBe('sessionId=（已隐藏）；author=张三')
+    expect(toolArgsHint({ note: 'client_secret=abc123' })).toBe('note=client_secret=（已隐藏）')
+    expect(toolArgsHint({ note: 'https://s3/x?X-Amz-Signature=abc123&sig=def456' })).toBe(
+      'note=https://s3/x?X-Amz-Signature=（已隐藏）&sig=（已隐藏）',
+    )
+    // 键名本身也可能是凭据：键也过一遍值级脱敏
+    expect(toolArgsHint({ 'sk-live-abcdefgh': 'x' })).toBe('sk-（已隐藏）=x')
+    // 长 JWT：先在有界窗口里打码，再截展示长度（不能因为超长跳过规则）
+    const jwt = `eyJ${'a'.repeat(120)}.${'b'.repeat(120)}.${'c'.repeat(120)}`
+    expect(toolArgsHint({ note: jwt })).toBe('note=（已隐藏 JWT）')
+    const huge = toolArgsHint({ note: 'x'.repeat(5000) })
+    expect(huge).toHaveLength(ARGS_HINT_MAX + 1)
+    // 普通文本不能被 Basic/Bearer 误伤（审批行要看得见要写什么）
+    expect(toolArgsHint({ text: 'Basic Python 入门' })).toBe('text=Basic Python 入门')
     // 没有可读参数：不画
     expect(toolArgsHint(null)).toBeNull()
     expect(toolArgsHint([1, 2])).toBeNull()

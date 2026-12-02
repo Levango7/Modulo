@@ -443,10 +443,19 @@ export const TOOL_DETAIL_MAX = 80
 /** 参数摘要的字数帽（审批行一行放得下） */
 export const ARGS_HINT_MAX = 80
 /** 疑似密钥的键（参数值不落界面、也不进回喂以外的任何地方） */
-const SECRET_ARG_KEY = /key|token|secret|password|passwd|pwd|credential|authorization|cookie|passphrase|signature/i
+const SECRET_ARG_KEY = /key|token|secret|password|passwd|pwd|credential|authorization|cookie|passphrase|signature|jwt|bearer/i
+/** 只在整词位置算密钥的短词：author 不能被当成 auth */
+const SECRET_ARG_WORD = /(^|_)(auth|session|sid|sig)($|_)/i
+
+function isSecretArgKey(key: string): boolean {
+  const normalized = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
+  return SECRET_ARG_KEY.test(key) || SECRET_ARG_WORD.test(normalized)
+}
 
 /** 单个参数值的展示上限：避免超长字符串在脱敏前被整份复制 */
 const ARG_VALUE_MAX = 300
+/** 脱敏窗口：先在这个有界窗口里打码，再截到展示上限（长 JWT / userinfo 不会因先截断跳过规则） */
+const ARG_VALUE_WINDOW = 4096
 
 /**
  * 值级脱敏（C4 安全复审 I-1）：键名不可靠 —— `headers` / `url` / `databaseUrl`
@@ -454,21 +463,26 @@ const ARG_VALUE_MAX = 300
  * 把值里的令牌打掉；这是**展示与审计用的摘要**，不是全文，宁可多打不可漏打。
  */
 const SECRET_VALUE_RULES: Array<[RegExp, string]> = [
-  [/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, '$1（已隐藏）'],
-  [/(Basic\s+)[A-Za-z0-9+/=]{6,}/gi, '$1（已隐藏）'],
+  [/(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, '$1（已隐藏）'],
+  [/(Basic\s+)[A-Za-z0-9+/=]{12,}/gi, '$1（已隐藏）'],
   [/\bsk-[A-Za-z0-9_-]{8,}/g, 'sk-（已隐藏）'],
+  [/\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}/g, 'sk_*（已隐藏）'],
   [/\bgh[pousr]_[A-Za-z0-9]{16,}/g, 'gh*_（已隐藏）'],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, 'github_pat_（已隐藏）'],
+  [/\bxox[baprs]-[A-Za-z0-9-]{10,}/g, 'xox*-（已隐藏）'],
   [/\bAKIA[0-9A-Z]{16}\b/g, 'AKIA（已隐藏）'],
+  [/\bASIA[0-9A-Z]{16}\b/g, 'ASIA（已隐藏）'],
   [/\bAIza[0-9A-Za-z_-]{20,}/g, 'AIza（已隐藏）'],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '（已隐藏 JWT）'],
-  [/([?&](?:api[_-]?key|key|token|access_token|secret|password|signature)=)[^&\s]+/gi, '$1（已隐藏）'],
-  [/\b(token|api[_-]?key|secret|password)=([^\s&;]+)/gi, '$1=（已隐藏）'],
-  [/(:\/\/[^/\s:@]+:)[^@\s/]+@/g, '$1（已隐藏）@'],
+  [/([?&](?:api[_-]?key|key|token|access_token|auth|secret|password|signature|sig|x-amz-signature|x-goog-signature)=)[^&\s]+/gi, '$1（已隐藏）'],
+  [/\b(client_?secret|refresh_?token|access_?token|auth_?token|api_?key|token|secret|password)\s*=\s*([^\s&;]+)/gi, '$1=（已隐藏）'],
+  [/(:\/\/[^/\s@:]*:)[^@\s/]+@/g, '$1（已隐藏）@'],
 ]
 
 function redactArgValue(value: string): string {
-  const bounded = value.length > ARG_VALUE_MAX ? `${value.slice(0, ARG_VALUE_MAX)}…` : value
-  return SECRET_VALUE_RULES.reduce((text, [pattern, repl]) => text.replace(pattern, repl), bounded)
+  const windowed = value.length > ARG_VALUE_WINDOW ? value.slice(0, ARG_VALUE_WINDOW) : value
+  const redacted = SECRET_VALUE_RULES.reduce((text, [pattern, repl]) => text.replace(pattern, repl), windowed)
+  return redacted.length > ARG_VALUE_MAX ? `${redacted.slice(0, ARG_VALUE_MAX)}…` : redacted
 }
 
 /**
@@ -489,8 +503,8 @@ export function toolArgsHint(args: unknown): string | null {
       : typeof v === 'object'
         ? '（对象）'
         : redactArgValue(String(v))
-    const shown = SECRET_ARG_KEY.test(k) ? '（已隐藏）' : raw
-    parts.push(`${k}=${shown}`)
+    const shown = isSecretArgKey(k) ? '（已隐藏）' : raw
+    parts.push(`${redactArgValue(k)}=${shown}`)
   }
   if (!parts.length) return null
   const text = parts.join('；')

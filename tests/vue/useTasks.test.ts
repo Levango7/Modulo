@@ -179,3 +179,25 @@ describe('C4：recordTool 落盘', () => {
     expect(storage.get(TASKS_DOC_KEY)).toBe(before)
   })
 })
+
+describe('C4：recordToolForTask（done 先于会话 id 的时序）', () => {
+  it('会话还没挂上时按 task id 记，重开读得到', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('先跑工具再挂会话')
+    a.recordToolForTask(t.id, { name: 'todo_add', argsHint: 'text: 先记一笔', ok: true, ms: 9 })
+    const b = createTasks(storage, at(200))
+    expect(b.tasks.value[0]!.runs.at(-1)!.tools).toEqual([
+      { name: 'todo_add', argsHint: 'text: 先记一笔', ok: true, ms: 9 },
+    ])
+  })
+
+  it('任务不存在：不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(1))
+    a.start('x')
+    const before = storage.get(TASKS_DOC_KEY)
+    a.recordToolForTask('nope', { name: 'x', argsHint: '', ok: true, ms: 1 })
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})
