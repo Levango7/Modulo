@@ -2763,4 +2763,135 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(led.filter((t) => t.status === 'done')).toHaveLength(1)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
+
+  /**
+   * C10 v1：串行任务队列。
+   * 第一条挂起时第二条只入队、绝不发 `ai_chat`；放行第一条后第二条才真的开始，
+   * 且两条各自是独立 Task / 独立会话。
+   */
+  it('C10 串行队列：第一条挂起时第二条只排队，结束后自动开下一条', async () => {
+    const errs: string[] = []
+    const page = await open({ hang: true }, errs)
+    await expand(page)
+    await ask(page, '第一条任务')
+    await page.waitForSelector('[data-role="assistant"][data-status="streaming"]', { timeout: 15000 })
+    // 忙碌时再发：入队，不立刻发第二次请求
+    await page.type('[data-chat-input]', '第二条任务')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-task-queue]', { timeout: 15000 })
+    expect(await text(page, '[data-task-queue]')).toContain('队列 1 条')
+    expect(await text(page, '[data-task-queue]')).toContain('第二条任务')
+    expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(1)
+    // 放行第一条：done 后调度器自动开第二条
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_FINISH_HANG__?: () => void }).__STUB_AI_FINISH_HANG__?.()
+    })
+    await page.waitForFunction(
+      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 2,
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(() => document.querySelector('[data-task-queue]') === null, {
+      timeout: 15000,
+    })
+    // 两条任务、两条会话，都是 done
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { status: string; conversationId: string | null }[] }
+        const tasks = doc.tasks ?? []
+        return tasks.length === 2 && tasks.every((t) => t.status === 'done' && !!t.conversationId)
+      },
+      { timeout: 15000 },
+    )
+    const goals = await page.evaluate(() => {
+      const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+      const doc = JSON.parse(raw) as {
+        tasks?: { goal: string; conversationId: string | null }[]
+      }
+      const tasks = doc.tasks ?? []
+      return {
+        goals: tasks.map((t) => t.goal).sort(),
+        convs: tasks.map((t) => t.conversationId),
+      }
+    })
+    expect(goals.goals).toEqual(['第一条任务', '第二条任务'])
+    expect(new Set(goals.convs).size).toBe(2)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
+
+  /**
+   * C10：停止 = 停当前 + 暂停队列；队列项保留，用户点「继续队列」才跑下一条。
+   */
+  it('C10 串行队列：停止会暂停队列，点继续才开下一条', async () => {
+    const errs: string[] = []
+    const page = await open({ hang: true }, errs)
+    await expand(page)
+    await ask(page, '会被停掉的任务')
+    await page.waitForSelector('[data-role="assistant"][data-status="streaming"]', { timeout: 15000 })
+    await page.type('[data-chat-input]', '停完再跑的任务')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-task-queue]', { timeout: 15000 })
+    await page.waitForSelector('[data-chat-stop]', { timeout: 15000 })
+    await click(page, '[data-chat-stop]')
+    // 停止后：第二条不自动发，队列条还在，处于 paused（有「继续队列」）
+    await page.waitForSelector('[data-queue-resume]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) === 1,
+      { timeout: 15000 },
+    )
+    expect(await text(page, '[data-task-queue]')).toContain('停完再跑的任务')
+    // 解除 hang，点继续：第二条才真正发出
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_HANG__?: boolean }).__STUB_AI_HANG__ = false
+    })
+    await click(page, '[data-queue-resume]')
+    await page.waitForFunction(
+      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 2,
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
+
+  /**
+   * C10：队列落盘；reload 后仍显示，但**不自动跑**（必须点继续）。
+   */
+  it('C10 串行队列：reload 后队列还在但暂停，点继续才执行', async () => {
+    const errs: string[] = []
+    const page = await open({ hang: true }, errs)
+    await expand(page)
+    await ask(page, 'reload 前正在跑')
+    await page.waitForSelector('[data-role="assistant"][data-status="streaming"]', { timeout: 15000 })
+    await page.type('[data-chat-input]', 'reload 后要跑')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-task-queue]', { timeout: 15000 })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('[data-task-queue]', { timeout: 15000 })
+    expect(await text(page, '[data-task-queue]')).toContain('reload 后要跑')
+    expect(await exists(page, '[data-queue-resume]'), '重启后必须暂停').toBe(true)
+    expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(0)
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_HANG__?: boolean }).__STUB_AI_HANG__ = false
+    })
+    await click(page, '[data-queue-resume]')
+    await page.waitForFunction(
+      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 1,
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(() => document.querySelector('[data-task-queue]') === null, {
+      timeout: 15000,
+    })
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
 })

@@ -14,6 +14,7 @@ import { MEMORY_DOC_KEY } from './aiMemory'
 import { MCP_DOC_KEY } from './mcp'
 import { ART_DOC_KEY } from './artifactPanel'
 import { TASKS_DOC_KEY } from './tasks'
+import { TASK_QUEUE_DOC_KEY } from './taskQueue'
 
 /**
  * 桌面壳的数据落盘。
@@ -105,6 +106,8 @@ export const DATA_KEYS: readonly string[] = [
   // 同一条纪律：漏登记的症状是"任务页有记录、重启就没了"（而会话历史还在 —— 更迷惑）。
   // 不进备份/同步（显式清单）：任务是这台机器上你跟它的委托记录，见 §12.118。
   TASKS_DOC_KEY,
+  // C10 串行任务队列：只存还没开始的任务；漏登记的症状是"排了队、重启就没了"。
+  TASK_QUEUE_DOC_KEY,
 ]
 
 

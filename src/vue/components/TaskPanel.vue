@@ -340,7 +340,14 @@ async function resume(t: Task): Promise<void> {
             class="link del"
             :data-task-del="t.id"
             :data-confirm="confirm === t.id"
-            :title="confirm === t.id ? '再点一次确认删除' : '删除这条任务（不删那次对话）'"
+            :disabled="t.status === 'running'"
+            :title="
+              t.status === 'running'
+                ? '运行中的任务不能删：先在对话里停止'
+                : confirm === t.id
+                  ? '再点一次确认删除'
+                  : '删除这条任务（不删那次对话）'
+            "
             @click="drop(t.id)"
           >
             {{ confirm === t.id ? '确认删除' : '删除' }}

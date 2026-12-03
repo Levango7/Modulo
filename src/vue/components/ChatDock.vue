@@ -108,6 +108,8 @@ import {
   type PlanStep,
   type PlanStepDraft,
 } from '../plan'
+import type { TaskQueueApi } from '../useTaskQueue'
+import { queueGate, TASK_QUEUE_MAX } from '../taskQueue'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
 
@@ -230,6 +232,8 @@ function setToolStepState(idx: number, id: string, step: ActStep): void {
  * 迟到的帧不会误结算 —— 那几条路都在前面有 token 守卫。
  */
 const tasks = inject<TasksApi | null>('tasks', null)
+/** C10：串行任务队列（App 一份） */
+const taskQueue = inject<TaskQueueApi | null>('taskQueue', null)
 let currentTaskId: string | null = null
 
 /** 这一轮开始：老对话挂已有任务（没有就补建一条），新对话建一条 */
@@ -447,6 +451,8 @@ watch(sessions.lastLoaded, (v) => {
   files.value = []
   // C3：切会话 = 上一轮对前端作废 —— 任务如实记「已停止」，不能永远挂着「运行中」
   settleCurrentTask('cancelled')
+  // C10：手动切会话 = 队列暂停，不能把下一条自动开进用户刚点开的会话
+  taskQueue?.pause()
   bumpToken()
   busy.value = false
   streamConv.value = null
@@ -720,6 +726,8 @@ async function streamTurn(
       // 这一轮到此为止：清掉本轮的工具清单缓存（下一轮由 `runTurn` 重算）
       endTurnTools()
       void sessions.refresh()
+      // C10：当前任务正常结束 → 若队列未暂停且无交接，串行开始下一条
+      void dispatchQueuedTask()
     }
     scrollDown()
   }
@@ -768,6 +776,8 @@ async function streamTurn(
     stoppable.value = false
     // 发都没发出去（多半是 gather / invoke 失败）：这一轮结束，清单缓存跟着清
     endTurnTools()
+    // C10：失败不自动重试、也不自动跑下一条 —— 队列暂停，用户处理后再继续
+    taskQueue?.pause()
   }
 }
 
@@ -927,6 +937,8 @@ function finishToolPhase(idx: number, status: 'failed' | null = null): void {
   // 这一轮到此为止（三条收尾路径都不续跑）：清掉本轮的工具清单缓存
   endTurnTools()
   void sessions.refresh()
+  // C10：失败 / 停止都不自动跑下一条；只有正常结束才交回 dispatch（见 done 分支）
+  if (status || aborted) taskQueue?.pause()
 }
 
 /**
@@ -945,7 +957,27 @@ async function send(): Promise<void> {
   // C9 安全回执 M-1：会话正在载入时不许发 —— 否则 beginTask 读到的是旧 activeId，
   // 而随后的 `lastLoaded` 又会 bumpToken 把这一轮掐掉（消息与任务两边都对不上）。
   // 用 `loadingConversation` 而不是 `loading`：后者是列表刷新，语义不同。
-  if (!text || busy.value || sessions.loadingConversation.value) return
+  if (!text) return
+  /**
+   * C10：当前任务在跑时再发一条 = **排队为新任务**（独立会话 + 独立 Task）。
+   * 摘要等非流式 busy 不接队列；引用 / 附件不排队（不把正文写进队列文档）。
+   */
+  if (busy.value || sessions.loadingConversation.value) {
+    if (!busy.value || !stoppable.value || !taskQueue) return
+    if (chips.value.length || files.value.length) {
+      notice.value = '排队暂不支持引用卡片或附件：等当前任务结束再发'
+      return
+    }
+    if (!taskQueue.enqueue({ goal: text, providerId: providerId.value, thinking: thinking.value })) {
+      notice.value = `队列已满（最多 ${TASK_QUEUE_MAX} 条）：等前面跑完再排`
+      return
+    }
+    draft.value = ''
+    picker.value = []
+    taskQueue.resume()
+    notice.value = `已排队：第 ${taskQueue.items.value.length} 位`
+    return
+  }
   const usedChips = chips.value.slice()
   const usedFiles = files.value.slice()
   draft.value = ''
@@ -953,6 +985,49 @@ async function send(): Promise<void> {
   picker.value = []
   notice.value = ''
   await runTurn(text, usedChips, usedFiles)
+}
+
+/** C10：串行调度 —— 当前轮真正结束后才取下一项；切会话 / 停止 / 卸载一律暂停。 */
+let queueDispatching = false
+async function dispatchQueuedTask(): Promise<void> {
+  if (!taskQueue || queueDispatching) return
+  const gate = queueGate({
+    busy: busy.value,
+    loadingConversation: sessions.loadingConversation.value,
+    paused: taskQueue.paused.value,
+    depth: taskQueue.items.value.length,
+    resumeArmed: resumeTaskId !== null || (taskResume?.value ?? null) !== null,
+  })
+  if (gate) return
+  const item = taskQueue.peek()
+  if (!item) return
+  const provider = providers.value.find((p) => p.id === item.providerId)
+  if (!provider) {
+    taskQueue.pause()
+    notice.value = '队列已暂停：下一条任务的模型服务不存在了，请先恢复设置'
+    return
+  }
+  queueDispatching = true
+  try {
+    taskQueue.takeNext()
+    // 每条排队任务 = 新会话（独立 Task）；startNew 的 epoch watcher 会重置上一轮状态
+    sessions.startNew()
+    await nextTick()
+    providerId.value = provider.id
+    thinking.value = item.thinking
+    const left = taskQueue.items.value.length
+    notice.value = left ? `队列执行中，还有 ${left} 条` : null
+    await runTurn(item.goal, [], [])
+  } finally {
+    queueDispatching = false
+  }
+}
+
+/** 用户点「继续队列」：只放开 paused，真正取下一项仍要过 dispatch 的门闩 */
+function resumeQueue(): void {
+  if (!taskQueue) return
+  taskQueue.resume()
+  void dispatchQueuedTask()
 }
 
 /** 空态那条引子：**只填进输入框，不发送**（发出去就花了钱、也替用户把话说了） */
@@ -1445,6 +1520,8 @@ async function summarize(): Promise<void> {
 }
 
 async function stop(): Promise<void> {
+  // C10：用户按停止 = 停当前任务并暂停队列（不能停完立刻又跑下一条）
+  taskQueue?.pause()
   // 先立牌子再取消：F4c-1 起工具是在流结束之后执行的，那时已经没有在跑的请求可取消，
   // 只有这个标志能拦住「执行下一步」和「回灌续跑」（`runToolPhase` 每步都查它）。
   aborted = true
@@ -1489,6 +1566,8 @@ function resetConversationState(): void {
 }
 
 function newConversation(): void {
+  // C10：手动新对话 = 队列暂停（与「停止」同一条语义）
+  taskQueue?.pause()
   resetConversationState()
   // C9：走共享入口（会递增 epoch），会话栏与坞头部两个「新对话」同一条清理链
   sessions.startNew()
@@ -1501,6 +1580,8 @@ onBeforeUnmount(() => {
   bumpToken()
   // C3：但任务不能永远挂着「运行中」—— 这一轮对前端到此结束，如实记「已停止」
   settleCurrentTask('cancelled')
+  // C10：执行器卸载 = 队列暂停；刷新回来必须用户点继续，不自动跑
+  taskQueue?.pause()
 })
 </script>
 
@@ -1606,6 +1687,8 @@ onBeforeUnmount(() => {
         :files-note="filesNote"
         :can-summarize="canSummarize"
         :notice="notice"
+        :queue="taskQueue?.items.value ?? []"
+        :queue-paused="taskQueue?.paused.value ?? true"
         @update:draft="draft = $event"
         @update:thinking="thinking = $event"
         @input="onInput"
@@ -1616,6 +1699,9 @@ onBeforeUnmount(() => {
         @send="send"
         @stop="stop"
         @summarize="summarize"
+        @queue-resume="resumeQueue"
+        @queue-pause="taskQueue?.pause()"
+        @queue-remove="taskQueue?.remove($event)"
         @open-settings="openSettings"
       />
     </section>

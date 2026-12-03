@@ -70,6 +70,7 @@ import { createKnowledge } from './vue/useKnowledge'
 import { createMemory } from './vue/useMemory'
 import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
+import { createTaskQueue } from './vue/useTaskQueue'
 import type { TaskResumeRequest } from './vue/tasks'
 import { createSkills } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
@@ -619,6 +620,9 @@ provide('knowledge', knowledge)
  */
 const tasks = createTasks(storage)
 provide('tasks', tasks)
+/** C10：串行任务队列（App 级一份；ChatDock 负责执行，App 只持有数据）。 */
+const taskQueue = createTaskQueue(storage)
+provide('taskQueue', taskQueue)
 /**
  * C9：任务页「继续任务」把目标带回对话坞（一次性草稿）。
  *
