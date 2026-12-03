@@ -42,8 +42,8 @@ export interface TasksApi {
   settle(id: string, status: TaskEndStatus): void
   /** 按会话 id 反查任务（「这条会话属于哪条任务」） */
   findByConversation(conversationId: string): Task | undefined
-  /** 同一会话的后续消息：追加一次运行、状态回 running（C3.1，reviewer I-3） */
-  reopen(id: string): void
+  /** 同一会话的后续消息：追加一次运行、状态回 running（C3.1，reviewer I-3）；C9 可传 null 覆盖死会话 */
+  reopen(id: string, conversationId?: string | null): void
   /** C4：把一步工具轨迹记到「当前会话最近一次运行」（找不到任务/会话就静默跳过） */
   recordTool(conversationId: string, trace: ToolTrace): void
   /** C4：按本轮任务 id 记轨迹 —— `done` 先于会话 id 落库时也不丢（reviewer I-2） */
@@ -105,8 +105,8 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     settle(id, status) {
       commit(settleTask(tasks.value, id, status, stamp()))
     },
-    reopen(id) {
-      commit(startRun(tasks.value, id, stamp()))
+    reopen(id, conversationId) {
+      commit(startRun(tasks.value, id, stamp(), conversationId))
     },
     recordTool(conversationId, trace) {
       const next = appendToolTrace(tasks.value, conversationId, trace, stamp())

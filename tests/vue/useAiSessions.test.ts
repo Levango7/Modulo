@@ -100,6 +100,60 @@ describe('useAiSessions：load 的成功与失败两条路', () => {
     expect(got).toBe(d)
   })
 
+  it('load 在途：loadingConversation=true（与列表 loading 分开），完成即归位', async () => {
+    let settle!: (v: { id: string; messages: HistoryMsg[] }) => void
+    const pending = new Promise<{ id: string; messages: HistoryMsg[] }>((r) => {
+      settle = r
+    })
+    invoke.mockReturnValueOnce(pending)
+    const s = createAiSessions()
+    const p = s.load('conv-7')
+    expect(s.loadingConversation.value).toBe(true)
+    // 列表刷新语义不被占用：C9 的 send 守卫只认这一条
+    expect(s.loading.value).toBe(false)
+    settle(detail('conv-7'))
+    await p
+    expect(s.loadingConversation.value).toBe(false)
+    expect(s.activeId.value).toBe('conv-7')
+  })
+
+  it('并发 load：后发起的胜，旧响应晚到不覆盖 activeId / lastLoaded', async () => {
+    let settleA!: (v: { id: string; messages: HistoryMsg[] }) => void
+    let settleB!: (v: { id: string; messages: HistoryMsg[] }) => void
+    invoke
+      .mockReturnValueOnce(new Promise((r) => { settleA = r }))
+      .mockReturnValueOnce(new Promise((r) => { settleB = r }))
+    const s = createAiSessions()
+    const before = s.loadEpoch.value
+    const a = s.load('conv-a')
+    expect(s.loadEpoch.value).toBe(before + 1)
+    const b = s.load('conv-b')
+    // 调用方靠 epoch 判断「我之后又有人发起过载入」（C9 reviewer I-1）
+    expect(s.loadEpoch.value).toBe(before + 2)
+    settleB(detail('conv-b', [msg({ content: 'B' })]))
+    await b
+    expect(s.activeId.value).toBe('conv-b')
+    settleA(detail('conv-a', [msg({ content: 'A' })]))
+    await a
+    // 旧请求（seq 1）晚到：只把详情返回给调用方，不写共享状态
+    expect(s.activeId.value).toBe('conv-b')
+    expect(s.lastLoaded.value?.id).toBe('conv-b')
+    expect(s.loadingConversation.value).toBe(false)
+  })
+
+  it('startNew 让在途 load 作废：旧请求失败不写 error、不碰 loadingConversation', async () => {
+    let rejectA!: (e: Error) => void
+    invoke.mockReturnValueOnce(new Promise((_, r) => { rejectA = r }))
+    const s = createAiSessions()
+    const a = s.load('conv-a')
+    s.startNew()
+    rejectA(new Error('旧请求失败'))
+    await expect(a).rejects.toThrow('旧请求失败')
+    expect(s.error.value).toBeNull()
+    expect(s.loadingConversation.value).toBe(false)
+    expect(s.activeId.value).toBeNull()
+  })
+
   it('load 失败：写 error 且重新抛出，activeId / lastLoaded 不被写脏', async () => {
     invoke.mockRejectedValueOnce(new Error('读不到这条会话'))
     const s = createAiSessions()
@@ -179,6 +233,10 @@ describe('useAiSessions：startNew 与命令形状', () => {
     invoke.mockClear()
     s.startNew()
     expect(s.activeId.value).toBeNull()
+    // C9：两个「新对话」入口靠这条共享信号清一次性交接
+    expect(s.newChatEpoch.value).toBe(1)
+    // load + startNew 各推进一次
+    expect(s.loadEpoch.value).toBe(2)
     expect(invoke).not.toHaveBeenCalled()
     expect(s.items.value).toEqual([])
     expect(s.lastLoaded.value).toBe(loaded)

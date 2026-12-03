@@ -2400,4 +2400,353 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     )
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
+
+  /**
+   * C9（2026-12-03）：长任务恢复 —— 已停止的任务可以「继续」。
+   *
+   * 这条钉三件事：
+   * 1. 点「继续」只把目标与计划进度带回输入框，**不自动发送**（ai_chat 仍是 0 次）；
+   * 2. 点「继续」不改任务状态（账本仍是已停止）—— 用户真发出去才 reopen；
+   * 3. 首轮就失败、没有会话 id 的任务也不会被另建成新任务：发送后仍是同一条，
+   *    runs 从 1 次变 2 次（交接里带 taskId 的意义）。
+   */
+  it('C9 长任务恢复：已停止任务带回目标、停在草稿，发送后接回同一条任务', async () => {
+    const errs: string[] = []
+    const page = await open({ reply: '好的，接着来。' }, errs)
+    // 种一条已停止任务（有目标、有半截计划，没有会话 id —— 模拟首轮就失败）
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'modulo.__stubdoc.modulo.tasks.v1',
+        JSON.stringify({
+          schemaVersion: 1,
+          tasks: [
+            {
+              id: 't-resume',
+              goal: '整理旅行清单',
+              createdAt: 1,
+              updatedAt: 2,
+              status: 'cancelled',
+              conversationId: null,
+              runs: [{ conversationId: null, startedAt: 1, endedAt: 2, status: 'cancelled' }],
+              plan: [
+                { id: 's1', title: '收集景点', status: 'done' },
+                { id: 's2', title: '排日程', status: 'doing' },
+              ],
+            },
+          ],
+        }),
+      )
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-resume="t-resume"]', { timeout: 15000 })
+    await click(page, '[data-task-resume="t-resume"]')
+    await page.waitForSelector('[data-chat-input]', { timeout: 15000 })
+    const draft = await page.evaluate(
+      () => (document.querySelector('[data-chat-input]') as HTMLTextAreaElement).value,
+    )
+    expect(draft).toBe('继续完成这个任务：整理旅行清单；计划 1/2 步已完成，下一步：排日程')
+    // ① 不自动发送
+    expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(0)
+    // ② 账本状态没被点按钮改掉
+    expect((await taskLedger(page))[0]!.status).toBe('cancelled')
+    // ③ 真发出去：接回同一条任务（不是新建一条），并追加一次运行
+    await page.focus('[data-chat-input]')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { id: string; status: string; runs: unknown[] }[] }
+        const t = doc.tasks?.[0]
+        return t?.id === 't-resume' && t.status === 'done' && t.runs.length === 2
+      },
+      { timeout: 15000 },
+    )
+    const led = await taskLedger(page)
+    expect(led).toHaveLength(1)
+    expect(led[0]!.id).toBe('t-resume')
+    expect(led[0]!.status).toBe('done')
+    expect(led[0]!.runs).toHaveLength(2)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
+
+  /**
+   * C9 的正常形态：已停止任务**有会话 id** —— 点「继续」应当打开那次会话（气泡恢复），
+   * 草稿仍在，任务仍是已停止（没点发送就不 reopen）。
+   */
+  it('C9 长任务恢复：有会话的任务打开原会话，草稿停在输入框', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        history: [
+          {
+            id: 'conv-old',
+            title: '整理旅行清单',
+            updatedAt: Math.floor(Date.now() / 1000),
+            messages: [
+              { role: 'user', content: '上次问: 帮我整理旅行清单', ts: 1 },
+              { role: 'assistant', content: '上次答: 好的', ts: 1 },
+            ],
+          },
+        ],
+      },
+      errs,
+    )
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'modulo.__stubdoc.modulo.tasks.v1',
+        JSON.stringify({
+          schemaVersion: 1,
+          tasks: [
+            {
+              id: 't-resume-conv',
+              goal: '整理旅行清单',
+              createdAt: 1,
+              updatedAt: 2,
+              status: 'cancelled',
+              conversationId: 'conv-old',
+              runs: [
+                {
+                  conversationId: 'conv-old',
+                  startedAt: 1,
+                  endedAt: 2,
+                  status: 'cancelled',
+                },
+              ],
+            },
+          ],
+        }),
+      )
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-resume="t-resume-conv"]', { timeout: 15000 })
+    await click(page, '[data-task-resume="t-resume-conv"]')
+    await page.waitForSelector('[data-chat-input]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="user"]')?.textContent?.includes('上次问') === true,
+      { timeout: 15000 },
+    )
+    const draft = await page.evaluate(
+      () => (document.querySelector('[data-chat-input]') as HTMLTextAreaElement).value,
+    )
+    expect(draft).toBe('继续完成这个任务：整理旅行清单')
+    expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(0)
+    expect((await taskLedger(page))[0]!.status).toBe('cancelled')
+    // 主路径也要真发一次：有会话的任务按 conversationId 归队（不是只靠 taskId 分支）
+    await page.focus('[data-chat-input]')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as {
+          tasks?: { id: string; status: string; conversationId: string | null; runs: unknown[] }[]
+        }
+        const t = doc.tasks?.[0]
+        return t?.id === 't-resume-conv' && t.status === 'done' && t.runs.length === 2 && t.conversationId === 'conv-old'
+      },
+      { timeout: 15000 },
+    )
+    expect((await taskLedger(page))[0]!.id).toBe('t-resume-conv')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
+
+  /**
+   * C9 的删除会话形态：任务指向的 `conversationId` 已经不存在。
+   * 点「继续」仍只读：草稿出现、任务不改；发送时 `reopen(id,null)` 让新 run 从 null 起跑，
+   * 再由 `attachConversation` 接到 ai_chat 新建的会话（不复制死链接）。
+   */
+  it('C9 长任务恢复：目标会话已删 —— 点击只读，发送后覆盖死链接', async () => {
+    const errs: string[] = []
+    const page = await open({ reply: '好，重新接上。' }, errs)
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'modulo.__stubdoc.modulo.tasks.v1',
+        JSON.stringify({
+          schemaVersion: 1,
+          tasks: [
+            {
+              id: 't-dead-conv',
+              goal: '整理旅行清单',
+              createdAt: 1,
+              updatedAt: 2,
+              status: 'cancelled',
+              conversationId: 'conv-dead',
+              runs: [
+                { conversationId: 'conv-dead', startedAt: 1, endedAt: 2, status: 'cancelled' },
+              ],
+            },
+          ],
+        }),
+      )
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-resume="t-dead-conv"]', { timeout: 15000 })
+    await click(page, '[data-task-resume="t-dead-conv"]')
+    await page.waitForSelector('[data-chat-input]', { timeout: 15000 })
+    // 点击只读：草稿出现；任务链接 / 状态 / 模型调用都没动（死链接等到发送时才覆盖）
+    const draft = await page.evaluate(
+      () => (document.querySelector('[data-chat-input]') as HTMLTextAreaElement).value,
+    )
+    expect(draft).toBe('继续完成这个任务：整理旅行清单')
+    expect(await page.evaluate(() => {
+      const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+      const doc = JSON.parse(raw) as { tasks?: { conversationId?: string | null }[] }
+      return doc.tasks?.[0]?.conversationId ?? null
+    })).toBe('conv-dead')
+    expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(0)
+    expect((await taskLedger(page))[0]!.status).toBe('cancelled')
+    await page.focus('[data-chat-input]')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as {
+          tasks?: { id: string; status: string; conversationId: string | null; runs: { conversationId: string | null }[] }[]
+        }
+        const t = doc.tasks?.[0]
+        const last = t?.runs.at(-1)
+        return (
+          t?.id === 't-dead-conv' &&
+          t.status === 'done' &&
+          t.runs.length === 2 &&
+          !!last?.conversationId &&
+          last.conversationId !== 'conv-dead'
+        )
+      },
+      { timeout: 15000 },
+    )
+    const led = await taskLedger(page)
+    expect(led).toHaveLength(1)
+    expect(led[0]!.id).toBe('t-dead-conv')
+    expect(led[0]!.runs).toHaveLength(2)
+    // 任务主会话与最新 run 必须指向同一个新 conv（attachConversation 两边都写）
+    const links = await page.evaluate(() => {
+      const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+      const doc = JSON.parse(raw) as {
+        tasks?: { conversationId: string | null; runs: { conversationId: string | null }[] }[]
+      }
+      const t = doc.tasks?.[0]
+      return { task: t?.conversationId ?? null, last: t?.runs.at(-1)?.conversationId ?? null }
+    })
+    expect(links.task).not.toBe('conv-dead')
+    expect(links.task).toBe(links.last)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
+
+  /**
+   * C9 交接与「新对话」：宽屏会话栏的 `data-new-chat` 只调 `sessions.startNew()`，
+   * 必须通过共享 epoch 把坞里的一次性指针清掉（reviewer I-2）。
+   * 断言：点新对话后草稿被清；发送后原任务保持 cancelled / runs 1，另起一条新任务。
+   */
+  it('C9 长任务恢复：点会话栏「新对话」清掉交接，发送不接回原任务', async () => {
+    const errs: string[] = []
+    const page = await open({ wide: true, reply: '新的一条。' }, errs)
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'modulo.__stubdoc.modulo.tasks.v1',
+        JSON.stringify({
+          schemaVersion: 1,
+          tasks: [
+            {
+              id: 't-abandon',
+              goal: '整理旅行清单',
+              createdAt: 1,
+              updatedAt: 2,
+              status: 'cancelled',
+              conversationId: null,
+              runs: [{ conversationId: null, startedAt: 1, endedAt: 2, status: 'cancelled' }],
+            },
+          ],
+        }),
+      )
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-resume="t-abandon"]', { timeout: 15000 })
+    await click(page, '[data-task-resume="t-abandon"]')
+    await page.waitForSelector('[data-chat-input]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-input]') as HTMLTextAreaElement).value.includes('整理旅行清单'),
+      { timeout: 15000 },
+    )
+    await page.waitForSelector('[data-new-chat]', { timeout: 15000 })
+    await click(page, '[data-new-chat]')
+    // 交接原文被清掉（用户没改过它）
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-input]') as HTMLTextAreaElement).value === '',
+      { timeout: 15000 },
+    )
+    await page.type('[data-chat-input]', '另一件新事情')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { id: string; status: string; runs: unknown[] }[] }
+        const tasks = doc.tasks ?? []
+        const old = tasks.find((t) => t.id === 't-abandon')
+        const fresh = tasks.find((t) => t.id !== 't-abandon')
+        return (
+          !!old &&
+          old.status === 'cancelled' &&
+          old.runs.length === 1 &&
+          !!fresh &&
+          fresh.status === 'done'
+        )
+      },
+      { timeout: 15000 },
+    )
+    const led = await taskLedger(page)
+    expect(led).toHaveLength(2)
+    expect(led.find((t) => t.id === 't-abandon')!.status).toBe('cancelled')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
+
+  /**
+   * C9 与流式输出：助手还在写的时候点会话栏「新对话」。
+   * 必须作废在途流、结算旧任务、清掉 busy —— 不能出现 applyEvent(undefined) 的 pageerror，
+   * 也不能让新对话卡在「永远在忙」。
+   */
+  it('C9 新对话在流式中也安全：作废在途流、不卡 busy、能发下一条', async () => {
+    const errs: string[] = []
+    const page = await open({ wide: true, hang: true }, errs)
+    await expand(page)
+    await ask(page, '慢慢答这一条')
+    await page.waitForSelector('[data-role="assistant"][data-status="streaming"]', { timeout: 15000 })
+    await page.waitForSelector('[data-new-chat]', { timeout: 15000 })
+    await click(page, '[data-new-chat]')
+    // 旧气泡被清掉，且没有 pageerror（applyEvent(undefined) 会在这里炸）
+    await page.waitForFunction(() => document.querySelector('[data-role="assistant"]') === null, {
+      timeout: 15000,
+    })
+    // 解除挂起，确认新对话仍能正常发一条
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_HANG__?: boolean }).__STUB_AI_HANG__ = false
+    })
+    await page.waitForSelector('[data-chat-input]', { timeout: 15000 })
+    await page.type('[data-chat-input]', '新的一条')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
 })

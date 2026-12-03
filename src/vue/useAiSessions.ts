@@ -33,6 +33,21 @@ export interface AiSessionsApi {
   error: Ref<string | null>
   /** 列表请求在途（防双击重复拉，UI 据此禁用刷新钮） */
   loading: Ref<boolean>
+  /**
+   * 单条会话的消息体在途（C9）：与 `loading` 分开 —— 列表刷新与「打开一条会话」是两种
+   * 语义，混用会让 `send` 在刷新列表时被误拦，也会让「继续任务」的载入窗口漏拦。
+   */
+  loadingConversation: Ref<boolean>
+  /**
+   * 「开新会话」的次数（C9）：`startNew` 每次 +1。坞监听它清掉一次性交接指针 ——
+   * 会话栏的「新对话」只调 `startNew`，拿不到坞里的局部变量，需要这条共享信号。
+   */
+  newChatEpoch: Ref<number>
+  /**
+   * 每次 `load` / `startNew` 自增（C9 reviewer I-1）：调用方可在 await 后比对，
+   * 判断「我这一笔之后是否又有人发起过载入 / 新对话」——旧结果不许交付。
+   */
+  loadEpoch: Ref<number>
   refresh(): Promise<void>
   /** 取一条会话的消息体；调用方（坞）负责把 turns 换成返回值并把 active 指过去由这里做 */
   load(id: string): Promise<{ id: string; messages: HistoryMsg[] }>
@@ -48,6 +63,11 @@ export function createAiSessions(): AiSessionsApi {
   const activeId = ref<string | null>(null)
   const error = ref<string | null>(null)
   const loading = ref(false)
+  const loadingConversation = ref(false)
+  const newChatEpoch = ref(0)
+  const loadEpoch = ref(0)
+  /** 最近一次 load 的序号：并发 load 时只有最后发起的那次能写 activeId / lastLoaded */
+  let loadSeq = 0
 
   async function refresh(): Promise<void> {
     if (loading.value) return
@@ -63,15 +83,23 @@ export function createAiSessions(): AiSessionsApi {
   }
 
   async function load(id: string): Promise<{ id: string; messages: HistoryMsg[] }> {
+    const seq = ++loadSeq
+    loadEpoch.value += 1
+    loadingConversation.value = true
     try {
       const d = await invoke<{ id: string; messages: HistoryMsg[] }>('ai_history_get', { id })
+      // 并发 load：先发后到的旧响应不许覆盖最后一次选择（C9 安全回执 N-2）
+      if (seq !== loadSeq) return d
       activeId.value = d.id
       lastLoaded.value = { id: d.id, messages: d.messages }
       error.value = null
       return d
     } catch (err) {
-      error.value = String(err)
+      if (seq === loadSeq) error.value = String(err)
       throw err
+    } finally {
+      // 只有最后一次 load 负责归位；旧请求提前清 false 会让「载入期禁发」漏窗
+      if (seq === loadSeq) loadingConversation.value = false
     }
   }
 
@@ -79,6 +107,10 @@ export function createAiSessions(): AiSessionsApi {
     try {
       await invoke('ai_history_delete', { id })
       if (activeId.value === id) activeId.value = null
+      // C9 reviewer Minor：删掉一条会话后，任何在途 load 都不许再把 activeId 写回来
+      loadSeq += 1
+      loadEpoch.value += 1
+      loadingConversation.value = false
       error.value = null
       await refresh()
     } catch (err) {
@@ -90,6 +122,10 @@ export function createAiSessions(): AiSessionsApi {
     try {
       await invoke('ai_history_clear')
       activeId.value = null
+      // 清空历史同理：在途 load 作废
+      loadSeq += 1
+      loadEpoch.value += 1
+      loadingConversation.value = false
       error.value = null
       await refresh()
     } catch (err) {
@@ -99,7 +135,27 @@ export function createAiSessions(): AiSessionsApi {
 
   function startNew(): void {
     activeId.value = null
+    // C9：新对话必须让在途 load 失效（否则它回来还会把 activeId 写回旧会话）
+    loadSeq += 1
+    loadEpoch.value += 1
+    loadingConversation.value = false
+    // 两个「新对话」入口共用这条信号，坞据此清一次性交接
+    newChatEpoch.value += 1
   }
 
-  return { items, lastLoaded, activeId, error, loading, refresh, load, remove, clearAll, startNew }
+  return {
+    items,
+    lastLoaded,
+    activeId,
+    error,
+    loading,
+    loadingConversation,
+    newChatEpoch,
+    loadEpoch,
+    refresh,
+    load,
+    remove,
+    clearAll,
+    startNew,
+  }
 }

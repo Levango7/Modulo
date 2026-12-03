@@ -12,16 +12,18 @@
  *    不让用户以为这里能看到全部运行。
  * 4. **删除两步**：与记忆 / 资料 / 定时同款（第一下变「确认删除」）。
  */
-import { computed, inject, nextTick, ref } from 'vue'
+import { computed, inject, nextTick, ref, type Ref } from 'vue'
 import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { TasksApi } from '../useTasks'
-import type { Task } from '../tasks'
+import type { Task, TaskResumeRequest } from '../tasks'
 import {
   TASK_STATUS_LABEL as STATUS_TEXT,
   TASK_STEP_STATUS_LABEL as STEP_TEXT,
   TASK_ARTIFACTS_MAX,
+  canResume,
   formatRunTools,
+  resumePrompt,
   runDuration,
   runListLabel,
   type TaskRun,
@@ -33,6 +35,10 @@ import { isDesktop } from '../useShell'
 const api = inject<TasksApi | null>('tasks', null)
 const sessions = inject<AiSessionsApi | null>('aiSessions', null)
 const bus = inject<CommandBus | null>('commandBus', null)
+/** C9：任务页 → 对话坞的一次性草稿（App 级共享；坞取走即清空） */
+const taskResume = inject<Ref<TaskResumeRequest | null> | null>('taskResume', null)
+/** C9：迟到交付判据 —— 载入完成后用户是否仍停在对话页 */
+const activePage = inject<Ref<string> | null>('activePage', null)
 
 const list = computed(() => api?.tasks.value ?? [])
 const confirm = ref<string | null>(null)
@@ -125,6 +131,64 @@ async function openConversation(t: Task): Promise<void> {
   } catch {
     // 会话可能已被删除：切页后本面板**已经卸载**，在这里写 notice 没人渲染 ——
     // 如实交给对话坞（C2 起它渲染 `sessions.error` / `data-chat-load-error`），不再留死提示。
+  }
+}
+
+/**
+ * C9：继续一条已停止 / 失败的任务 —— 切到对话、带上目标、**停在草稿**。
+ *
+ * 三条边界：
+ * 1. **不自动发送**：填进输入框就结束；发不发、要不要改，是用户的决定。
+ * 2. **不改任务状态**：这里只预填。真正发出去时 `beginTask` 才发现同一会话并 `reopen` ——
+ *    如果这里先 reopen，用户点完不发就会留下一次假运行。
+ * 3. 有会话就打开那次会话（看清上文）；没有会话（首轮就失败）就开新会话，由后端建 conv。
+ */
+async function resume(t: Task): Promise<void> {
+  // 交接缺失（宿主没 provide）时 no-op：打开会话却没有草稿，比不开更让人困惑
+  if (!bus || !taskResume || !canResume(t)) return
+  const r = bus.dispatch('view.chat')
+  if (!r.ok) return
+  await nextTick()
+  /**
+   * **先载会话、后填草稿**（C9 安全回执 M-1）：草稿一旦进输入框，用户就能立刻按发送；
+   * 若 `load` 还在途中，发送会读到旧 `activeId` / 被随后到达的 `lastLoaded` 抢走。
+   * 先 `startNew` 再 `load`：载入成功由 `load` 写回 activeId；失败就停在 null，
+   * 由交接里的 `taskId` 接回原任务（绝不落到上一段会话上）。
+   *
+   * 点击**不写任务账本**（reviewer I-1）：目标会话是否已删，等到真正发送时由
+   * `reopen(id, null)` 让新 run 从 null 起跑，`attachConversation` 再回填新会话。
+   */
+  if (sessions) {
+    if (t.conversationId) {
+      sessions.startNew()
+      const epoch = sessions.newChatEpoch.value
+      let thisLoad = 0
+      try {
+        // 调用后立刻记下本笔 load 的序号（load 在首个 await 前同步递增）
+        const p = sessions.load(t.conversationId)
+        thisLoad = sessions.loadEpoch.value
+        await p
+        // 载入期间用户切走（切页 / 切到别的会话 / 另开新对话）⇒ 不交付交接
+        if (activePage && activePage.value !== 'chat') return
+        if (sessions.newChatEpoch.value !== epoch) return
+        if (sessions.loadEpoch.value !== thisLoad) return
+        if (sessions.activeId.value !== t.conversationId) return
+      } catch {
+        if (activePage && activePage.value !== 'chat') return
+        if (sessions.newChatEpoch.value !== epoch) return
+        // 用户又发起了别的 load（哪怕还没 resolve / 已失败）：本笔作废
+        if (sessions.loadEpoch.value !== thisLoad) return
+        // 用户已切到别的会话：这一笔作废（不能让 A 的草稿落进 B）
+        if (sessions.activeId.value !== null) return
+        // 会话已被删除：startNew 已归零，发送时由 resumeTaskId 接回 A 并建新 conv。
+      }
+    } else {
+      sessions.startNew()
+    }
+  }
+  if (activePage && activePage.value !== 'chat') return
+  if (taskResume) {
+    taskResume.value = { text: resumePrompt(t), taskId: t.id, conversationId: t.conversationId }
   }
 }
 </script>
@@ -255,6 +319,15 @@ async function openConversation(t: Task): Promise<void> {
         </div>
         <div class="tp-actions">
           <button
+            v-if="canResume(t)"
+            class="link resume"
+            :data-task-resume="t.id"
+            title="把目标带回输入框（不会自动发送）"
+            @click="resume(t)"
+          >
+            继续任务
+          </button>
+          <button
             v-if="t.conversationId"
             class="link"
             :data-task-open="t.id"
@@ -351,6 +424,9 @@ async function openConversation(t: Task): Promise<void> {
 }
 .link:hover {
   color: var(--text-1);
+}
+.link.resume {
+  color: var(--accent);
 }
 .link.del[data-confirm='true'] {
   color: var(--c-red);

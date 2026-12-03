@@ -198,6 +198,70 @@ export function taskSummary(task: Task | undefined): string {
   return `当前任务：${goal}\n状态：${TASK_STATUS_LABEL[task.status]}${tail}${plan}`
 }
 
+/** C9：继续任务时带回输入框的那句话的上限（只带回目标与计划进度，不复制历史） */
+export const TASK_RESUME_MAX = 280
+
+/**
+ * C9：任务页 → 对话坞的一次性交接（App 级共享）。
+ *
+ * 带 `taskId` 是为了**首轮就失败、没有会话 id** 的任务：坞拿到它以后，下一次发送
+ * 会 `reopen` 这条任务，而不是另建一条新任务（否则「继续」会变成「重开一条」）。
+ */
+export interface TaskResumeRequest {
+  text: string
+  taskId: string
+  /** 交接时任务的会话 id；坞用它校验「发送时还在同一段会话」——载入期间切走就不接回 */
+  conversationId: string | null
+}
+
+/** C9：只有被中断的任务才提供「继续」—— 完成的没有下一程，运行中的已经有输入框 */
+export function canResume(task: Task): boolean {
+  // 节点权威的任务（owner / externalRunId）状态不归前端解释，也不该由前端续跑。
+  if (task.owner || task.externalRunId) return false
+  return task.status === 'failed' || task.status === 'cancelled'
+}
+
+/**
+ * C9：草稿的一行净化 —— 折空白之外，去掉 C0/C1 控制字符、bidi 覆盖与零宽字符。
+ * 目标由用户输入、计划标题由模型提议：后者可能带这些字符，让「看到的顺序」与
+ * 「实际发送的码点顺序」不一致（安全回执 M-3）。不做 NFC —— 不改用户原文的可见码点。
+ */
+function resumeOneLine(s: string): string {
+  return s
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    // bidi 覆盖 / 零宽 / 软连字符 / ALM / 蒙古文元音分隔符 / WORD JOINER 家族 / BOM
+    .replace(/[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g, '')
+    // Unicode Tag 区（隐藏指令载体）
+    .replace(/[\u{e0001}\u{e0020}-\u{e007f}]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * 长任务恢复（C9）：把「要继续什么」折成一句可以放回输入框的话。
+ *
+ * 三条边界：
+ * 1. **只读账本**：目标 + 计划进度（下一步标题），不读消息正文、不带工具结果；
+ * 2. **不改状态**：点「继续」只预填草稿，任务仍在原状态 —— 用户真发出去时
+ *    `beginTask` 才会 `reopen`（避免"点了继续但没发"就留下一次假运行）；
+ * 3. 单行 + 码点封顶：目标里可能有换行，输入框只该看到一句。
+ */
+export function resumePrompt(task: Task): string {
+  const goal = resumeOneLine(task.goal)
+  const steps = task.plan ?? []
+  const left = steps.filter((s) => s.status !== 'done')
+  const next = left.find((s) => s.status === 'doing') ?? left[0]
+  // 计划标题来自模型提议；读档只做了 trim 与码点截断 —— 这里再折一次单行，
+  // 否则带换行 / bidi 的标题会把「一句话草稿」拆开或重排。
+  const nextTitle = next ? resumeOneLine(next.title) : ''
+  const tail = steps.length
+    ? `；计划 ${steps.length - left.length}/${steps.length} 步已完成${nextTitle ? `，下一步：${nextTitle}` : ''}`
+    : ''
+  const text = goal ? `继续完成这个任务：${goal}${tail}` : `继续完成这个任务${tail}`
+  const chars = Array.from(text)
+  return chars.length <= TASK_RESUME_MAX ? chars.join('') : chars.slice(0, TASK_RESUME_MAX).join('')
+}
+
 /**
  * 「当前这一条」的选择器（纯函数）：只按传入的 id 找，**绝不回落到列表第一条**。
  * 抽出来是为了让「两个会话 / 两条任务时只取当前那条」有行为判据（security review）。
@@ -457,12 +521,23 @@ export function newTask(goal: string, id: string, at: number): Task {
  * 这是「1 条任务 = 1 个主会话 + N 次 runs」的落地点（reviewer I-3）：不追加 run 的话，
  * 任务一旦终态，后续消息里的 stop / error 全是 no-op —— 页面会一直显示「完成」。
  */
-export function startRun(tasks: readonly Task[], id: string, at: number): Task[] {
+export function startRun(
+  tasks: readonly Task[],
+  id: string,
+  at: number,
+  /** C9：覆盖新 run 的会话 id（`null` = 旧会话已删，别再复制死链接）；省略 = 沿用任务当前会话 */
+  conversationId?: string | null,
+): Task[] {
   return tasks.map((t) => {
     if (t.id !== id) return t
     const runs = [
       ...t.runs,
-      { conversationId: t.conversationId, startedAt: at, endedAt: null, status: 'running' as const },
+      {
+        conversationId: conversationId === undefined ? t.conversationId : conversationId,
+        startedAt: at,
+        endedAt: null,
+        status: 'running' as const,
+      },
     ].slice(-TASK_RUNS_MAX)
     return { ...t, runs, status: 'running', updatedAt: at }
   })
