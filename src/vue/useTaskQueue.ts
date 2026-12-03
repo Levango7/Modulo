@@ -68,6 +68,10 @@ export function createTaskQueue(storage: StorageAdapter, now: () => number = () 
       const next = removeQueuedTask(items.value, itemId)
       if (next === items.value) return
       items.value = [...next]
+      if (!items.value.length) {
+        paused.value = false
+        manualPaused.value = false
+      }
       save()
     },
     peek() {
@@ -77,12 +81,17 @@ export function createTaskQueue(storage: StorageAdapter, now: () => number = () 
       const head = peekQueuedTask(items.value)
       if (!head) return undefined
       items.value = items.value.slice(1)
+      if (!items.value.length) {
+        paused.value = false
+        manualPaused.value = false
+      }
       save()
       return head
     },
     pause(user = true) {
       paused.value = true
-      if (user) manualPaused.value = true
+      // 空队列的导航/失败/卸载暂停没有「待跑项」可保护，不能把未来的入队也锁死
+      if (user && items.value.length > 0) manualPaused.value = true
     },
     resume() {
       paused.value = false

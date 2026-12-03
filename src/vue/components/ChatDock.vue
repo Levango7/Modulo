@@ -242,6 +242,7 @@ watch(
     // 遮罩暂停不算「用户手动暂停」：关闭后入队/继续仍可恢复自动执行
     if (v) taskQueue?.pause(false)
   },
+  { immediate: true },
 )
 let currentTaskId: string | null = null
 
@@ -737,8 +738,9 @@ async function streamTurn(
       // 这一轮到此为止：清掉本轮的工具清单缓存（下一轮由 `runTurn` 重算）
       endTurnTools()
       void sessions.refresh()
-      // C10：只有正常结束才自动跑下一条；失败暂停，用户处理后再继续
-      if (failed) taskQueue?.pause()
+      // C10：只有正常结束才自动跑下一条；真实失败暂停，用户处理后再继续。
+      // `aborted` = 用户停止：stop() 已 pause；取消产生的 error+done 不能再覆盖用户刚点的继续。
+      if (failed && !aborted) taskQueue?.pause()
       else void dispatchQueuedTask()
     }
     scrollDown()
@@ -1623,7 +1625,7 @@ onBeforeUnmount(() => {
   settleCurrentTask('cancelled')
   // C10：执行器卸载 = 队列暂停；但**冷启动的瞬态挂载/卸载**（视图还没落定、队列空）
   // 不该留下「用户手动暂停」的闩。只有真的跑过东西或队列里还有待跑项才 pause。
-  if (busy.value || streamConv.value || turns.value.length > 0 || (taskQueue?.items.value.length ?? 0) > 0) {
+  if (busy.value || streamConv.value || (taskQueue?.items.value.length ?? 0) > 0) {
     taskQueue?.pause()
   }
 })

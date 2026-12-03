@@ -597,17 +597,6 @@ const commandBus: CommandBus = useAppCommands(cmdCtx, {
   leaveEdit: () => onLeaveEditToWorkbench(),
 })
 provide('commandBus', commandBus)
-/** C10：全屏遮罩打开时 pause 队列自动执行（chat 视图的坞不会卸载） */
-provide(
-  'overlayOpen',
-  computed(
-    () =>
-      settingsOpen.value ||
-      templatesOpen.value ||
-      paletteOpen.value ||
-      !!onboarding.visible.value,
-  ),
-)
 /** C9：任务页「继续」在异步载入后要确认用户仍停在对话页（切走就不交付迟到草稿） */
 provide('activePage', activePage)
 
@@ -881,6 +870,19 @@ const dockShown = computed(
  * 不该让 Esc 先去取消编辑事务。
  */
 const moreOpen = ref(false)
+/** C10：全屏遮罩（含「全部目的地」抽屉与窄屏产物浮层）打开时暂停队列自动执行 */
+provide(
+  'overlayOpen',
+  computed(
+    () =>
+      settingsOpen.value ||
+      templatesOpen.value ||
+      paletteOpen.value ||
+      artOverlayOpen.value ||
+      moreOpen.value ||
+      !!onboarding.visible.value,
+  ),
+)
 
 /** 收紧/紧凑要读真实渲染出来的卡片高度，编辑器里没有那张 .grid，所以只能在工作台用 */
 const onlyWorkbench = '回「工作台」可用：这一步要按真实渲染的卡片高度测量'

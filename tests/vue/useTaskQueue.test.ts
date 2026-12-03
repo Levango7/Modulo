@@ -69,5 +69,10 @@ describe('C10 useTaskQueue：读档 / 落盘', () => {
     q.pause(false)
     expect(q.paused.value).toBe(true)
     expect(q.manualPaused.value).toBe(false)
+    // 空队列的 pause 不锁「用户手动暂停」，否则一次导航就会吞掉未来的自动调度
+    const empty = createTaskQueue(memoryStorage(), at(100))
+    empty.pause()
+    expect(empty.paused.value).toBe(true)
+    expect(empty.manualPaused.value).toBe(false)
   })
 })
