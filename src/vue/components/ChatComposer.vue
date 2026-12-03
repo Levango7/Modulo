@@ -25,6 +25,8 @@ const props = defineProps<{
   /** 没有引用时的权限行（`permNote` 的返回值，无卡无资料时是 null） */
   permLine: string | null
   filesNote: string | null
+  /** C8：较早历史被自动压缩时的提示（没有压缩为 null） */
+  historyNote: string | null
   canSummarize: boolean
   notice: string | null
 }>()
@@ -93,6 +95,7 @@ defineExpose({
       </span>
       <span v-if="permLine" class="ctl perm" data-chat-perm>{{ permLine }}</span>
       <span v-if="filesNote" class="ctl file-note" data-chat-files-note>{{ filesNote }}</span>
+      <span v-if="historyNote" class="ctl hist" data-chat-history>{{ historyNote }}</span>
       <button
         class="ctl add"
         data-chat-attach
