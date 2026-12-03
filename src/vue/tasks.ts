@@ -19,7 +19,7 @@
  * 将来任务权威在节点时靠它们做双向同步，避免「界面说跑着、节点说没跑」。
  */
 
-import { capPlan, sanitizePlan, setPlanStatuses, type PlanStep, type PlanStepStatus } from './plan'
+import { sanitizePlan, setPlanStatuses, type PlanStep, type PlanStepStatus } from './plan'
 import type { TraceDecision } from './toolTrace'
 import type { ToolApproval, ToolRisk, ToolSource } from './toolRegistry'
 
@@ -647,23 +647,46 @@ export function appendToolTraceToTask(
 }
 
 /**
- * **采纳一份动作计划**（F-16）：落到这条任务**最近一次运行**上。
+ * 计划应当落到哪一次运行：给了 `runStartedAt` 就**只认那一次**（提议产生时的运行），
+ * 找不到 = -1（调用方原样返回，不退回最近一次 —— 那会把旧提案写进别人的 run）。
+ * 不给则沿用旧口径：最近一次运行。
+ */
+function targetRunIndex(task: Task, runStartedAt?: number): number {
+  if (runStartedAt === undefined) return task.runs.length - 1
+  for (let i = task.runs.length - 1; i >= 0; i--) {
+    if (task.runs[i]!.startedAt === runStartedAt) return i
+  }
+  return -1
+}
+
+/**
+ * **采纳一份动作计划**（F-16）：落到这条任务的**那一次运行**上。
  *
  * 时机：**用户点「照做」的那一刻**（在执行之前）—— 那正是"用户批准了这份计划"的时刻。
  * 先落盘再执行，执行途中崩了也留得下这条计划（它记录的是"用户批准过什么"，
  * 不是"跑成了什么"，后者由执行链负责）。
  *
+ * **写入前过 `sanitizePlan`**（长度上限 / 坏步丢弃 / 序号重排）：调用方给的是已校验的
+ * 动作，但落盘边界仍按不可信输入对待 —— 防御性清洗不能只在读档做一遍。
+ * 没给标题的步骤用动作类型兜底，**绝不落空标题**（读档会丢空标题，刷新后步骤就少了）。
+ *
  * **不动 `updatedAt`**：与执行链同一口径 —— 过程记录不顶掉任务列表的排序。
- * 找不到任务 / 没有 run / 空计划 ⇒ 原样返回同一引用（调用方据此跳过落盘）。
+ * 找不到任务 / 运行 / 空计划 ⇒ 原样返回同一引用（调用方据此跳过落盘）。
  */
-export function adoptPlan(tasks: readonly Task[], id: string, steps: readonly PlanStep[]): readonly Task[] {
+export function adoptPlan(
+  tasks: readonly Task[],
+  id: string,
+  steps: readonly PlanStep[],
+  runStartedAt?: number,
+): readonly Task[] {
   if (!id || !steps.length) return tasks
   const idx = tasks.findIndex((t) => t.id === id)
   if (idx < 0) return tasks
   const task = tasks[idx]!
-  if (!task.runs.length) return tasks
-  const runIdx = task.runs.length - 1
-  const plan = capPlan(steps)
+  const runIdx = targetRunIndex(task, runStartedAt)
+  if (runIdx < 0) return tasks
+  const plan = sanitizePlan(steps.map((s) => (s.title ? s : { ...s, title: s.actionType })))
+  if (!plan.length) return tasks
   const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, plan } : r))
   return tasks.map((t, i) => (i === idx ? { ...t, runs } : t))
 }
@@ -673,20 +696,22 @@ export function adoptPlan(tasks: readonly Task[], id: string, steps: readonly Pl
  * （与 `actStepStatuses` 同一口径 —— 两处各算一遍迟早有一处改漏）。
  *
  * 状态与步骤**按序对应**（第 i 个状态给第 i 步）；对不上的部分**不猜、不补**。
- * 找不到任务 / 没有 run / 计划为空 ⇒ 原样返回同一引用。
+ * `runStartedAt` 口径与 `adoptPlan` 相同：**只写提议所属的那一次运行**。
+ * 找不到任务 / 运行 / 计划为空 ⇒ 原样返回同一引用。
  */
 export function updatePlan(
   tasks: readonly Task[],
   id: string,
   statuses: readonly PlanStepStatus[],
   errors: readonly (string | null)[] = [],
+  runStartedAt?: number,
 ): readonly Task[] {
   if (!id || !statuses.length) return tasks
   const idx = tasks.findIndex((t) => t.id === id)
   if (idx < 0) return tasks
   const task = tasks[idx]!
-  if (!task.runs.length) return tasks
-  const runIdx = task.runs.length - 1
+  const runIdx = targetRunIndex(task, runStartedAt)
+  if (runIdx < 0) return tasks
   const run = task.runs[runIdx]!
   if (!run.plan?.length) return tasks
   const plan = setPlanStatuses(run.plan, statuses, errors)

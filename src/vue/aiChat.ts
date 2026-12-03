@@ -497,6 +497,16 @@ function redactArgValue(value: string): string {
 }
 
 /**
+ * C4.1：失败原因的落盘口径 —— 与参数摘要共用同一套值级脱敏。
+ *
+ * 工具失败原因不只来自本机写入口（人话）：MCP 服务端 `isError` 的正文会原样回来，
+ * 里面可能有绝对路径或回显的凭据片段。账本只承担"为什么失败"的审计，不承担全文留档。
+ */
+export function redactTraceError(s: string): string {
+  return redactArgValue(s)
+}
+
+/**
  * 工具参数 → 一行可读摘要（C2，安全复审 I-1）。
  *
  * 只取前三个标量字段（`key=值`），数组最多前三项用「、」连起来，疑似密钥的键显示「（已隐藏）」，

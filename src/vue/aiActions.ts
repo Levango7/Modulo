@@ -234,6 +234,16 @@ function planBody(line: string): string | null {
   return t.slice(PLAN_PREFIX.length).trim().replace(/[`\s]+$/, '')
 }
 
+/** 计划标题的人话归一：折单行 + 去控制字符 / bidi 覆盖 / 零宽 / Tag 区（防可视顺序伪装） */
+function cleanPlanText(s: string): string {
+  return s
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    .replace(/[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g, '')
+    .replace(/[\u{e0001}\u{e0020}-\u{e007f}]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 /**
  * 一行计划 → 步骤与标题；或一条"为什么不行"（F-16）。
  *
@@ -255,8 +265,8 @@ function parsePlanLine(
     return { bad: `有一份计划没看懂（JSON 不合法）：${clip(raw.trim(), 60)}` }
   }
   if (!isRec(o)) return { bad: '有一份计划没看懂（不是对象）' }
-  const title = str(o.title).trim()
-  if (title.length > PLAN_TITLE_MAX) {
+  const title = cleanPlanText(str(o.title))
+  if (Array.from(title).length > PLAN_TITLE_MAX) {
     return { bad: `计划标题太长（超过 ${PLAN_TITLE_MAX} 字）` }
   }
   const rawSteps = o.steps
@@ -269,8 +279,8 @@ function parsePlanLine(
   const drafts: PlanStepDraft[] = []
   for (const rawStep of rawSteps) {
     if (!isRec(rawStep)) return { bad: '计划里有一步不是对象' }
-    const stepTitle = str(rawStep.title).trim()
-    if (stepTitle.length > PLAN_TITLE_MAX) {
+    const stepTitle = cleanPlanText(str(rawStep.title))
+    if (Array.from(stepTitle).length > PLAN_TITLE_MAX) {
       return { bad: `计划里有一步的标题太长（超过 ${PLAN_TITLE_MAX} 字）` }
     }
     if (rawStep.action === undefined) return { bad: '计划里有一步没写要做什么（缺 action）' }
@@ -811,7 +821,10 @@ export function proposalLabels(
     const k = i - plan.start
     if (k < 0 || k >= plan.count) return base
     const t = plan.stepTitles[k]
-    return `计划 ${k + 1}/${plan.count} · ${t || base}`
+    // 审批块必须同时看到**模型给的标题**与**底层动作的人话**：只有标题时，
+    // 标题可以写「核对一下版面」而动作实际是 memory.add / skill.add（审批完整性）。
+    const shown = t ? (t === base ? t : `${t}（${base}）`) : base
+    return `计划 ${k + 1}/${plan.count} · ${shown}`
   })
 }
 

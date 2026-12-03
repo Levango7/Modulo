@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   capPlan,
+  planStatusOf,
   planStepDraft,
   planStepsFromDrafts,
   planSummary,
@@ -94,6 +95,19 @@ describe('sanitizePlanStep：盘上的不可信', () => {
   it('argsText 不是字符串 → 当空串（不丢这条）', () => {
     expect(sanitizePlanStep(D({ argsText: 42 as unknown as string }))?.argsText).toBe('')
   })
+
+  it('超长字段按码点截断（title / argsText / error 不把损坏档带进任务页）', () => {
+    const out = sanitizePlanStep(
+      D({
+        title: '长'.repeat(PLAN_TITLE_MAX + 10),
+        argsText: 'a'.repeat(500),
+        error: 'e'.repeat(500),
+      }),
+    )!
+    expect(Array.from(out.title)).toHaveLength(PLAN_TITLE_MAX)
+    expect(Array.from(out.argsText).length).toBeLessThanOrEqual(160)
+    expect(Array.from(out.error ?? '').length).toBeLessThanOrEqual(160)
+  })
 })
 
 describe('sanitizePlan：坏步骤丢它自己，序号重排', () => {
@@ -109,12 +123,14 @@ describe('sanitizePlan：坏步骤丢它自己，序号重排', () => {
     expect(out.map((s) => s.title)).toEqual(['把三月餐饮那笔记上', '把三月餐饮那笔记上'])
   })
 
-  it('步数封顶（留最近的）', () => {
+  it('步数封顶（留最近的），且序号从 1 重排', () => {
     const many = Array.from({ length: PLAN_MAX_STEPS + 2 }, (_, i) => D({ n: i + 1, title: `第 ${i + 1} 步` }))
     const out = sanitizePlan(many)
     expect(out).toHaveLength(PLAN_MAX_STEPS)
     // 留的是**最近**的 N 步（最后一条就是原来那批里的最后一条）
     expect(out.at(-1)!.title).toBe(`第 ${PLAN_MAX_STEPS + 2} 步`)
+    // 封顶后必须重新编号（否则会出现 3..7 这种起点不是 1 的序号）
+    expect(out.map((s) => s.n)).toEqual([1, 2, 3, 4, 5])
   })
 })
 
@@ -152,6 +168,21 @@ describe('setPlanStatuses：状态写回（不猜、不补）', () => {
   it('失败但没给原因 → 保留原来的（不写空串）', () => {
     const out = setPlanStatuses([D({ n: 1, error: '旧原因' })], ['failed'], [])
     expect(out[0]!.error).toBe('旧原因')
+  })
+
+  it('失败原因超长 → 落盘前按码点截断', () => {
+    const out = setPlanStatuses([D({ n: 1 })], ['failed'], ['e'.repeat(500)])
+    expect(Array.from(out[0]!.error ?? '').length).toBeLessThanOrEqual(160)
+  })
+})
+
+describe('planStatusOf：执行结果的一步 → 计划状态', () => {
+  it('ok/fail/skipped 各归各的；未结算的落回 proposed（不造假进度）', () => {
+    expect(planStatusOf('ok')).toBe('done')
+    expect(planStatusOf('fail')).toBe('failed')
+    expect(planStatusOf('skipped')).toBe('skipped')
+    expect(planStatusOf('pending')).toBe('proposed')
+    expect(planStatusOf('running')).toBe('proposed')
   })
 })
 

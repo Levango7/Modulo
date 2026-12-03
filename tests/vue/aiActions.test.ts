@@ -1501,8 +1501,18 @@ describe('动作计划：@@plan 行（F-16）', () => {
     const r = parseActions(text, ctx())
     const labels = proposalLabels(r.actions, r.plan)
     expect(labels[0]).toBe('记住：先记住')
-    expect(labels[1]).toBe('计划 1/2 · 把餐饮那笔记上')
-    expect(labels[2]).toBe('计划 2/2 · 看一眼账卡')
+    expect(labels[1]).toBe('计划 1/2 · 把餐饮那笔记上（记一笔：¥12.34 · 餐饮）')
+    expect(labels[2]).toBe('计划 2/2 · 看一眼账卡（看一眼「ledger」卡）')
+  })
+
+  it('计划标题与步骤标题：控制字符 / bidi / 零宽被折掉（审批块里的字必须与动作一致）', () => {
+    const weird = {
+      title: 'a\u202eb\u200bc',
+      steps: [{ title: '排\n日程\t表', action: { type: 'todo.add', text: 'x' } }],
+    }
+    const r = parseActions(plan(weird), ctx())
+    expect(r.plan?.title).toBe('abc')
+    expect(r.plan?.stepTitles[0]).toBe('排 日程 表')
   })
 
   it('没给标题的那一步落回动作的人话', () => {

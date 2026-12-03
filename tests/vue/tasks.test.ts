@@ -918,6 +918,37 @@ describe('F-16：动作计划（采纳 / 写回 / 读档）', () => {
     expect(out[0]!.runs[1]!.plan).toHaveLength(1)
   })
 
+  it('adoptPlan：给了 runStartedAt 就写那一次运行；找不到那次 ⇒ 不写', () => {
+    const multi = T({
+      runs: [
+        { conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done' },
+        { conversationId: 'c1', startedAt: 3, endedAt: null, status: 'running' },
+      ],
+    })
+    const out = adoptPlan([multi], 't1', [mkStep(1)], 1)
+    expect(out[0]!.runs[0]!.plan).toHaveLength(1)
+    expect(out[0]!.runs[1]!.plan).toBeUndefined()
+    // 旧提议所属的运行已被挤出账本：宁可计划不落盘，也不写进别人的 run
+    const list = [multi]
+    expect(adoptPlan(list, 't1', [mkStep(1)], 99)).toBe(list)
+  })
+
+  it('adoptPlan：模型没给标题时用动作类型兜底，**不落空标题**（否则读档会丢步）', () => {
+    const out = adoptPlan([T()], 't1', [mkStep(1, { title: '' })])
+    expect(out[0]!.runs[0]!.plan![0]!.title).toBe('ledger.add')
+    const back = parseTasksDoc(serializeTasks(out))[0]!.runs[0]!.plan!
+    expect(back).toHaveLength(1)
+    expect(back[0]!.title).toBe('ledger.add')
+  })
+
+  it('adoptPlan：调用方给的全是坏步骤（无标题且无类型 / 状态非法）⇒ 不写', () => {
+    const list = [T()]
+    const bad = [
+      { ...mkStep(1), title: '', actionType: '', status: 'weird' },
+    ] as unknown as PlanStep[]
+    expect(adoptPlan(list, 't1', bad)).toBe(list)
+  })
+
   it('adoptPlan：找不到任务 / 空计划 / 没有 run ⇒ 同一引用', () => {
     const list = [T({ id: 'a' })]
     expect(adoptPlan(list, 'nope', [mkStep(1)])).toBe(list)
@@ -945,7 +976,8 @@ describe('F-16：动作计划（采纳 / 写回 / 读档）', () => {
   })
 
   it('updatePlan：多次运行时只动最后一次；别的任务原引用', () => {
-    const first = mkStep(1, { status: 'done' })
+    // 第一条 run 的计划必须是 proposed —— 若实现误写所有 run，这条会红（原版用 done 是假绿）
+    const first = mkStep(1, { status: 'proposed' })
     const multi = T({
       id: 'm',
       runs: [
@@ -955,10 +987,24 @@ describe('F-16：动作计划（采纳 / 写回 / 读档）', () => {
     })
     const other = T({ id: 'o' })
     const out = updatePlan([multi, other], 'm', ['done'])
-    expect(out[0]!.runs[0]!.plan![0]!.status).toBe('done')
+    expect(out[0]!.runs[0]!.plan![0]!.status).toBe('proposed')
     expect(out[0]!.runs[1]!.plan![0]!.status).toBe('done')
     expect(out[1]).toBe(other)
     expect(out[0]).not.toBe(multi)
+  })
+
+  it('updatePlan：给了 runStartedAt 就写那一次运行；找不到那次 ⇒ 不写', () => {
+    const multi = T({
+      runs: [
+        { conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done', plan: [mkStep(1)] },
+        { conversationId: 'c1', startedAt: 3, endedAt: null, status: 'running', plan: [mkStep(1)] },
+      ],
+    })
+    const out = updatePlan([multi], 't1', ['failed'], ['版面上没有这张卡'], 1)
+    expect(out[0]!.runs[0]!.plan![0]).toMatchObject({ status: 'failed', error: '版面上没有这张卡' })
+    expect(out[0]!.runs[1]!.plan![0]!.status).toBe('proposed')
+    const list = [multi]
+    expect(updatePlan(list, 't1', ['done'], [], 99)).toBe(list)
   })
 
   it('读档：旧档没有 plan 键 → 无计划（不整条 run 作废）', () => {

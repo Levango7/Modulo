@@ -26,12 +26,20 @@
  * （`aiActions.ts`）在边界上转一道。
  */
 
-import { formatTraceArgs } from './toolTrace'
+import { formatTraceArgs, TRACE_TEXT_MAX } from './toolTrace'
 
 /** 一份计划最多几步（与"一次回复最多 5 个动作"同一量级） */
 export const PLAN_MAX_STEPS = 5
 /** 计划标题 / 步骤标题的字数上限 */
 export const PLAN_TITLE_MAX = 60
+/** 动作类型名上限（`AiAction['type']` 实际都很短；读档时防手改超长） */
+const PLAN_ACTION_MAX = 60
+
+/** 码点截断（不追加省略号：落盘字段必须真的≤上限；中文与 emoji 各算一个字） */
+const clipPlanText = (s: string, max: number): string => {
+  const chars = Array.from(s)
+  return chars.length <= max ? chars.join('') : chars.slice(0, max).join('')
+}
 
 /**
  * 一步的状态：
@@ -121,8 +129,8 @@ const STATUSES: readonly PlanStepStatus[] = ['proposed', 'done', 'failed', 'skip
 export function sanitizePlanStep(v: unknown): PlanStep | null {
   if (!isRec(v)) return null
   const n = int(v.n)
-  const title = str(v.title)
-  const actionType = str(v.actionType)
+  const title = clipPlanText(str(v.title), PLAN_TITLE_MAX)
+  const actionType = clipPlanText(str(v.actionType), PLAN_ACTION_MAX)
   const status = STATUSES.includes(v.status as PlanStepStatus) ? (v.status as PlanStepStatus) : null
   if (n === null || n < 1 || !title || !actionType || !status) return null
   const error = v.error === null || v.error === undefined ? null : str(v.error)
@@ -131,21 +139,21 @@ export function sanitizePlanStep(v: unknown): PlanStep | null {
     n,
     title,
     actionType,
-    argsText: typeof v.argsText === 'string' ? v.argsText : '',
+    argsText: clipPlanText(typeof v.argsText === 'string' ? v.argsText : '', TRACE_TEXT_MAX),
     status,
-    error,
+    error: error === null ? null : clipPlanText(error, TRACE_TEXT_MAX),
   }
 }
 
-/** 盘上的计划 → 合法步骤清单（坏步骤丢它自己；**序号重排**） */
+/** 盘上的计划 → 合法步骤清单（坏步骤丢它自己；**先本数封顶、再序号重排**） */
 export function sanitizePlan(v: unknown): PlanStep[] {
   if (!Array.isArray(v)) return []
   const out: PlanStep[] = []
   for (const e of v) {
     const one = sanitizePlanStep(e)
-    if (one) out.push({ ...one, n: out.length + 1 })
+    if (one) out.push(one)
   }
-  return capPlan(out)
+  return capPlan(out).map((s, i) => ({ ...s, n: i + 1 }))
 }
 
 /** 步数上限（留最近的） */
@@ -167,8 +175,26 @@ export function setPlanStatuses(
   return list.map((s, i) => {
     const status = statuses[i]
     if (!status) return s
-    return { ...s, status, error: status === 'failed' ? (errors[i] ?? s.error) : null }
+    const raw = status === 'failed' ? (errors[i] ?? s.error) : null
+    return { ...s, status, error: raw === null || raw === '' ? null : clipPlanText(raw, TRACE_TEXT_MAX) }
   })
+}
+
+/** 执行时间线的一步（与 `aiActions.ActStep` 同形；这里不 import 它，避免纯层反向依赖） */
+export type PlanVerdict = 'pending' | 'running' | 'ok' | 'fail' | 'skipped'
+
+/**
+ * 执行结果的一步 → 计划里的一步状态。
+ *
+ * **与 `actStepStatuses` 同源**：`ok` 才算完成，`fail` 这一条失败，`skipped` 是前面失败
+ * 所以没跑。`pending` / `running` 在执行结束后的写回里不会出现（v1 同步执行），
+ * 但类型上保留并落回 `proposed` —— 不写一个永远观察不到的状态。
+ */
+export function planStatusOf(s: PlanVerdict): PlanStepStatus {
+  if (s === 'ok') return 'done'
+  if (s === 'fail') return 'failed'
+  if (s === 'skipped') return 'skipped'
+  return 'proposed'
 }
 
 /** 计划的一眼汇总（任务页那行小字用） */

@@ -47,6 +47,7 @@ import {
   fullContentFor,
   mentionQuery,
   permNote,
+  redactTraceError,
   stripMention,
   summaryText,
   toolArgsHint,
@@ -101,11 +102,11 @@ import type { TasksApi } from '../useTasks'
 import { pickCurrentTask, taskSummary, type TaskResumeRequest, type ToolTrace } from '../tasks'
 import type { TraceDecision } from '../toolTrace'
 import {
+  planStatusOf,
   planStepDraft,
   planStepsFromDrafts,
   type PlanStep,
   type PlanStepDraft,
-  type PlanStepStatus,
 } from '../plan'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
@@ -144,6 +145,14 @@ type Turn = ChatTurn & {
   actSteps?: ActStep[]
   /** C5：这一轮所属的 task id —— `@@act` 在任务结算后仍能定位计划归属 */
   taskId?: string | null
+  /**
+   * F-16：这一轮**产生提议时所属的那一次运行**（`run.startedAt`）。
+   *
+   * 只记 task id 不够：同一会话发下一条消息会 `reopen` 追加新 run，旧提议再点「照做」
+   * 会被写进"最近一次运行"，计划/轨迹归属错位。采纳与写回都按这个坐标定位；
+   * 那次运行已被挤出账本时就不落盘（执行仍照常，用户已点头）。
+   */
+  runStartedAt?: number
   /**
    * 结构化工具事件摊成的时间线状态（P1a）。**与 `actSteps` 各存一份**：
    * 一个来自「照做」的 `RunResult`，一个来自流里的 `toolStart`/`toolEnd`，
@@ -637,10 +646,27 @@ async function streamTurn(
   if (round === 1 && origin === 'user') beginTask(text)
   /** 本轮的 task id：`done` 可能先于 `ai_chat` 响应到达，那时全局 id 已被结算清空 */
   const turnTaskId = currentTaskId
+  /**
+   * F-16：这一轮的**运行坐标**。自动续轮没有 `currentTaskId`（结算后清空），
+   * 但仍属于同一任务的那一次运行 —— 用会话反查任务，把 `startedAt` 固化在 turn 上。
+   * 之后用户再发消息（reopen 追加新 run）时，旧提议的采纳/写回仍落回这一次。
+   */
+  const turnTask =
+    (turnTaskId ? tasks?.tasks.value.find((t) => t.id === turnTaskId) : undefined) ??
+    (streamConv.value && tasks ? tasks.findByConversation(streamConv.value) : undefined)
+  const turnRunStartedAt = turnTask?.runs[turnTask.runs.length - 1]?.startedAt
   turns.value = [
     ...turns.value,
     { role: 'user', content: text, status: 'done', error: null },
-    { role: 'assistant', content: '', status: 'streaming', error: null, usedChips, taskId: turnTaskId },
+    {
+      role: 'assistant',
+      content: '',
+      status: 'streaming',
+      error: null,
+      usedChips,
+      taskId: turnTaskId ?? turnTask?.id ?? null,
+      ...(turnRunStartedAt !== undefined ? { runStartedAt: turnRunStartedAt } : {}),
+    },
   ]
   busy.value = true
   const token = bumpToken()
@@ -822,7 +848,7 @@ async function runToolPhase(
         risk: entry?.risk ?? MCP_TOOL_META.risk,
         approval: entry?.approval ?? MCP_TOOL_META.approval,
         decision: askDecision,
-        ...(r.ok || !r.error ? {} : { error: r.error }),
+        ...(r.ok || !r.error ? {} : { error: redactTraceError(r.error) }),
       }
       if (turnTaskId) tasks?.recordToolForTask(turnTaskId, trace)
       else if (convId) tasks?.recordTool(convId, trace)
@@ -1227,9 +1253,11 @@ function actsHead(t: Turn): string {
     // 只有坏行 ⇒ 那句"这一版还照做不了"；**只有工具行 ⇒ 不写标题**（工具块自带轮次标题）
     return t.badActions?.length ? '它想做点事，但这一版还照做不了：' : ''
   }
-  if (t.actionsState === 'done') return '它想这么做 —— 已照做：'
-  if (t.actionsState === 'dismissed') return '它想这么做 —— 已忽略：'
-  return '它想这么做（等你点头）：'
+  // F-16：计划的标题是模型给的"这份清单叫什么"；有就显示（否则一排步骤缺上下文）
+  const named = t.plan?.title ? `「${t.plan.title}」` : ''
+  if (t.actionsState === 'done') return `它想这么做${named} —— 已照做：`
+  if (t.actionsState === 'dismissed') return `它想这么做${named} —— 已忽略：`
+  return `它想这么做${named}（等你点头）：`
 }
 
 /**
@@ -1239,7 +1267,8 @@ function actsHead(t: Turn): string {
  */
 function runActs(i: number): void {
   const t = turns.value[i]
-  if (!t?.actions?.length || t.actionsState !== 'pending') return
+  // `busy` 门：新轮流式期间旧提议块不许点（否则执行/记账会与正在跑的 run 交叠）
+  if (!t?.actions?.length || t.actionsState !== 'pending' || busy.value) return
   /**
    * C4 reviewer C-1：`@@act` 不走 `runToolPhase`，但用户点「照做」= 整批已批准、
    * 这里就是真正的工具执行点。逐条包一层记录（首败即停的语义仍由 `runActions` 管）：
@@ -1258,7 +1287,7 @@ function runActs(i: number): void {
     turnTaskId ??
     (convId && tasks ? tasks.findByConversation(convId)?.id : undefined) ??
     currentTaskId
-  if (t.plan && planTaskId && tasks) tasks.adoptPlan(planTaskId, planStepsOf(t))
+  if (t.plan && planTaskId && tasks) tasks.adoptPlan(planTaskId, planStepsOf(t), t.runStartedAt)
   const tracedApply = (a: AiAction): string | void | undefined => {
     const from = Date.now()
     let ok = false
@@ -1268,7 +1297,8 @@ function runActs(i: number): void {
       ok = true
       return out
     } catch (err) {
-      failure = String(err)
+      // MCP 服务端错误可能带路径 / 回显凭据：与 argsHint 同一套值级脱敏后才入账
+      failure = redactTraceError(String(err))
       throw err
     } finally {
       if (tasks) {
@@ -1316,7 +1346,8 @@ function runActs(i: number): void {
     tasks.updatePlan(
       planTaskId,
       slice.map(planStatusOf),
-      slice.map((s) => (s === 'fail' ? (r.error ?? null) : null)),
+      slice.map((s) => (s === 'fail' && r.error ? redactTraceError(r.error) : null)),
+      t.runStartedAt,
     )
   }
   turns.value[i] = { ...t, actionsState: 'done', actionsNote: note, actSteps }
@@ -1338,18 +1369,12 @@ function planStepsOf(t: Turn): PlanStep[] {
   for (let k = 0; k < plan.count; k++) {
     const a = t.actions?.[plan.start + k]
     if (!a) continue
-    const title = plan.stepTitles[k] ?? ''
+    // Critical（reviewer）：模型可以省略步骤标题；落盘**绝不留空标题**
+    // （读档 sanitizePlanStep 会丢空标题，刷新后步骤就少了）。回退到动作人话。
+    const title = plan.stepTitles[k] || actionLabel(a, idLabel, instanceLabelOf)
     drafts.push(planStepDraft(a.type, title, a))
   }
   return planStepsFromDrafts(drafts)
-}
-
-/** 执行时间线的一步 → 计划里的一步状态（**同一份口径**，不另算） */
-function planStatusOf(s: ActStep): PlanStepStatus {
-  if (s === 'ok') return 'done'
-  if (s === 'fail') return 'failed'
-  if (s === 'skipped') return 'skipped'
-  return 'proposed'
 }
 
 /** 「算了」：只是把提议标掉，不写任何东西 */
