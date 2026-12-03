@@ -312,7 +312,7 @@ const threadEl = ref<HTMLElement | null>(null)
  * 也替用户把话说了（与空态引子 `pickIdea` 同一条纪律）。
  *
  * 取走即清空：草稿只该生效一次；否则下次开坞又冒出来，用户还得手动删。
- * 不用 `immediate` 的「清空」逻辑 —— 空串本来就不做事。
+ * `immediate` 是为了覆盖「切页后新坞才挂上」：交接在挂载前就写好了，等不到下一次变化。
  */
 const taskResume = inject<Ref<TaskResumeRequest | null> | null>('taskResume', null)
 /** 本次草稿要接回的任务（只在「没有会话 id」的首轮失败任务上用到，见 beginTask） */

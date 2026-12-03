@@ -794,6 +794,9 @@ describe('C9：长任务恢复（resumePrompt）', () => {
     expect(canResume(T({ status: 'failed' }))).toBe(true)
     expect(canResume(T({ status: 'done' }))).toBe(false)
     expect(canResume(T({ status: 'running' }))).toBe(false)
+    // 节点权威的任务不归前端续跑
+    expect(canResume(T({ status: 'cancelled', owner: 'node-a' }))).toBe(false)
+    expect(canResume(T({ status: 'failed', externalRunId: 'run-1' }))).toBe(false)
   })
 
   it('无计划：带回目标一句话，不改任务状态', () => {
@@ -806,6 +809,13 @@ describe('C9：长任务恢复（resumePrompt）', () => {
     expect(resumePrompt(T({ goal: '  第一行\n第二行\t第三  ' }))).toBe(
       '继续完成这个任务：第一行 第二行 第三',
     )
+  })
+
+  it('计划标题里的换行也折成单行（模型提议的标题不能把草稿拆开）', () => {
+    const plan = [{ id: 's1', title: '排\n日程\t表 ', status: 'doing' as const }]
+    const text = resumePrompt(T({ plan }))
+    expect(text).toBe('继续完成这个任务：整理今天的待办；计划 0/1 步已完成，下一步：排 日程 表')
+    expect(text.includes('\n')).toBe(false)
   })
 
   it('有计划：报已完成数，下一步优先取 doing，其次第一条未完成', () => {

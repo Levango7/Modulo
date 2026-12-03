@@ -107,7 +107,9 @@ async function resume(t: Task): Promise<void> {
     try {
       await sessions.load(t.conversationId)
     } catch {
-      // 会话已被删除：草稿已经带过去了，用户仍可在一个新会话里继续（错误由坞渲染）。
+      // 会话已被删除：**必须归零**，否则坞会停在上一段会话里 —— 用户点了「继续 A」，
+      // 发出去却挂到 B 上。归零后由 resumeTaskId 接回 A，并在发送时建新 conv。
+      sessions.startNew()
     }
   } else {
     sessions.startNew()

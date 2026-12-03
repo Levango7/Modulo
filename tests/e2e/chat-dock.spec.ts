@@ -2473,4 +2473,70 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(led[0]!.runs).toHaveLength(2)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
+
+  /**
+   * C9 的正常形态：已停止任务**有会话 id** —— 点「继续」应当打开那次会话（气泡恢复），
+   * 草稿仍在，任务仍是已停止（没点发送就不 reopen）。
+   */
+  it('C9 长任务恢复：有会话的任务打开原会话，草稿停在输入框', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        history: [
+          {
+            id: 'conv-old',
+            title: '整理旅行清单',
+            updatedAt: Math.floor(Date.now() / 1000),
+            messages: [
+              { role: 'user', content: '上次问: 帮我整理旅行清单', ts: 1 },
+              { role: 'assistant', content: '上次答: 好的', ts: 1 },
+            ],
+          },
+        ],
+      },
+      errs,
+    )
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'modulo.__stubdoc.modulo.tasks.v1',
+        JSON.stringify({
+          schemaVersion: 1,
+          tasks: [
+            {
+              id: 't-resume-conv',
+              goal: '整理旅行清单',
+              createdAt: 1,
+              updatedAt: 2,
+              status: 'cancelled',
+              conversationId: 'conv-old',
+              runs: [
+                {
+                  conversationId: 'conv-old',
+                  startedAt: 1,
+                  endedAt: 2,
+                  status: 'cancelled',
+                },
+              ],
+            },
+          ],
+        }),
+      )
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-resume="t-resume-conv"]', { timeout: 15000 })
+    await click(page, '[data-task-resume="t-resume-conv"]')
+    await page.waitForSelector('[data-chat-input]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="user"]')?.textContent?.includes('上次问') === true,
+      { timeout: 15000 },
+    )
+    const draft = await page.evaluate(
+      () => (document.querySelector('[data-chat-input]') as HTMLTextAreaElement).value,
+    )
+    expect(draft).toBe('继续完成这个任务：整理旅行清单')
+    expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(0)
+    expect((await taskLedger(page))[0]!.status).toBe('cancelled')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
 })

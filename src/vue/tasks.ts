@@ -197,6 +197,8 @@ export interface TaskResumeRequest {
 
 /** C9：只有被中断的任务才提供「继续」—— 完成的没有下一程，运行中的已经有输入框 */
 export function canResume(task: Task): boolean {
+  // 节点权威的任务（owner / externalRunId）状态不归前端解释，也不该由前端续跑。
+  if (task.owner || task.externalRunId) return false
   return task.status === 'failed' || task.status === 'cancelled'
 }
 
@@ -214,8 +216,11 @@ export function resumePrompt(task: Task): string {
   const steps = task.plan ?? []
   const left = steps.filter((s) => s.status !== 'done')
   const next = left.find((s) => s.status === 'doing') ?? left[0]
+  // 计划标题来自模型提议；读档只做了 trim 与码点截断 —— 这里再折一次单行，
+  // 否则带换行的标题会把「一句话草稿」拆成多行。
+  const nextTitle = next?.title.replace(/\s+/g, ' ').trim() ?? ''
   const tail = steps.length
-    ? `；计划 ${steps.length - left.length}/${steps.length} 步已完成${next ? `，下一步：${next.title}` : ''}`
+    ? `；计划 ${steps.length - left.length}/${steps.length} 步已完成${nextTitle ? `，下一步：${nextTitle}` : ''}`
     : ''
   const text = `继续完成这个任务：${goal}${tail}`
   const chars = Array.from(text)
