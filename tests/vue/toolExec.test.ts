@@ -221,6 +221,7 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     const r = await runner.runStep(step('todo_add'), ask)
     expect(r).toMatchObject({ id: 'c1', name: 'todo_add', ok: true, error: null })
     expect(r.result).toContain('已加：买牛奶')
+    expect(r.action).toEqual({ type: 'todo.add', text: '买牛奶' })
     expect(applied).toHaveLength(1)
     expect(applied[0]).toMatchObject({ type: 'todo.add', text: '买牛奶' })
     // 写工具：先问一次；判定与执行用的是同一条路由（每步只取一次 route）
@@ -243,6 +244,7 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     expect(applied).toHaveLength(0)
     expect(r).toMatchObject({ ok: false, result: null, truncated: false })
     expect(r.error).toBe(TOOL_DENY_TEXT)
+    expect(r.action, '拒绝不产生动作 / 产物').toBeUndefined()
   })
 
   it('MCP 拒绝：连 IPC 都不发（不是"发了再取消"）', async () => {
@@ -315,6 +317,7 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     const r = await runner.runStep(step('echo', args), ask)
     expect(r).toMatchObject({ ok: true, error: null, truncated: false })
     expect(r.result).toContain('回声：你好')
+    expect(r.action, 'MCP 工具不产生本地动作 / 产物').toBeUndefined()
     expect(seen).toEqual({ text: '在途调用' })
     // 快照与入参不是同一个对象（模型对象后续怎么变都不影响已发出的这次调用）
     expect(seen).not.toBe(args)

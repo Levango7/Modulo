@@ -249,6 +249,11 @@ function clipArtifact(s: string, max: number): string {
   return chars.length <= max ? chars.join('') : chars.slice(0, max).join('')
 }
 
+/** 产物标签的一行归一：换行 / 制表折成空格，中文冒号两侧不收多余空白 */
+function artifactOneLine(s: string): string {
+  return s.replace(/\s+/g, ' ').replace(/\s*：\s*/g, '：').trim()
+}
+
 /** 读档 / 写盘共用的产物清洗：坏条目丢弃、上限、id 按顺序生成 */
 function cleanArtifacts(v: unknown): TaskArtifact[] | undefined {
   if (!Array.isArray(v)) return undefined
@@ -256,7 +261,7 @@ function cleanArtifacts(v: unknown): TaskArtifact[] | undefined {
   for (const x of v.slice(-TASK_ARTIFACTS_MAX)) {
     if (!isRec(x) || typeof x.kind !== 'string' || typeof x.label !== 'string') continue
     const kind = clipArtifact(x.kind, TASK_ARTIFACT_KIND_MAX)
-    const label = clipArtifact(x.label, TASK_ARTIFACT_LABEL_MAX)
+    const label = clipArtifact(artifactOneLine(x.label), TASK_ARTIFACT_LABEL_MAX)
     const at = num(x.at)
     if (!kind || !label || at === null) continue
     out.push({ id: `a${out.length + 1}`, kind, label, at })
@@ -317,12 +322,12 @@ export function appendTaskArtifact(
   at: number,
 ): readonly Task[] {
   if (!taskId) return tasks
-  const one = cleanArtifacts([{ ...artifact, at }])?.[0]
-  if (!one) return tasks
   const idx = tasks.findIndex((t) => t.id === taskId)
   if (idx < 0) return tasks
   const task = tasks[idx]!
-  const artifacts = [...(task.artifacts ?? []), one].slice(-TASK_ARTIFACTS_MAX)
+  // 整表重新清洗：id 按最终顺序重排（C7.1 修掉每次追加都拿到 a1 的重复 id），同时封顶
+  const artifacts = cleanArtifacts([...(task.artifacts ?? []), { ...artifact, at }])
+  if (!artifacts) return tasks
   return tasks.map((t, i) => (i === idx ? { ...t, artifacts, updatedAt: at } : t))
 }
 

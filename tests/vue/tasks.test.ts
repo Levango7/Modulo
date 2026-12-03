@@ -691,6 +691,12 @@ describe('C7：任务产物账本（artifacts）', () => {
     ])
     expect(next[0]!.updatedAt).toBe(5)
     expect(next[1]).toBe(b)
+    // C7.1：追加第二条时 id 必须重排成 a2，不能又是 a1
+    const twice = appendTaskArtifact(next, 'a', { kind: 'memory.add', label: '记忆：喜欢深色' }, 6)
+    expect(twice[0]!.artifacts).toEqual([
+      { id: 'a1', kind: 'todo.add', label: '待办：买牛奶', at: 5 },
+      { id: 'a2', kind: 'memory.add', label: '记忆：喜欢深色', at: 6 },
+    ])
   })
 
   it('找不到任务 / 空标签 ⇒ 同一引用', () => {
@@ -728,7 +734,8 @@ describe('C7：任务产物账本（artifacts）', () => {
             { kind: '', label: 'bad', at: 3 },
             { kind: 'x', label: ' ', at: 4 },
             'bad',
-            { kind: 'memory.add', label: '长'.repeat(200), at: 5 },
+            { kind: 'todo.add', label: '待办： 买 \n 牛奶', at: 5 },
+            { kind: 'memory.add', label: '长'.repeat(200), at: 6 },
           ],
         },
         {
@@ -745,8 +752,35 @@ describe('C7：任务产物账本（artifacts）', () => {
     const [a, b] = parseTasksDoc(raw)
     expect(a!.artifacts).toEqual([
       { id: 'a1', kind: 'todo.add', label: '待办：x', at: 2 },
-      { id: 'a2', kind: 'memory.add', label: '长'.repeat(120), at: 5 },
+      { id: 'a2', kind: 'todo.add', label: '待办：买 牛奶', at: 5 },
+      { id: 'a3', kind: 'memory.add', label: '长'.repeat(120), at: 6 },
     ])
     expect(b!.artifacts).toBeUndefined()
+  })
+
+  it('读档：超过 30 条只保留最近 30 条且 id 从 a1 重排', () => {
+    const raw = JSON.stringify({
+      tasks: [
+        {
+          id: 'a',
+          goal: '目标',
+          createdAt: 1,
+          updatedAt: 1,
+          status: 'done',
+          conversationId: null,
+          runs: [],
+          artifacts: Array.from({ length: 35 }, (_, i) => ({
+            kind: 'todo.add',
+            label: `产物 ${i}`,
+            at: i,
+          })),
+        },
+      ],
+    })
+    const artifacts = parseTasksDoc(raw)[0]!.artifacts ?? []
+    expect(artifacts).toHaveLength(TASK_ARTIFACTS_MAX)
+    expect(artifacts[0]!.id).toBe('a1')
+    expect(artifacts[0]!.label).toBe('产物 5')
+    expect(artifacts.at(-1)!.id).toBe(`a${TASK_ARTIFACTS_MAX}`)
   })
 })
