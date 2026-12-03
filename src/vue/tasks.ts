@@ -19,6 +19,10 @@
  * 将来任务权威在节点时靠它们做双向同步，避免「界面说跑着、节点说没跑」。
  */
 
+import { sanitizePlan, setPlanStatuses, type PlanStep, type PlanStepStatus } from './plan'
+import type { TraceDecision } from './toolTrace'
+import type { ToolApproval, ToolRisk, ToolSource } from './toolRegistry'
+
 export const TASKS_DOC_KEY = 'modulo.tasks.v1'
 /** 账本上限：超了按 `updatedAt` 丢最旧的（任务不是日志，留太多只是噪音） */
 export const TASKS_MAX = 50
@@ -93,6 +97,17 @@ export interface ToolTrace {
   ok: boolean
   /** 纯执行耗时（毫秒；等待用户确认的时间已扣除） */
   ms: number
+  /**
+   * C4.1 富字段（全部可选；旧档 `{name,argsHint,ok,ms}` 原样兼容）：
+   * 来源 / 风险 / 审批策略 / 实际审批结果 / 失败原因。
+   */
+  source?: ToolSource
+  risk?: ToolRisk
+  approval?: ToolApproval
+  /** 这一步实际走了哪条审批结果（自动 / 用户允许 / 用户拒绝） */
+  decision?: TraceDecision
+  /** 失败原因摘要（成功时缺省；与 argsHint 同一截断口径） */
+  error?: string
 }
 
 export interface TaskRun {
@@ -102,6 +117,8 @@ export interface TaskRun {
   status: TaskStatus
   /** C4：这次运行里执行过的工具轨迹（可选；旧档没有字段 = 空，逐字兼容） */
   tools?: ToolTrace[]
+  /** F-16：这次运行里被采纳的动作计划（可选；旧档没有字段 = 无计划） */
+  plan?: PlanStep[]
 }
 
 export interface Task {
@@ -263,19 +280,41 @@ const clipTrace = (s: string, max: number): string => {
   return Array.from(s.slice(0, max * 4)).slice(0, max).join('')
 }
 
-/** 工具轨迹清洗：坏条目丢弃；名 / 摘要截断；ms 只认非负有限数 */
+/** 落在清单里就返回它，不在就 undefined（枚举字段不许猜；C4.1 富字段用） */
+const oneOf = <T extends string>(v: unknown, allowed: readonly T[]): T | undefined =>
+  allowed.includes(v as T) ? (v as T) : undefined
+
+const TRACE_SOURCES: readonly ToolSource[] = ['builtin', 'mcp']
+const TRACE_RISKS: readonly ToolRisk[] = ['read', 'write', 'unknown']
+const TRACE_APPROVALS: readonly ToolApproval[] = ['auto', 'always']
+const TRACE_DECISIONS: readonly TraceDecision[] = ['auto', 'allowed', 'denied']
+
+/** 工具轨迹清洗：坏条目丢弃；名 / 摘要截断；ms 只认非负有限数；富字段错了就省掉那一个 */
 function cleanToolTrace(v: unknown): ToolTrace | null {
   if (!isRec(v)) return null
   if (typeof v.name !== 'string' || !v.name.trim()) return null
   if (typeof v.ok !== 'boolean') return null
   const ms = num(v.ms)
   if (ms === null) return null
-  return {
+  const trace: ToolTrace = {
     name: clipTrace(v.name.trim(), TOOL_TRACE_NAME_MAX),
     argsHint: typeof v.argsHint === 'string' ? clipTrace(v.argsHint, TOOL_TRACE_HINT_MAX) : '',
     ok: v.ok,
     ms: Math.round(ms),
   }
+  // C4.1 富字段：**旧档没有这些键 = 原样通过**（不是坏条目）。形状不对就省掉那一个。
+  const source = oneOf(v.source, TRACE_SOURCES)
+  if (source) trace.source = source
+  const risk = oneOf(v.risk, TRACE_RISKS)
+  if (risk) trace.risk = risk
+  const approval = oneOf(v.approval, TRACE_APPROVALS)
+  if (approval) trace.approval = approval
+  const decision = oneOf(v.decision, TRACE_DECISIONS)
+  if (decision) trace.decision = decision
+  if (typeof v.error === 'string' && v.error.trim()) {
+    trace.error = clipTrace(v.error.trim(), TOOL_TRACE_HINT_MAX)
+  }
+  return trace
 }
 
 function cleanRun(v: unknown): TaskRun | null {
@@ -292,12 +331,15 @@ function cleanRun(v: unknown): TaskRun | null {
     const one = cleanToolTrace(x)
     if (one) tools.push(one)
   }
+  // F-16：坏步骤丢它自己、序号重排；旧档没有 plan 键 = 无计划（不是坏 run）
+  const plan = sanitizePlan(v.plan)
   return {
     conversationId: conv,
     startedAt,
     endedAt,
     status,
     ...(tools.length ? { tools: tools.slice(-TASK_RUN_TOOLS_MAX) } : {}),
+    ...(plan.length ? { plan } : {}),
   }
 }
 
@@ -602,6 +644,79 @@ export function appendToolTraceToTask(
   const tools = [...(run.tools ?? []), one].slice(-TASK_RUN_TOOLS_MAX)
   const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, tools } : r))
   return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
+}
+
+/**
+ * 计划应当落到哪一次运行：给了 `runStartedAt` 就**只认那一次**（提议产生时的运行），
+ * 找不到 = -1（调用方原样返回，不退回最近一次 —— 那会把旧提案写进别人的 run）。
+ * 不给则沿用旧口径：最近一次运行。
+ */
+function targetRunIndex(task: Task, runStartedAt?: number): number {
+  if (runStartedAt === undefined) return task.runs.length - 1
+  for (let i = task.runs.length - 1; i >= 0; i--) {
+    if (task.runs[i]!.startedAt === runStartedAt) return i
+  }
+  return -1
+}
+
+/**
+ * **采纳一份动作计划**（F-16）：落到这条任务的**那一次运行**上。
+ *
+ * 时机：**用户点「照做」的那一刻**（在执行之前）—— 那正是"用户批准了这份计划"的时刻。
+ * 先落盘再执行，执行途中崩了也留得下这条计划（它记录的是"用户批准过什么"，
+ * 不是"跑成了什么"，后者由执行链负责）。
+ *
+ * **写入前过 `sanitizePlan`**（长度上限 / 坏步丢弃 / 序号重排）：调用方给的是已校验的
+ * 动作，但落盘边界仍按不可信输入对待 —— 防御性清洗不能只在读档做一遍。
+ * 没给标题的步骤用动作类型兜底，**绝不落空标题**（读档会丢空标题，刷新后步骤就少了）。
+ *
+ * **不动 `updatedAt`**：与执行链同一口径 —— 过程记录不顶掉任务列表的排序。
+ * 找不到任务 / 运行 / 空计划 ⇒ 原样返回同一引用（调用方据此跳过落盘）。
+ */
+export function adoptPlan(
+  tasks: readonly Task[],
+  id: string,
+  steps: readonly PlanStep[],
+  runStartedAt?: number,
+): readonly Task[] {
+  if (!id || !steps.length) return tasks
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = targetRunIndex(task, runStartedAt)
+  if (runIdx < 0) return tasks
+  const plan = sanitizePlan(steps.map((s) => (s.title.trim() ? s : { ...s, title: s.actionType })))
+  if (!plan.length) return tasks
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, plan } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs } : t))
+}
+
+/**
+ * **把执行结果写回计划**（F-16）：逐步状态由**同一份执行结果**算出来，不另算一遍
+ * （与 `actStepStatuses` 同一口径 —— 两处各算一遍迟早有一处改漏）。
+ *
+ * 状态与步骤**按序对应**（第 i 个状态给第 i 步）；对不上的部分**不猜、不补**。
+ * `runStartedAt` 口径与 `adoptPlan` 相同：**只写提议所属的那一次运行**。
+ * 找不到任务 / 运行 / 计划为空 ⇒ 原样返回同一引用。
+ */
+export function updatePlan(
+  tasks: readonly Task[],
+  id: string,
+  statuses: readonly PlanStepStatus[],
+  errors: readonly (string | null)[] = [],
+  runStartedAt?: number,
+): readonly Task[] {
+  if (!id || !statuses.length) return tasks
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = targetRunIndex(task, runStartedAt)
+  if (runIdx < 0) return tasks
+  const run = task.runs[runIdx]!
+  if (!run.plan?.length) return tasks
+  const plan = setPlanStatuses(run.plan, statuses, errors)
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, plan } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs } : t))
 }
 
 export function removeTask(tasks: readonly Task[], id: string): Task[] {

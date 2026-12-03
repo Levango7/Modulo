@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createTasks } from '../../src/vue/useTasks'
 import { memoryStorage } from '../../src/vue/store'
 import { TASKS_DOC_KEY, TASKS_MAX } from '../../src/vue/tasks'
+import type { PlanStep } from '../../src/vue/plan'
 
 /**
  * 任务账本的存储胶水（C3，2026-11-30）：构造时读档、每次变更落盘。
@@ -268,5 +269,73 @@ describe('C7：recordArtifact 落盘', () => {
     expect(storage.get(TASKS_DOC_KEY)).toBe(before)
     a.recordArtifact(t.id, { kind: 'todo.add', label: ' ' })
     expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})
+
+const STEP = (n: number): PlanStep => ({
+  n,
+  title: `第 ${n} 步`,
+  actionType: 'ledger.add',
+  argsText: '{"cents":1234}',
+  status: 'proposed',
+  error: null,
+})
+
+/**
+ * 动作计划的落盘胶水（F-16）：采纳 → 落盘 → 逐步写回。
+ *
+ * 与执行链同款纪律：**没有目标任务就一个字节都不写**。
+ */
+describe('F-16：adoptPlan / updatePlan', () => {
+  it('采纳 → 盘上有 → 重开读得到', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    const t = api.start('整理三月账')
+    api.adoptPlan(t.id, [STEP(1), STEP(2)])
+    const doc = JSON.parse(storage.get(TASKS_DOC_KEY) ?? '{}')
+    expect(doc.tasks[0].runs[0].plan).toHaveLength(2)
+    const reopened = createTasks(storage, at(100))
+    expect(reopened.tasks.value[0]!.runs[0]!.plan!.map((s) => s.title)).toEqual(['第 1 步', '第 2 步'])
+  })
+
+  it('写回状态：盘上跟着变（成功 / 失败带原因）', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    const t = api.start('整理三月账')
+    api.adoptPlan(t.id, [STEP(1), STEP(2)])
+    api.updatePlan(t.id, ['done', 'failed'], [null, '版面上没有这张卡'])
+    const doc = JSON.parse(storage.get(TASKS_DOC_KEY) ?? '{}')
+    expect(doc.tasks[0].runs[0].plan[0]).toMatchObject({ status: 'done' })
+    expect(doc.tasks[0].runs[0].plan[1]).toMatchObject({ status: 'failed', error: '版面上没有这张卡' })
+  })
+
+  it('目标任务不在 → **一个字节都不写**', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    api.start('唯一那条')
+    const before = storage.get(TASKS_DOC_KEY)
+    api.adoptPlan('nope', [STEP(1)])
+    api.updatePlan('nope', ['done'])
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+
+  it('updatePlan 不带错误列表时也落盘（默认空表）', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    const t = api.start('整理三月账')
+    api.adoptPlan(t.id, [STEP(1)])
+    api.updatePlan(t.id, ['done'])
+    const doc = JSON.parse(storage.get(TASKS_DOC_KEY) ?? '{}')
+    expect(doc.tasks[0].runs[0].plan[0]).toMatchObject({ status: 'done', error: null })
+  })
+
+  it('删掉任务 → 计划跟着没（不留孤儿）', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    const t = api.start('待删的')
+    api.adoptPlan(t.id, [STEP(1)])
+    api.remove(t.id)
+    const doc = JSON.parse(storage.get(TASKS_DOC_KEY) ?? '{}')
+    expect(doc.tasks).toHaveLength(0)
   })
 })

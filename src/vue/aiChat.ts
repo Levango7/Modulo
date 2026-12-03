@@ -31,7 +31,7 @@ import type {
   Todo,
 } from './cardDataTypes'
 import { TOOL_ENTRIES } from './toolRegistry'
-import { actionPrompt, stripActionLines, type ActStep, type AiAction } from './aiActions'
+import { actionPrompt, stripActionLines, type ActStep, type AiAction, type PlanRange } from './aiActions'
 import { TASK_STEP_STATUS_LABEL } from './tasks'
 import { memoryBlock, type MemoryEntry } from './aiMemory'
 import { countdownOf, elapsedOf, habitOf, ledgerEntriesOf, matrixOf, notesOf, stickyOf, todosOf } from './instanceData'
@@ -67,6 +67,12 @@ export interface ChatTurn {
   actions?: AiAction[]
   /** 看不懂 / 不合法 / 超量的动作行（人话说明，界面必须显示，不许静默丢） */
   badActions?: string[]
+  /**
+   * F-16：这一轮里的**动作计划**。步骤已经内联在 `actions` 里（按文本顺序），
+   * 这里只记"哪一段是计划" —— 时间线据此显示「计划 1/3 · …」，任务页据此
+   * 把计划与执行链一一对上。
+   */
+  plan?: PlanRange
   /** 提议状态：等点头 / 已照做 / 已忽略 */
   actionsState?: 'pending' | 'done' | 'dismissed'
   /** 「已照做」那行的说明（含"做了一半"的实况） */
@@ -488,6 +494,16 @@ function redactArgValue(value: string): string {
   const windowed = value.length > ARG_VALUE_WINDOW ? value.slice(0, ARG_VALUE_WINDOW) : value
   const redacted = SECRET_VALUE_RULES.reduce((text, [pattern, repl]) => text.replace(pattern, repl), windowed)
   return redacted.length > ARG_VALUE_MAX ? `${redacted.slice(0, ARG_VALUE_MAX)}…` : redacted
+}
+
+/**
+ * C4.1：失败原因的落盘口径 —— 与参数摘要共用同一套值级脱敏。
+ *
+ * 工具失败原因不只来自本机写入口（人话）：MCP 服务端 `isError` 的正文会原样回来，
+ * 里面可能有绝对路径或回显的凭据片段。账本只承担"为什么失败"的审计，不承担全文留档。
+ */
+export function redactTraceError(s: string): string {
+  return redactArgValue(s)
 }
 
 /**

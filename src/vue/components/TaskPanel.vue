@@ -26,7 +26,10 @@ import {
   resumePrompt,
   runDuration,
   runListLabel,
+  type TaskRun,
+  type ToolTrace,
 } from '../tasks'
+import { PLAN_STATUS_LABEL, planSummary, type PlanStep } from '../plan'
 import { isDesktop } from '../useShell'
 
 const api = inject<TasksApi | null>('tasks', null)
@@ -69,6 +72,49 @@ function lastTools(t: Task): string {
   const ok = run.tools.filter((x) => x.ok).length
   const names = [...new Set(run.tools.map((x) => x.name))].slice(0, 4).join('、')
   return `最近一次运行：工具 ${run.tools.length} 次（成功 ${ok}）· ${names}`
+}
+
+/** F-16：这次运行的动作计划（旧档没有 = 空） */
+function runPlan(run: TaskRun): PlanStep[] {
+  return run.plan ?? []
+}
+
+/** 计划的一眼汇总 */
+function planSum(steps: PlanStep[]): ReturnType<typeof planSummary> {
+  return planSummary(steps)
+}
+
+/** 执行链的一眼汇总（C4.1：拒绝也单独计数 —— 那不是失败，是用户拦下了） */
+function traceNote(tools: readonly ToolTrace[] | undefined): string {
+  if (!tools?.length) return ''
+  const failed = tools.filter((x) => !x.ok).length
+  const denied = tools.filter((x) => x.decision === 'denied').length
+  return `成功 ${tools.length - failed} · 失败 ${failed}${denied ? ` · 拒绝 ${denied}` : ''}`
+}
+
+function sourceText(s: ToolTrace['source']): string {
+  if (s === 'builtin') return '内置'
+  if (s === 'mcp') return 'MCP'
+  return ''
+}
+
+function riskText(r: ToolTrace['risk']): string {
+  if (r === 'read') return '读'
+  if (r === 'write') return '写'
+  return ''
+}
+
+function decisionText(d: ToolTrace['decision']): string {
+  if (d === 'auto') return '自动'
+  if (d === 'allowed') return '已允许'
+  if (d === 'denied') return '被拒绝'
+  return ''
+}
+
+/** 一行元信息：来源 · 风险 · 审批结果 · 耗时（缺的字段不占位） */
+function traceMeta(x: ToolTrace): string {
+  const bits = [sourceText(x.source), riskText(x.risk), decisionText(x.decision)].filter(Boolean)
+  return [...bits, `${x.ms} ms`].join(' · ')
 }
 
 /**
@@ -216,6 +262,51 @@ async function resume(t: Task): Promise<void> {
                 <span>{{ runDuration(r) }}</span>
               </div>
               <p class="tp-run-tools" :data-run-tools="t.id + ':' + i">{{ formatRunTools(r.tools) }}</p>
+              <!-- F-16：这次运行的动作计划（采纳后逐条写回状态；与执行链同一次运行） -->
+              <details v-if="runPlan(r).length" class="tp-run-plan" :data-run-plan="t.id + ':' + i">
+                <summary>
+                  动作计划 · {{ runPlan(r).length }} 步
+                  <span class="tsum">
+                    {{ planSum(runPlan(r)).done }} 完成 /
+                    {{ planSum(runPlan(r)).failed }} 失败
+                  </span>
+                </summary>
+                <ol class="tp-run-plan-steps">
+                  <li
+                    v-for="s in runPlan(r)"
+                    :key="s.n"
+                    data-plan-step
+                    :data-plan-n="s.n"
+                    :data-plan-status="s.status"
+                  >
+                    <span class="pn">{{ s.n }}</span>
+                    <span class="pt">{{ s.title }}</span>
+                    <span class="ps">{{ PLAN_STATUS_LABEL[s.status] }}</span>
+                    <span v-if="s.error" class="perr">{{ s.error }}</span>
+                  </li>
+                </ol>
+              </details>
+              <!-- C4.1：执行链逐条（工具 / 风险 / 审批结果 / 耗时 / 参数摘要） -->
+              <details v-if="r.tools?.length" class="tp-run-trace" :data-run-trace="t.id + ':' + i">
+                <summary>
+                  执行链 · {{ r.tools.length }} 条
+                  <span class="tsum">{{ traceNote(r.tools) }}</span>
+                </summary>
+                <ol class="tp-run-trace-list">
+                  <li
+                    v-for="(x, j) in r.tools"
+                    :key="j"
+                    :data-trace-ok="x.ok"
+                    :data-trace-decision="x.decision ?? ''"
+                  >
+                    <span class="tok">{{ x.ok ? '✓' : '✗' }}</span>
+                    <span class="tname">{{ x.name }}</span>
+                    <span class="tmeta">{{ traceMeta(x) }}</span>
+                    <span v-if="x.argsHint" class="targs">{{ x.argsHint }}</span>
+                    <span v-if="x.error" class="terr">{{ x.error }}</span>
+                  </li>
+                </ol>
+              </details>
               <button
                 v-if="r.conversationId"
                 class="link"
@@ -420,6 +511,90 @@ async function resume(t: Task): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+/* F-16：这次运行的动作计划（默认收起；步骤 = 序号 + 人话 + 落点） */
+.tp-run-plan,
+.tp-run-trace {
+  margin: 3px 0 0;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.tp-run-plan summary,
+.tp-run-trace summary {
+  cursor: pointer;
+  list-style: none;
+}
+.tp-run-plan summary::-webkit-details-marker,
+.tp-run-trace summary::-webkit-details-marker {
+  display: none;
+}
+.tp-run-plan summary::before,
+.tp-run-trace summary::before {
+  content: '▸ ';
+}
+.tp-run-plan[open] summary::before,
+.tp-run-trace[open] summary::before {
+  content: '▾ ';
+}
+.tsum {
+  margin-left: 4px;
+}
+.tp-run-plan-steps,
+.tp-run-trace-list {
+  list-style: none;
+  margin: 4px 0 2px;
+  padding: 0 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-left: 1px solid var(--border-soft);
+}
+.tp-run-plan-steps li,
+.tp-run-trace-list li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pn {
+  min-width: 12px;
+  font-size: 10px;
+  color: var(--text-3);
+}
+.pt {
+  color: var(--text-1);
+  font-size: 11px;
+}
+.ps {
+  font-size: 10px;
+  color: var(--text-3);
+}
+.ps[data-plan-status='failed'],
+.tp-run-plan-steps li[data-plan-status='failed'] .ps,
+.perr {
+  color: var(--c-red);
+}
+.ps[data-plan-status='done'],
+.tp-run-plan-steps li[data-plan-status='done'] .ps {
+  color: var(--c-green);
+}
+.tok {
+  font-size: 10px;
+}
+.tname {
+  color: var(--text-1);
+}
+.tmeta {
+  color: var(--text-3);
+}
+.targs,
+.terr {
+  flex: 1 1 100%;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+.terr {
+  color: var(--c-red);
 }
 .tp-run-list li {
   border-left: 2px solid var(--line);

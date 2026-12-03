@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  adoptPlan,
   appendTaskArtifact,
   appendToolTrace,
   appendToolTraceToTask,
@@ -20,6 +23,7 @@ import {
   settleStaleTask,
   settleTask,
   startRun,
+  updatePlan,
   TASK_GOAL_MAX,
   TASK_ARTIFACTS_MAX,
   TASK_RESUME_MAX,
@@ -31,6 +35,7 @@ import {
   taskSummary,
   type Task,
 } from '../../src/vue/tasks'
+import type { PlanStep } from '../../src/vue/plan'
 
 /**
  * 任务账本纯层（C3，2026-11-30）。
@@ -496,7 +501,7 @@ describe('C4：工具轨迹（toolTrace）', () => {
     expect(mnext[0]!.runs[1]!.tools).toHaveLength(1)
   })
 
-  it('额外字段（结果正文）不会随轨迹落账：只保留 name / argsHint / ok / ms', () => {
+  it('结果正文不会随轨迹落账；失败原因（C4.1）留摘要', () => {
     const t = T({ conversationId: 'c1', runs: [run('c1')] })
     const next = appendToolTrace(
       [t],
@@ -506,7 +511,8 @@ describe('C4：工具轨迹（toolTrace）', () => {
       >[2],
       2,
     )
-    expect(next[0]!.runs[0]!.tools).toEqual([{ name: 'todo_add', argsHint: 'text: x', ok: true, ms: 3 }])
+    // `result`（结果正文）仍然不落账；`error` 是 C4.1 的失败原因摘要，会留下
+    expect(next[0]!.runs[0]!.tools).toEqual([{ name: 'todo_add', argsHint: 'text: x', ok: true, ms: 3, error: 'stack' }])
   })
 
   it('读档：超长名 / 摘要先截断，保存到盘上的仍是 64 / 80，且扫描只覆盖尾部窗口', () => {
@@ -689,6 +695,13 @@ describe('C6：运行耗时（runDuration）', () => {
     expect(next[0]!.runs[0]!.endedAt).toBe(2)
     const own = T({ id: 'b', status: 'running', owner: 'node-1' })
     expect(settleStaleTask([own], 'b', 9)[0]).toBe(own)
+    // 多次运行：只收最后一次；更早那次即使写着 running 也不动（它不是"当前那一轮"）
+    const earlierRunning = { conversationId: 'c1', startedAt: 1, endedAt: null, status: 'running' as const }
+    const lastRunning = { conversationId: 'c2', startedAt: 3, endedAt: null, status: 'running' as const }
+    const multi = T({ id: 'c', status: 'running', runs: [earlierRunning, lastRunning] })
+    const mnext = settleStaleTask([multi], 'c', 9)
+    expect(mnext[0]!.runs[0]).toBe(earlierRunning)
+    expect(mnext[0]!.runs[1]!.status).toBe('cancelled')
   })
 })
 
@@ -796,6 +809,258 @@ describe('C7：任务产物账本（artifacts）', () => {
   })
 })
 
+/**
+ * C4.1：轨迹富字段（来源 / 风险 / 审批策略 / 实际审批结果 / 失败原因）。
+ *
+ * 两条主线：
+ * 1. **旧档逐字兼容**：`{name,argsHint,ok,ms}` 原样可读（不因缺富字段丢记录）；
+ * 2. **富字段错了只省那一个**：枚举不认识 / 类型不对 → 省掉该字段，记录照留。
+ */
+describe('C4.1：轨迹富字段（向后兼容旧档）', () => {
+  const withConv = (): Task =>
+    T({ conversationId: 'c1', runs: [{ conversationId: 'c1', startedAt: 1, endedAt: null, status: 'running' }] })
+
+  it('富字段跟着落盘、读档原样回来', () => {
+    const rich = {
+      name: 'todo_add',
+      argsHint: '{"text":"买牛奶"}',
+      ok: false,
+      ms: 12,
+      source: 'builtin' as const,
+      risk: 'write' as const,
+      approval: 'always' as const,
+      decision: 'denied' as const,
+      error: '用户拒绝了这次工具调用',
+    }
+    const next = appendToolTrace([withConv()], 'c1', rich, 5)
+    const back = parseTasksDoc(serializeTasks(next))[0]!.runs[0]!.tools![0]!
+    expect(back).toEqual(rich)
+  })
+
+  it('旧档四字段原样可读：不凭空长出富字段（不猜）', () => {
+    const next = appendToolTrace([withConv()], 'c1', { name: 'todo_add', argsHint: '', ok: true, ms: 1 }, 2)
+    const back = parseTasksDoc(serializeTasks(next))[0]!.runs[0]!.tools![0]!
+    expect(back).toEqual({ name: 'todo_add', argsHint: '', ok: true, ms: 1 })
+  })
+
+  it('富字段形状不对 → 只省那一个，记录照留', () => {
+    const bad = {
+      name: 'todo_add',
+      argsHint: '',
+      ok: true,
+      ms: 1,
+      source: 42,
+      risk: 'huge',
+      approval: 'sometimes',
+      decision: 'maybe',
+      error: 42,
+    } as unknown as Parameters<typeof appendToolTrace>[2]
+    const next = appendToolTrace([withConv()], 'c1', bad, 2)
+    const back = parseTasksDoc(serializeTasks(next))[0]!.runs[0]!.tools![0]!
+    expect(back).toMatchObject({ name: 'todo_add', ok: true, ms: 1 })
+    expect(back.source).toBeUndefined()
+    expect(back.risk).toBeUndefined()
+    expect(back.approval).toBeUndefined()
+    expect(back.decision).toBeUndefined()
+    expect(back.error).toBeUndefined()
+  })
+
+  it('失败原因超长按 80 字截断', () => {
+    const next = appendToolTrace(
+      [withConv()],
+      'c1',
+      { name: 'x', argsHint: '', ok: false, ms: 1, error: 'e'.repeat(500) },
+      2,
+    )
+    const back = parseTasksDoc(serializeTasks(next))[0]!.runs[0]!.tools![0]!
+    expect(back.error).toHaveLength(80)
+  })
+})
+
+const mkStep = (n: number, over: Partial<PlanStep> = {}): PlanStep => ({
+  n,
+  title: `第 ${n} 步`,
+  actionType: 'ledger.add',
+  argsText: '{"cents":1234}',
+  status: 'proposed',
+  error: null,
+  ...over,
+})
+
+/**
+ * F-16：动作计划的采纳与写回（落盘侧）。
+ *
+ * 三条主线：
+ * 1. **落点**：计划挂在**最近一次运行**上（与执行链同一口径）；
+ * 2. **坏档**：坏步骤逐条丢弃，序号重排；
+ * 3. **两个事件**：`adoptPlan`（用户点头那一刻）与 `updatePlan`（执行结果写回）。
+ */
+describe('F-16：动作计划（采纳 / 写回 / 读档）', () => {
+  it('adoptPlan：落到最近一次运行；别的任务原引用；不动 updatedAt', () => {
+    const a = T({ id: 'a', updatedAt: 100 })
+    const b = T({ id: 'b' })
+    const out = adoptPlan([a, b], 'a', [mkStep(1)])
+    expect(out[0]!.runs[0]!.plan).toHaveLength(1)
+    expect(out[0]!.runs[0]!.plan![0]).toMatchObject({ n: 1, status: 'proposed' })
+    expect(out[1]).toBe(b)
+    expect(out[0]!.updatedAt).toBe(100)
+  })
+
+  it('adoptPlan：多次运行时只动最后一次', () => {
+    const multi = T({
+      runs: [
+        { conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done' },
+        { conversationId: 'c2', startedAt: 3, endedAt: null, status: 'running' },
+      ],
+    })
+    const out = adoptPlan([multi], 't1', [mkStep(1)])
+    expect(out[0]!.runs[0]!.plan).toBeUndefined()
+    expect(out[0]!.runs[1]!.plan).toHaveLength(1)
+  })
+
+  it('adoptPlan：给了 runStartedAt 就写那一次运行；找不到那次 ⇒ 不写', () => {
+    const multi = T({
+      runs: [
+        { conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done' },
+        { conversationId: 'c1', startedAt: 3, endedAt: null, status: 'running' },
+      ],
+    })
+    const out = adoptPlan([multi], 't1', [mkStep(1)], 1)
+    expect(out[0]!.runs[0]!.plan).toHaveLength(1)
+    expect(out[0]!.runs[1]!.plan).toBeUndefined()
+    // 旧提议所属的运行已被挤出账本：宁可计划不落盘，也不写进别人的 run
+    const list = [multi]
+    expect(adoptPlan(list, 't1', [mkStep(1)], 99)).toBe(list)
+  })
+
+  it('adoptPlan：模型没给标题时用动作类型兜底，**不落空标题**（否则读档会丢步）', () => {
+    const out = adoptPlan([T()], 't1', [mkStep(1, { title: '' })])
+    expect(out[0]!.runs[0]!.plan![0]!.title).toBe('ledger.add')
+    const back = parseTasksDoc(serializeTasks(out))[0]!.runs[0]!.plan!
+    expect(back).toHaveLength(1)
+    expect(back[0]!.title).toBe('ledger.add')
+    // 纯空白标题同样禁止落盘（trim 后为空）
+    const blank = adoptPlan([T()], 't1', [mkStep(1, { title: '  ' })])
+    expect(blank[0]!.runs[0]!.plan![0]!.title).toBe('ledger.add')
+  })
+
+  it('adoptPlan：调用方给的全是坏步骤（无标题且无类型 / 状态非法）⇒ 不写', () => {
+    const list = [T()]
+    const bad = [
+      { ...mkStep(1), title: '', actionType: '', status: 'weird' },
+    ] as unknown as PlanStep[]
+    expect(adoptPlan(list, 't1', bad)).toBe(list)
+  })
+
+  it('adoptPlan：找不到任务 / 空计划 / 没有 run ⇒ 同一引用', () => {
+    const list = [T({ id: 'a' })]
+    expect(adoptPlan(list, 'nope', [mkStep(1)])).toBe(list)
+    expect(adoptPlan(list, '', [mkStep(1)])).toBe(list)
+    expect(adoptPlan(list, 'a', [])).toBe(list)
+    const noRuns = [T({ id: 'b', runs: [] })]
+    expect(adoptPlan(noRuns, 'b', [mkStep(1)])).toBe(noRuns)
+  })
+
+  it('updatePlan：按序写回状态；失败带原因；成功清掉原因', () => {
+    const adopted = adoptPlan([T()], 't1', [mkStep(1), mkStep(2)])
+    const out = updatePlan(adopted, 't1', ['done', 'failed'], [null, '版面上没有这张卡'])
+    expect(out[0]!.runs[0]!.plan![0]).toMatchObject({ status: 'done', error: null })
+    expect(out[0]!.runs[0]!.plan![1]).toMatchObject({ status: 'failed', error: '版面上没有这张卡' })
+  })
+
+  it('updatePlan：没有计划 / 找不到任务 / 空状态 / 没有 run ⇒ 同一引用', () => {
+    const list = [T({ id: 'a' })]
+    expect(updatePlan(list, 'a', ['done'])).toBe(list)
+    expect(updatePlan(list, 'nope', ['done'])).toBe(list)
+    expect(updatePlan(list, '', ['done'])).toBe(list)
+    expect(updatePlan(list, 'a', [])).toBe(list)
+    const noRuns = [T({ id: 'b', runs: [] })]
+    expect(updatePlan(noRuns, 'b', ['done'])).toBe(noRuns)
+  })
+
+  it('updatePlan：多次运行时只动最后一次；别的任务原引用', () => {
+    // 第一条 run 的计划必须是 proposed —— 若实现误写所有 run，这条会红（原版用 done 是假绿）
+    const first = mkStep(1, { status: 'proposed' })
+    const multi = T({
+      id: 'm',
+      runs: [
+        { conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done', plan: [first] },
+        { conversationId: 'c2', startedAt: 3, endedAt: null, status: 'running', plan: [mkStep(1)] },
+      ],
+    })
+    const other = T({ id: 'o' })
+    const out = updatePlan([multi, other], 'm', ['done'])
+    expect(out[0]!.runs[0]!.plan![0]!.status).toBe('proposed')
+    expect(out[0]!.runs[1]!.plan![0]!.status).toBe('done')
+    expect(out[1]).toBe(other)
+    expect(out[0]).not.toBe(multi)
+  })
+
+  it('updatePlan：给了 runStartedAt 就写那一次运行；找不到那次 ⇒ 不写', () => {
+    const multi = T({
+      runs: [
+        { conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done', plan: [mkStep(1)] },
+        { conversationId: 'c1', startedAt: 3, endedAt: null, status: 'running', plan: [mkStep(1)] },
+      ],
+    })
+    const out = updatePlan([multi], 't1', ['failed'], ['版面上没有这张卡'], 1)
+    expect(out[0]!.runs[0]!.plan![0]).toMatchObject({ status: 'failed', error: '版面上没有这张卡' })
+    expect(out[0]!.runs[1]!.plan![0]!.status).toBe('proposed')
+    const list = [multi]
+    expect(updatePlan(list, 't1', ['done'], [], 99)).toBe(list)
+  })
+
+  it('读档：旧档没有 plan 键 → 无计划（不整条 run 作废）', () => {
+    const raw = JSON.stringify({
+      tasks: [
+        {
+          ...T(),
+          runs: [{ conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done' }],
+        },
+      ],
+    })
+    const [t] = parseTasksDoc(raw)
+    expect(t!.runs[0]!.plan).toBeUndefined()
+  })
+
+  it('读档：坏步骤逐条丢、好的照留、序号重排', () => {
+    const raw = JSON.stringify({
+      tasks: [
+        {
+          ...T(),
+          runs: [
+            {
+              conversationId: 'c1',
+              startedAt: 1,
+              endedAt: 2,
+              status: 'done',
+              plan: [
+                { n: 1, title: '好的', actionType: 'todo.add', argsText: '', status: 'proposed', error: null },
+                { n: 2, title: '', actionType: 'todo.add', status: 'proposed' },
+                'nope',
+                { n: 3, title: '也好的', actionType: 'todo.add', status: 'proposed', error: null },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    const [t] = parseTasksDoc(raw)
+    expect(t!.runs[0]!.plan!.map((s) => s.title)).toEqual(['好的', '也好的'])
+    expect(t!.runs[0]!.plan!.map((s) => s.n)).toEqual([1, 2])
+  })
+
+  it('序列化往返：计划跟着任务同格', () => {
+    const adopted = adoptPlan([T()], 't1', [mkStep(1)])
+    const doc = JSON.parse(serializeTasks(adopted))
+    expect(doc.tasks[0].runs[0].plan).toHaveLength(1)
+    expect(parseTasksDoc(serializeTasks(adopted))[0]!.runs[0]!.plan![0]).toMatchObject({
+      n: 1,
+      title: '第 1 步',
+    })
+  })
+})
+
 describe('C9：长任务恢复（resumePrompt）', () => {
   it('canResume：只有已停止 / 失败可继续，完成与运行中都不给', () => {
     expect(canResume(T({ status: 'cancelled' }))).toBe(true)
@@ -869,5 +1134,32 @@ describe('C9：长任务恢复（resumePrompt）', () => {
     const text = resumePrompt(t)
     expect(Array.from(text)).toHaveLength(TASK_RESUME_MAX)
     expect(text.startsWith('继续完成这个任务：长')).toBe(true)
+  })
+})
+
+/**
+ * F-16 界面接线守卫（纯文本判据，补不了行为但能钉住"接线还在"）。
+ *
+ * 纯层测试证明**规则**对；这两条只证明**坞与任务页真的调了/展示了** ——
+ * 没有它们，把 `tasks.adoptPlan(...)` 或 `proposalLabels(...)` 从组件里删掉，
+ * 单测仍会全绿，而功能已经断了（本仓组件层没有渲染测试设施）。
+ */
+describe('F-16：界面接线守卫', () => {
+  const read = (rel: string): string => readFileSync(resolve(process.cwd(), rel), 'utf8')
+
+  it('对话坞：采纳 / 写回 / 计划标签都接上', () => {
+    const dock = read('src/vue/components/ChatDock.vue')
+    for (const mark of ['tasks.adoptPlan(', 'tasks.updatePlan(', 'planStepsOf(', 'proposalLabels(']) {
+      expect(dock, `对话坞应调用 ${mark}`).toContain(mark)
+    }
+  })
+
+  it('任务页：只读展示动作计划与执行链（不采纳、不写回）', () => {
+    const panel = read('src/vue/components/TaskPanel.vue')
+    for (const mark of ['data-run-plan', 'data-plan-step', 'data-plan-status', 'PLAN_STATUS_LABEL', 'data-run-trace']) {
+      expect(panel, `任务页应渲染 ${mark}`).toContain(mark)
+    }
+    expect(panel).not.toContain('adoptPlan(')
+    expect(panel).not.toContain('updatePlan(')
   })
 })

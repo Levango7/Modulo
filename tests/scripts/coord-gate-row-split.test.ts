@@ -45,9 +45,17 @@ const board = (r: string): string =>
 
 /**
  * 真跑那道门（不能 import，理由见 `coord-gate-resources.test.ts` 文件头）。
- * `COORD_BASE=HEAD` 让判据 2 的range 变成 `HEAD...HEAD`（空改动）从而不红 —— 不能用
- * `no-coord-gate` 逃生阀，那个阀**连判据 1 一起跳过**（门自己会打印「已按 --bypass /
- * no-coord-gate 跳过判据 1-3」），本文件要测的正是判据 1，跳了就只剩一条空转的绿。
+ *
+ * `COORD_SKIP_GIT=1` 让门**只跑不碰 git 的那几条**（判据 1 陈旧认领 / 判据 5 机器资源），
+ * 判据 2（看本次 diff）/ 3（逐本地分支 + 联网查远端 tag）/ 4（读 git 索引）整条跳过 ——
+ * **这个文件要验的是「行怎么切列」，那三条判据与它无关**。
+ *
+ * 2026-12-02 实测（改之前）：门一次调用 ≈ 29 s（standalone），其中
+ * `ls-remote --tags origin` 单次 7.4 s；在这个文件里每个子进程实耗 **51–58 s**，
+ * 而预算是 60 s —— **贴着预算跑，偶发超时**，红的原因与"切列对不对"毫无关系。
+ * 跳过 git 那几条之后，同一断言从 ~55 s 变成毫秒级。
+ *
+ * 断言**一个字未动**：跳过的只是与本文件无关的判据，判据 1 照跑（它才是这里要测的）。
  */
 const run = (text: string): { code: number; out: string } => {
   const file = join(dir, `board-${Math.random().toString(36).slice(2)}.md`)
@@ -63,7 +71,7 @@ const run = (text: string): { code: number; out: string } => {
         COORD_BOARD: file,
         COORD_NOW: NOW,
         COORD_PORT_OWNER: '{}',
-        COORD_BASE: 'HEAD',
+        COORD_SKIP_GIT: '1',
       },
     })
     return { code: 0, out }
@@ -148,6 +156,16 @@ describe(
       expect(src.match(/splitRow\(line\)/g)?.length ?? 0).toBe(2)
       // 曾经出事的那两种写法：`line.split('|').map(...)` / `board.split(...)` 里的同类
       expect(src).not.toMatch(/\.split\('\|'\)\.map/)
+    })
+
+    it('跳过时**必须自曝**：输出里说清跳了哪几条（不然会被当成全量结论）', () => {
+      const { out } = run(board(row(true)))
+      expect(out, '门没跑起来').toContain('陈旧认领阈值')
+      expect(out, '跳过了 git 那几条却不说 —— 这个绿会被当成全判据的结论').toContain(
+        '已按 COORD_SKIP_GIT=1 跳过判据 2/3/4',
+      )
+      // 反向也钉住：判据 1 照跑（它才是这个文件要测的）
+      expect(out).toContain('小时没动')
     })
   },
   90_000,

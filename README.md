@@ -55,6 +55,7 @@ const { rects } = projectForWidth(doc, registry, 390)
 ## 现在有什么
 
 - **55 种卡片**：时钟 / 待办 / 便签 / 图表 / 监控 / 节假日 / 股票行情 / RSS …… 清单与逐批状态见 [docs/CARD-CATALOG.md](docs/CARD-CATALOG.md)；<!-- facts -->
+- **AI 与 agent 面**：对话坞可提议动作与**动作计划**（`@@act` / `@@plan`），写数据与外部访问逐次确认；任务账本记目标 / 运行 / 动作计划 / 执行链，任务页可回看；现状与边界见 [docs/PRODUCT.md](docs/PRODUCT.md) §1.2；
 - **双形态同源**：网页端与桌面端（Tauri）共用同一套渲染与引擎；
 - **浮窗**：卡片可以脱离工作台，变成桌面小窗常驻；
 - 版本与逐版摘要见 [CHANGELOG.md](CHANGELOG.md)。

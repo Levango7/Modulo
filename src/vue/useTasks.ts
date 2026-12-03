@@ -8,14 +8,15 @@
 import { ref, type Ref } from 'vue'
 import type { StorageAdapter } from './store'
 import {
+  appendToolTrace,
+  appendToolTraceToTask,
+  adoptPlan,
   attachConversation,
   findTaskByConversation,
   newTask,
   normalizeTasks,
   parseTasksDoc,
   appendTaskArtifact,
-  appendToolTrace,
-  appendToolTraceToTask,
   removeTask,
   serializeTasks,
   setTaskPlan,
@@ -23,11 +24,13 @@ import {
   settleTask,
   startRun,
   TASKS_DOC_KEY,
+  updatePlan,
   type Task,
   type TaskEndStatus,
   type TaskStepStatus,
   type ToolTrace,
 } from './tasks'
+import type { PlanStep, PlanStepStatus } from './plan'
 
 export interface TasksApi {
   tasks: Ref<Task[]>
@@ -47,6 +50,19 @@ export interface TasksApi {
   recordToolForTask(taskId: string, trace: ToolTrace): void
   /** C5：用一份新计划替换任务计划（空计划 / 任务不存在时静默跳过） */
   setPlan(taskId: string, steps: readonly { title: string; status?: TaskStepStatus }[]): void
+  /**
+   * F-16：采纳一份动作计划（用户点「照做」的那一刻落盘，**执行之前**）。
+   * `runStartedAt` = 提议所属的那次运行；不给就落到最近一次（旧口径）。
+   * 找不到任务 / 运行就什么都不做（同 `recordTool` 的口径）。
+   */
+  adoptPlan(taskId: string, steps: readonly PlanStep[], runStartedAt?: number): void
+  /** F-16：把执行结果写回动作计划（逐步状态由同一份执行结果算出来） */
+  updatePlan(
+    taskId: string,
+    statuses: readonly PlanStepStatus[],
+    errors?: readonly (string | null)[],
+    runStartedAt?: number,
+  ): void
   /** C7：给任务追加一条产物（只记 kind/label，不复制正文；找不到任务静默跳过） */
   recordArtifact(taskId: string, artifact: { kind: string; label: string }): void
   /** 两步删除的第二下 */
@@ -109,6 +125,14 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     setPlan(taskId, steps) {
       const next = setTaskPlan(tasks.value, taskId, steps, stamp())
+      if (next !== tasks.value) commit([...next])
+    },
+    adoptPlan(taskId, steps, runStartedAt) {
+      const next = adoptPlan(tasks.value, taskId, steps, runStartedAt)
+      if (next !== tasks.value) commit([...next])
+    },
+    updatePlan(taskId, statuses, errors, runStartedAt) {
+      const next = updatePlan(tasks.value, taskId, statuses, errors ?? [], runStartedAt)
       if (next !== tasks.value) commit([...next])
     },
     recordArtifact(taskId, artifact) {
