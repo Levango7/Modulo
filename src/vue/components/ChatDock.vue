@@ -339,12 +339,14 @@ watch(
   (v) => {
     if (!v || !props.full) return
     if (taskResume) taskResume.value = null
-    // 用户已在输入框里写东西：不让迟到交接覆盖他的字（reviewer Minor）
-    if (draft.value.trim() !== '') return
-    draft.value = v.text
+    // 用户已在输入框里写东西：不覆盖他的字，但「接续 A」的意图仍要 arm —— 发送时
+    // 由会话归属决定（M-2 的既有取舍：改写草稿仍算接续）。
+    const keep = draft.value.trim() !== ''
+    if (!keep) draft.value = v.text
     resumeTaskId = v.taskId
     resumeConvId = v.conversationId
     resumeText = v.text
+    if (keep) return
     expand()
     void nextTick(() => composerRef.value?.focus())
   },
@@ -1345,10 +1347,12 @@ async function stop(): Promise<void> {
   settleCurrentTask('cancelled')
   const id = streamConv.value
   if (!id) return
+  // C9：取消是异步的；若期间用户开了新对话（token 已前移），失败提示不许写进新会话
+  const token = streamToken
   try {
     await invoke('ai_chat_cancel', { conversationId: id })
   } catch (err) {
-    notice.value = String(err)
+    if (token === streamToken) notice.value = String(err)
   }
 }
 
