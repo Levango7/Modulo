@@ -11,6 +11,7 @@
  */
 import { computed, ref } from 'vue'
 import { ATTACH_CHARS_MAX, ATTACH_MAX_FILES, THINKING_LEVELS, type CardChoice } from '../aiChat'
+import type { QueuedTask } from '../taskQueue'
 
 const props = defineProps<{
   draft: string
@@ -29,6 +30,9 @@ const props = defineProps<{
   historyNote: string | null
   canSummarize: boolean
   notice: string | null
+  /** C10：等待执行的串行队列（只给条数与目标，执行状态在 ChatDock） */
+  queue: readonly QueuedTask[]
+  queuePaused: boolean
 }>()
 const emit = defineEmits<{
   (e: 'update:draft', v: string): void
@@ -42,6 +46,9 @@ const emit = defineEmits<{
   (e: 'stop'): void
   (e: 'summarize'): void
   (e: 'open-settings'): void
+  (e: 'queue-resume'): void
+  (e: 'queue-pause'): void
+  (e: 'queue-remove', id: string): void
 }>()
 
 const inputEl = ref<HTMLTextAreaElement | null>(null)
@@ -52,6 +59,8 @@ const FILE_ACCEPT =
 
 const thinkingHint = computed(() => THINKING_LEVELS.find((l) => l.id === props.thinking)?.hint ?? '')
 const canSend = computed(() => !props.busy && props.draft.trim().length > 0)
+/** C10：忙碌时还能把草稿排到下一棒（摘要等非流式忙碌不算） */
+const canQueue = computed(() => props.busy && props.stoppable && props.draft.trim().length > 0)
 const showingPicker = computed(() => props.picker.length > 0)
 
 function pickFiles(): void {
@@ -75,6 +84,25 @@ defineExpose({
 
 <template>
   <div class="composer-wrap">
+    <div v-if="queue.length" class="queue" data-task-queue>
+      <div class="queue-head">
+        <span class="ctl" data-queue-count>队列 {{ queue.length }} 条</span>
+        <button v-if="queuePaused" class="link" data-queue-resume @click="emit('queue-resume')">继续队列</button>
+        <button v-else class="link" data-queue-pause @click="emit('queue-pause')">暂停</button>
+      </div>
+      <ol class="queue-list">
+        <li v-for="q in queue" :key="q.id" :data-queue-item="q.id">
+          <span class="queue-goal">{{ q.goal }}</span>
+          <button
+            class="queue-del"
+            :aria-label="`删除排队任务：${q.goal}`"
+            @click="emit('queue-remove', q.id)"
+          >
+            ×
+          </button>
+        </li>
+      </ol>
+    </div>
     <div class="controls" data-chat-controls>
       <span class="ctl model" data-chat-model :title="`当前模型服务：${providerModel}`">
         {{ providerModel }}
@@ -138,7 +166,12 @@ defineExpose({
         @input="emit('update:draft', ($event.target as HTMLTextAreaElement).value); emit('input', $event)"
         @keydown="emit('keydown', $event)"
       />
-      <button v-if="busy && stoppable" class="send stop" data-chat-stop @click="emit('stop')">停止</button>
+      <template v-if="busy && stoppable">
+        <button class="send stop" data-chat-stop @click="emit('stop')">停止</button>
+        <button v-if="canQueue" class="send secondary" data-chat-queue @click="emit('send')">
+          排队
+        </button>
+      </template>
       <template v-else>
         <button
           class="send secondary"
@@ -299,5 +332,48 @@ button.link {
   color: var(--accent);
   font-size: 11px;
   cursor: pointer;
+}
+.queue {
+  margin: 0 var(--space-3) var(--space-2);
+  padding: 6px 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-card-soft);
+}
+.queue-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.queue-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.queue-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.queue-goal {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.queue-del {
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+  padding: 0 2px;
+}
+.queue-del:hover {
+  color: var(--c-red);
 }
 </style>

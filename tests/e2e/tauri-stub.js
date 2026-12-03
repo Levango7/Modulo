@@ -295,7 +295,12 @@
         const reply = String(
           (seq ? seq[Math.min(callN, seq.length - 1)] : null) ?? window.__STUB_AI_REPLY__ ?? '桩回复：收到。',
         )
-        const convId = String(args?.conversationId ?? '') || 'conv-stub-' + String(Date.now())
+        const convId =
+          String(args?.conversationId ?? '') ||
+          'conv-stub-' +
+            String(Date.now()) +
+            '-' +
+            String((window.__STUB_CONV_SEQ__ = Number(window.__STUB_CONV_SEQ__ ?? 0) + 1))
         // 探针（F4c-1）：把这一趟的真实入参记下来，测试才能断言「tools 真传了 / round 真进到 2」
         window.__STUB_AI_LAST_ROUND__ = Number(args?.round ?? 1)
         window.__STUB_AI_LAST_TOOLS__ = Array.isArray(args?.tools)
@@ -333,6 +338,21 @@
         if (window.__STUB_AI_HANG__ === true) {
           // 「一直不结束」的流：测试在此之上点「停止」，断言 ai_chat_cancel 真发了命令
           aiPending.set(convId, { push })
+          // C10 队列用例：放行这一条（推 done、关 HANG），让下一条排队任务真的开始
+          window.__STUB_AI_FINISH_HANG__ = () => {
+            window.__STUB_AI_HANG__ = false
+            window.__STUB_AI_FINISH_HANG__ = null
+            aiPending.delete(convId)
+            finish('stop')
+          }
+          // C10：流级失败路径（401/429/断网在 Rust 也是 error + done{error}）
+          window.__STUB_AI_FAIL_HANG__ = () => {
+            window.__STUB_AI_HANG__ = false
+            window.__STUB_AI_FAIL_HANG__ = null
+            aiPending.delete(convId)
+            push({ t: 'error', message: '模拟流级失败' })
+            push({ t: 'done', reason: 'error' })
+          }
           setTimeout(() => push({ t: 'text', delta: '写到一半' }), 0)
           return Promise.resolve({ conversationId: convId })
         }
@@ -613,6 +633,12 @@
   /** 本页 ai_chat 已调用次数（序列取值的游标；测试可读） */
   window.__STUB_AI_CALL_N__ = 0
   window.__STUB_AI_HANG__ = false
+  /** HANG 流的放行句柄（C10 队列用例）：调用后推 done 并把 HANG 关掉 */
+  window.__STUB_AI_FINISH_HANG__ = null
+  /** HANG 流的失败句柄（C10）：推 error + done{reason:error}，让队列必须暂停 */
+  window.__STUB_AI_FAIL_HANG__ = null
+  /** 每个新会话的 id 后缀：同一毫秒两次 ai_chat 也不能撞 convId */
+  window.__STUB_CONV_SEQ__ = 0
   /** 先同步推完流事件，再挂住 ai_chat 响应；用例调 `__STUB_AI_CHAT_RESOLVE__` 放行 */
   window.__STUB_AI_DONE_BEFORE_RESOLVE__ = false
   window.__STUB_AI_CHAT_RESOLVE__ = null

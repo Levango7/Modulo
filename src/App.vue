@@ -70,6 +70,7 @@ import { createKnowledge } from './vue/useKnowledge'
 import { createMemory } from './vue/useMemory'
 import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
+import { createTaskQueue } from './vue/useTaskQueue'
 import type { TaskResumeRequest } from './vue/tasks'
 import { createSkills } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
@@ -619,6 +620,9 @@ provide('knowledge', knowledge)
  */
 const tasks = createTasks(storage)
 provide('tasks', tasks)
+/** C10：串行任务队列（App 级一份；ChatDock 负责执行，App 只持有数据）。 */
+const taskQueue = createTaskQueue(storage)
+provide('taskQueue', taskQueue)
 /**
  * C9：任务页「继续任务」把目标带回对话坞（一次性草稿）。
  *
@@ -866,6 +870,20 @@ const dockShown = computed(
  * 不该让 Esc 先去取消编辑事务。
  */
 const moreOpen = ref(false)
+/** C10：全屏遮罩（含「全部目的地」抽屉与窄屏产物浮层）打开时暂停队列自动执行 */
+provide(
+  'overlayOpen',
+  computed(
+    () =>
+      settingsOpen.value ||
+      templatesOpen.value ||
+      paletteOpen.value ||
+      art.value.narrow &&
+      artOverlayOpen.value ||
+      moreOpen.value ||
+      !!onboarding.visible.value,
+  ),
+)
 
 /** 收紧/紧凑要读真实渲染出来的卡片高度，编辑器里没有那张 .grid，所以只能在工作台用 */
 const onlyWorkbench = '回「工作台」可用：这一步要按真实渲染的卡片高度测量'
