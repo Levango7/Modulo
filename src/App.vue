@@ -597,6 +597,17 @@ const commandBus: CommandBus = useAppCommands(cmdCtx, {
   leaveEdit: () => onLeaveEditToWorkbench(),
 })
 provide('commandBus', commandBus)
+/** C10：全屏遮罩打开时 pause 队列自动执行（chat 视图的坞不会卸载） */
+provide(
+  'overlayOpen',
+  computed(
+    () =>
+      settingsOpen.value ||
+      templatesOpen.value ||
+      paletteOpen.value ||
+      !!onboarding.visible.value,
+  ),
+)
 /** C9：任务页「继续」在异步载入后要确认用户仍停在对话页（切走就不交付迟到草稿） */
 provide('activePage', activePage)
 

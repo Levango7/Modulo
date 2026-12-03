@@ -19,31 +19,43 @@ import {
 
 export interface TaskQueueApi {
   items: Ref<QueuedTask[]>
-  /** true = 不自动取下一项（启动默认 true；用户点「继续队列」才放开） */
+  /** true = 不自动取下一项（启动默认：有落盘项则 true；空队列 false） */
   paused: Ref<boolean>
+  /** true = 暂停来自用户/失败等显式动作，入队不得擅自解除；自动遮罩暂停不算 */
+  manualPaused: Ref<boolean>
   /** 入队；满员/空文返回 false（调用方保留草稿并说清原因） */
   enqueue(input: EnqueueInput): boolean
   remove(id: string): void
   peek(): QueuedTask | undefined
   /** 取走队首并落盘；没有则 undefined */
   takeNext(): QueuedTask | undefined
-  pause(): void
+  /** user=false 用于全屏遮罩等自动暂停：不改变「用户手动暂停」标记 */
+  pause(user?: boolean): void
   resume(): void
 }
 
 export function createTaskQueue(storage: StorageAdapter, now: () => number = () => Date.now()): TaskQueueApi {
   const items = ref<QueuedTask[]>(parseTaskQueueDoc(storage.get(TASK_QUEUE_DOC_KEY)))
-  const paused = ref(true)
+  // 队列里有上次没跑完的项 ⇒ 启动暂停，必须用户点继续；全新空队列则允许本次会话排队即跑
+  const paused = ref(items.value.length > 0)
+  // 落盘项带来的启动暂停也算「需要用户显式继续」，入队不能把它解除
+  const manualPaused = ref(items.value.length > 0)
   const stamp = (): number => Math.floor(now() / 1000)
   let seq = 0
   const save = (): void => storage.set(TASK_QUEUE_DOC_KEY, serializeTaskQueue(items.value))
 
-  const id = (at: number): string =>
-    `q${at.toString(36)}${(seq++).toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
+  const id = (at: number): string => {
+    let next = ''
+    do {
+      next = `q${at.toString(36)}${(seq++).toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
+    } while (items.value.some((x) => x.id === next))
+    return next
+  }
 
   return {
     items,
     paused,
+    manualPaused,
     enqueue(input) {
       const at = stamp()
       const next = enqueueTask(items.value, input, id(at), at)
@@ -68,11 +80,13 @@ export function createTaskQueue(storage: StorageAdapter, now: () => number = () 
       save()
       return head
     },
-    pause() {
+    pause(user = true) {
       paused.value = true
+      if (user) manualPaused.value = true
     },
     resume() {
       paused.value = false
+      manualPaused.value = false
     },
   }
 }

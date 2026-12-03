@@ -95,7 +95,7 @@ describe('C10 任务队列纯层：入队 / 删除 / 取队首', () => {
 
 describe('C10 任务队列纯层：调度门闩', () => {
   const base = { busy: false, loadingConversation: false, paused: false, depth: 1, resumeArmed: false }
-  it('port 可以调度；每个前置条件各有一个原因', () => {
+  it('门闩可以调度；每个前置条件各有一个原因', () => {
     expect(queueGate(base)).toBeNull()
     expect(queueGate({ ...base, resumeArmed: true })).toBe('resume_armed')
     expect(queueGate({ ...base, loadingConversation: true })).toBe('loading')

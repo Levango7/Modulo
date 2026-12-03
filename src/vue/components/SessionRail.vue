@@ -23,6 +23,7 @@
 import { computed, inject, onMounted, ref } from 'vue'
 import { BookMarked, MessageSquarePlus, Play, Trash2, Workflow, X } from 'lucide-vue-next'
 import type { AiSessionsApi } from '../useAiSessions'
+import type { TaskQueueApi } from '../useTaskQueue'
 import type { SkillsApi } from '../useSkills'
 import type { WorkflowApi } from '../useWorkflow'
 import { AI_DOC_KEY, parseAiDoc } from '../aiSettings'
@@ -41,6 +42,8 @@ const props = defineProps<{ view: 'workbench' | 'chat' | 'edit' }>()
 const emit = defineEmits<{ (e: 'select-view', v: 'workbench' | 'chat' | 'edit'): void }>()
 
 const sessions = inject<AiSessionsApi>('aiSessions')!
+/** C10：栏里的切会话/新对话是用户动作 —— 直接暂停队列，不等 load 成功 */
+const taskQueue = inject<TaskQueueApi | null>('taskQueue', null)
 const skills = inject<SkillsApi>('skills')!
 const workflow = inject<WorkflowApi>('workflow')!
 const storage = inject<StorageAdapter>('storage')!
@@ -189,9 +192,17 @@ const confirmId = ref<string | null>(null)
 
 function pick(id: string): void {
   if (confirmId.value) confirmId.value = null
+  // C10：切会话 = 队列暂停（载入失败也照样暂停，不能留一个已武装的旧队列）
+  taskQueue?.pause()
   // 旧 load 可能因「后发起者胜」而 reject；错误由最新 load / sessions.error 呈现，
   // 这里不能再留 unhandled rejection（C9 reviewer Minor）。
   void sessions.load(id).catch(() => {})
+}
+
+/** 会话栏「新对话」：先暂停队列，再走共享入口 */
+function newChat(): void {
+  taskQueue?.pause()
+  sessions.startNew()
 }
 
 async function remove(id: string): Promise<void> {
@@ -229,7 +240,7 @@ onMounted(() => void sessions.refresh())
     <div class="sessions" role="group" aria-label="AI 会话">
       <div class="sessions-head">
         <span class="label">会话</span>
-        <button class="new" title="新对话" aria-label="新对话" data-new-chat @click="sessions.startNew()">
+        <button class="new" title="新对话" aria-label="新对话" data-new-chat @click="newChat()">
           <MessageSquarePlus :size="14" />
         </button>
       </div>

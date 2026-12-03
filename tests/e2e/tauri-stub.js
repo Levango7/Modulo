@@ -345,6 +345,14 @@
             aiPending.delete(convId)
             finish('stop')
           }
+          // C10：流级失败路径（401/429/断网在 Rust 也是 error + done{error}）
+          window.__STUB_AI_FAIL_HANG__ = () => {
+            window.__STUB_AI_HANG__ = false
+            window.__STUB_AI_FAIL_HANG__ = null
+            aiPending.delete(convId)
+            push({ t: 'error', message: '模拟流级失败' })
+            push({ t: 'done', reason: 'error' })
+          }
           setTimeout(() => push({ t: 'text', delta: '写到一半' }), 0)
           return Promise.resolve({ conversationId: convId })
         }
@@ -627,6 +635,8 @@
   window.__STUB_AI_HANG__ = false
   /** HANG 流的放行句柄（C10 队列用例）：调用后推 done 并把 HANG 关掉 */
   window.__STUB_AI_FINISH_HANG__ = null
+  /** HANG 流的失败句柄（C10）：推 error + done{reason:error}，让队列必须暂停 */
+  window.__STUB_AI_FAIL_HANG__ = null
   /** 每个新会话的 id 后缀：同一毫秒两次 ai_chat 也不能撞 convId */
   window.__STUB_CONV_SEQ__ = 0
   /** 先同步推完流事件，再挂住 ai_chat 响应；用例调 `__STUB_AI_CHAT_RESOLVE__` 放行 */

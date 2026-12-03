@@ -61,7 +61,7 @@ export function parseTaskQueueDoc(raw: string | null): QueuedTask[] {
   } catch {
     return []
   }
-  if (!isRec(doc) || !Array.isArray(doc.items)) return []
+  if (!isRec(doc) || doc.schemaVersion !== 1 || !Array.isArray(doc.items)) return []
   const out: QueuedTask[] = []
   const seen = new Set<string>()
   for (const v of doc.items) {

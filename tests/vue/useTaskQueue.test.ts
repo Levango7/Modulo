@@ -7,7 +7,9 @@ const at = (s: number) => () => s * 1000
 const input = (goal: string) => ({ goal, providerId: 'p1', thinking: 'off' })
 
 describe('C10 useTaskQueue：读档 / 落盘', () => {
-  it('构造时读档；paused 默认 true（重启不自动跑）', () => {
+  it('空队列启动不暂停；已落盘的队列启动暂停（重启不自动跑）', () => {
+    const empty = createTaskQueue(memoryStorage(), at(100))
+    expect(empty.paused.value).toBe(false)
     const storage = memoryStorage()
     storage.set(
       TASK_QUEUE_DOC_KEY,
@@ -61,5 +63,11 @@ describe('C10 useTaskQueue：读档 / 落盘', () => {
     expect(reopened.paused.value).toBe(true)
     q.pause()
     expect(q.paused.value).toBe(true)
+    expect(q.manualPaused.value).toBe(true)
+    // 遮罩等自动暂停：paused 生效但不锁死「用户手动暂停」，入队可恢复
+    q.resume()
+    q.pause(false)
+    expect(q.paused.value).toBe(true)
+    expect(q.manualPaused.value).toBe(false)
   })
 })

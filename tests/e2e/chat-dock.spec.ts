@@ -2901,4 +2901,30 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     })
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
+
+  /**
+   * C10：流级失败（error + done{reason:'error'}）必须暂停队列，不能连续烧下一条。
+   */
+  it('C10 串行队列：流级失败暂停队列，不自动开下一条', async () => {
+    const errs: string[] = []
+    const page = await open({ hang: true }, errs)
+    await expand(page)
+    await ask(page, '会失败的任务')
+    await page.waitForSelector('[data-role="assistant"][data-status="streaming"]', { timeout: 15000 })
+    await page.type('[data-chat-input]', '失败后不该跑的任务')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-task-queue]', { timeout: 15000 })
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_FAIL_HANG__?: () => void }).__STUB_AI_FAIL_HANG__?.()
+    })
+    await page.waitForSelector('[data-role="assistant"][data-status="error"]', { timeout: 15000 })
+    // 队列还在且暂停：有「继续队列」；没有第二次 ai_chat，账本只有失败的那一条
+    await page.waitForSelector('[data-queue-resume]', { timeout: 15000 })
+    expect(await text(page, '[data-task-queue]')).toContain('失败后不该跑的任务')
+    expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(1)
+    const led = await taskLedger(page)
+    expect(led).toHaveLength(1)
+    expect(led[0]!.status).toBe('failed')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
 })
