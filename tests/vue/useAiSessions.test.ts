@@ -124,8 +124,12 @@ describe('useAiSessions：load 的成功与失败两条路', () => {
       .mockReturnValueOnce(new Promise((r) => { settleA = r }))
       .mockReturnValueOnce(new Promise((r) => { settleB = r }))
     const s = createAiSessions()
+    const before = s.loadEpoch.value
     const a = s.load('conv-a')
+    expect(s.loadEpoch.value).toBe(before + 1)
     const b = s.load('conv-b')
+    // 调用方靠 epoch 判断「我之后又有人发起过载入」（C9 reviewer I-1）
+    expect(s.loadEpoch.value).toBe(before + 2)
     settleB(detail('conv-b', [msg({ content: 'B' })]))
     await b
     expect(s.activeId.value).toBe('conv-b')
@@ -231,6 +235,8 @@ describe('useAiSessions：startNew 与命令形状', () => {
     expect(s.activeId.value).toBeNull()
     // C9：两个「新对话」入口靠这条共享信号清一次性交接
     expect(s.newChatEpoch.value).toBe(1)
+    // load + startNew 各推进一次
+    expect(s.loadEpoch.value).toBe(2)
     expect(invoke).not.toHaveBeenCalled()
     expect(s.items.value).toEqual([])
     expect(s.lastLoaded.value).toBe(loaded)

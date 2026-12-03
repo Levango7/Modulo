@@ -43,6 +43,11 @@ export interface AiSessionsApi {
    * 会话栏的「新对话」只调 `startNew`，拿不到坞里的局部变量，需要这条共享信号。
    */
   newChatEpoch: Ref<number>
+  /**
+   * 每次 `load` / `startNew` 自增（C9 reviewer I-1）：调用方可在 await 后比对，
+   * 判断「我这一笔之后是否又有人发起过载入 / 新对话」——旧结果不许交付。
+   */
+  loadEpoch: Ref<number>
   refresh(): Promise<void>
   /** 取一条会话的消息体；调用方（坞）负责把 turns 换成返回值并把 active 指过去由这里做 */
   load(id: string): Promise<{ id: string; messages: HistoryMsg[] }>
@@ -60,6 +65,7 @@ export function createAiSessions(): AiSessionsApi {
   const loading = ref(false)
   const loadingConversation = ref(false)
   const newChatEpoch = ref(0)
+  const loadEpoch = ref(0)
   /** 最近一次 load 的序号：并发 load 时只有最后发起的那次能写 activeId / lastLoaded */
   let loadSeq = 0
 
@@ -78,6 +84,7 @@ export function createAiSessions(): AiSessionsApi {
 
   async function load(id: string): Promise<{ id: string; messages: HistoryMsg[] }> {
     const seq = ++loadSeq
+    loadEpoch.value += 1
     loadingConversation.value = true
     try {
       const d = await invoke<{ id: string; messages: HistoryMsg[] }>('ai_history_get', { id })
@@ -122,6 +129,7 @@ export function createAiSessions(): AiSessionsApi {
     activeId.value = null
     // C9：新对话必须让在途 load 失效（否则它回来还会把 activeId 写回旧会话）
     loadSeq += 1
+    loadEpoch.value += 1
     loadingConversation.value = false
     // 两个「新对话」入口共用这条信号，坞据此清一次性交接
     newChatEpoch.value += 1
@@ -135,6 +143,7 @@ export function createAiSessions(): AiSessionsApi {
     loading,
     loadingConversation,
     newChatEpoch,
+    loadEpoch,
     refresh,
     load,
     remove,

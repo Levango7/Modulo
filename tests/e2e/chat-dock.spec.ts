@@ -2633,6 +2633,17 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(led).toHaveLength(1)
     expect(led[0]!.id).toBe('t-dead-conv')
     expect(led[0]!.runs).toHaveLength(2)
+    // 任务主会话与最新 run 必须指向同一个新 conv（attachConversation 两边都写）
+    const links = await page.evaluate(() => {
+      const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+      const doc = JSON.parse(raw) as {
+        tasks?: { conversationId: string | null; runs: { conversationId: string | null }[] }[]
+      }
+      const t = doc.tasks?.[0]
+      return { task: t?.conversationId ?? null, last: t?.runs.at(-1)?.conversationId ?? null }
+    })
+    expect(links.task).not.toBe('conv-dead')
+    expect(links.task).toBe(links.last)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
 

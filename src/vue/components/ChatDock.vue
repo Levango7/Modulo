@@ -244,8 +244,13 @@ function beginTask(goal: string): void {
    */
   if (resumeTaskId) {
     const target = tasks.tasks.value.find((t) => t.id === resumeTaskId)
+    const resumedConv = resumeConvId
     resumeTaskId = null
+    resumeConvId = null
+    resumeText = ''
     if (target) {
+      // 原会话没打开（已删 / 瞬时失败）：如实说一句，别让它看起来像无声换会话
+      if (resumedConv !== null) notice.value = '原会话未能打开，将在新会话继续'
       // 新 run 从 null 起跑：目标会话可能已被删，不能把旧 id 复制进来；
       // `ai_chat` 返回后 attachConversation 会把任务与新 run 一起接到新会话。
       tasks.reopen(target.id, null)
@@ -333,11 +338,13 @@ watch(
   () => taskResume?.value ?? null,
   (v) => {
     if (!v || !props.full) return
+    if (taskResume) taskResume.value = null
+    // 用户已在输入框里写东西：不让迟到交接覆盖他的字（reviewer Minor）
+    if (draft.value.trim() !== '') return
     draft.value = v.text
     resumeTaskId = v.taskId
     resumeConvId = v.conversationId
     resumeText = v.text
-    if (taskResume) taskResume.value = null
     expand()
     void nextTick(() => composerRef.value?.focus())
   },
@@ -353,6 +360,10 @@ watch(sessions.newChatEpoch, () => {
   // 草稿没被用户动过 ⇒ 一并清掉；改过的字保留（用户可能正想拿这段开头写别的）
   if (resumeText && draft.value === resumeText) draft.value = ''
   resumeText = ''
+  // 会话栏的「新对话」也要换掉气泡 / 引用 / 附件（与坞头部 newConversation 同款）
+  turns.value = []
+  chips.value = []
+  files.value = []
 })
 
 /** provider 列表**每次发送时现读**（用户可能刚在设置里加了服务；读的是镜像，零 IO） */

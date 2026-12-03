@@ -99,7 +99,8 @@ async function openConversation(t: Task): Promise<void> {
  * 3. 有会话就打开那次会话（看清上文）；没有会话（首轮就失败）就开新会话，由后端建 conv。
  */
 async function resume(t: Task): Promise<void> {
-  if (!bus || !canResume(t)) return
+  // 交接缺失（宿主没 provide）时 no-op：打开会话却没有草稿，比不开更让人困惑
+  if (!bus || !taskResume || !canResume(t)) return
   const r = bus.dispatch('view.chat')
   if (!r.ok) return
   await nextTick()
@@ -116,15 +117,22 @@ async function resume(t: Task): Promise<void> {
     if (t.conversationId) {
       sessions.startNew()
       const epoch = sessions.newChatEpoch.value
+      let thisLoad = 0
       try {
-        await sessions.load(t.conversationId)
+        // 调用后立刻记下本笔 load 的序号（load 在首个 await 前同步递增）
+        const p = sessions.load(t.conversationId)
+        thisLoad = sessions.loadEpoch.value
+        await p
         // 载入期间用户切走（切页 / 切到别的会话 / 另开新对话）⇒ 不交付交接
         if (activePage && activePage.value !== 'chat') return
         if (sessions.newChatEpoch.value !== epoch) return
+        if (sessions.loadEpoch.value !== thisLoad) return
         if (sessions.activeId.value !== t.conversationId) return
       } catch {
         if (activePage && activePage.value !== 'chat') return
         if (sessions.newChatEpoch.value !== epoch) return
+        // 用户又发起了别的 load（哪怕还没 resolve / 已失败）：本笔作废
+        if (sessions.loadEpoch.value !== thisLoad) return
         // 用户已切到别的会话：这一笔作废（不能让 A 的草稿落进 B）
         if (sessions.activeId.value !== null) return
         // 会话已被删除：startNew 已归零，发送时由 resumeTaskId 接回 A 并建新 conv。
