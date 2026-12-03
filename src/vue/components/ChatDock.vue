@@ -20,7 +20,7 @@
  * `ChatComposer` / `ChatEmpty`）。这一层留的是**状态机本身** —— 发送、流式、token 作废、
  * 提议执行 —— 它仨互相咬合，拆成 composable 会在四份 ref 之间来回传，风险大于收益。
  */
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import * as E from '@levango7/engine'
 import type { CardDataApi } from '../cardData'
@@ -97,7 +97,7 @@ import ChatTimeline from './ChatTimeline.vue'
 import { createToolExecutor, toolElapsedMs, type ToolAsk } from '../toolExec'
 import { toolEntryOfAction } from '../toolRegistry'
 import type { TasksApi } from '../useTasks'
-import { pickCurrentTask, taskSummary } from '../tasks'
+import { pickCurrentTask, taskSummary, type TaskResumeRequest } from '../tasks'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
 
@@ -219,6 +219,14 @@ function beginTask(goal: string): void {
   if (!tasks) return
   const conv = conversationId.value
   if (conv) {
+    // C9：交接要求的是别的会话 = 用户在载入期间切走了 —— 这次发送按当前会话的普通消息
+    // 处理，并如实说一句，免得用户以为还在接着原任务。
+    if (resumeTaskId !== null && conv !== resumeConvId) {
+      notice.value = '已切换到其他会话，这次不再接回原任务'
+    }
+    // 会话已给出权威归属：C9 的临时指针无论用没用上都必须作废。
+    resumeTaskId = null
+    resumeConvId = null
     const found = tasks.findByConversation(conv)
     if (found) {
       // 同一会话的后续消息：追加一次 run、状态回 running（C3.1，reviewer I-3）——
@@ -229,6 +237,26 @@ function beginTask(goal: string): void {
       currentTaskId = tasks.start(goal).id
     }
     return
+  }
+  /**
+   * C9：任务页「继续」一条**首轮就失败、没有会话 id** 的任务。
+   * 只认交接时那条任务（可能已被删）；找不到就照常新建，绝不把消息挂到别的任务上。
+   */
+  if (resumeTaskId) {
+    const target = tasks.tasks.value.find((t) => t.id === resumeTaskId)
+    const resumedConv = resumeConvId
+    resumeTaskId = null
+    resumeConvId = null
+    resumeText = ''
+    if (target) {
+      // 原会话没打开（已删 / 瞬时失败）：如实说一句，别让它看起来像无声换会话
+      if (resumedConv !== null) notice.value = '原会话未能打开，将在新会话继续'
+      // 新 run 从 null 起跑：目标会话可能已被删，不能把旧 id 复制进来；
+      // `ai_chat` 返回后 attachConversation 会把任务与新 run 一起接到新会话。
+      tasks.reopen(target.id, null)
+      currentTaskId = target.id
+      return
+    }
   }
   currentTaskId = tasks.start(goal).id
 }
@@ -291,6 +319,46 @@ const files = ref<MountedFile[]>([])
 const miniEl = ref<HTMLInputElement | null>(null)
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
 const threadEl = ref<HTMLElement | null>(null)
+
+/**
+ * C9：任务页「继续任务」带回的目标。**只填输入框、不自动发送** —— 发出去要花用户的钱、
+ * 也替用户把话说了（与空态引子 `pickIdea` 同一条纪律）。
+ *
+ * 取走即清空：草稿只该生效一次；否则下次开坞又冒出来，用户还得手动删。
+ * `immediate` 覆盖「交接先写好、坞后挂载」；TaskPanel 也可能在挂载后才写，watch 同样收得到。
+ */
+const taskResume = inject<Ref<TaskResumeRequest | null> | null>('taskResume', null)
+/** 本次草稿要接回的任务（只在「没有会话 id」的首轮失败任务上用到，见 beginTask） */
+let resumeTaskId: string | null = null
+/** 交接里那次的会话 id：发送时若已切到别的会话，就不接回（C9 安全回执 N-2） */
+let resumeConvId: string | null = null
+/** 交接原文：新对话时只在草稿仍是这段原文的情况下清掉（不误删用户改过的字） */
+let resumeText = ''
+watch(
+  () => taskResume?.value ?? null,
+  (v) => {
+    if (!v || !props.full) return
+    if (taskResume) taskResume.value = null
+    // 用户已在输入框里写东西：不让迟到交接覆盖他的字（reviewer Minor）
+    if (draft.value.trim() !== '') return
+    draft.value = v.text
+    resumeTaskId = v.taskId
+    resumeConvId = v.conversationId
+    resumeText = v.text
+    expand()
+    void nextTick(() => composerRef.value?.focus())
+  },
+  { immediate: true },
+)
+/**
+ * C9：会话栏的「新对话」只调 `sessions.startNew()`，拿不到坞的局部变量 ——
+ * 用共享 epoch 作信号，保证两个入口都能把一次性交接清掉（reviewer I-①）。
+ */
+watch(sessions.newChatEpoch, () => {
+  // 与坞头部「新对话」同一套重置：作废在途流 / 结算旧任务 / 清气泡与指针。
+  // 不在 watcher 里再调 startNew（会递归 epoch）。
+  resetConversationState()
+})
 
 /** provider 列表**每次发送时现读**（用户可能刚在设置里加了服务；读的是镜像，零 IO） */
 const providers = computed(() => parseAiDoc(storage.get(AI_DOC_KEY)))
@@ -827,7 +895,10 @@ async function executeToolStep(s: ToolStep, ask: ToolAsk): Promise<ToolResult> {
 
 async function send(): Promise<void> {
   const text = draft.value.trim()
-  if (!text || busy.value) return
+  // C9 安全回执 M-1：会话正在载入时不许发 —— 否则 beginTask 读到的是旧 activeId，
+  // 而随后的 `lastLoaded` 又会 bumpToken 把这一轮掐掉（消息与任务两边都对不上）。
+  // 用 `loadingConversation` 而不是 `loading`：后者是列表刷新，语义不同。
+  if (!text || busy.value || sessions.loadingConversation.value) return
   const usedChips = chips.value.slice()
   const usedFiles = files.value.slice()
   draft.value = ''
@@ -1281,20 +1352,35 @@ async function stop(): Promise<void> {
   }
 }
 
-function newConversation(): void {
+/**
+ * C9：两个「新对话」入口（坞头部 / 会话栏）共用的会话重置。
+ * **不调 `sessions.startNew()`** —— 本函数会被 `newChatEpoch` watcher 调用，再调会递归。
+ */
+function resetConversationState(): void {
   if (busy.value) void stop()
   bumpToken()
   // C3：新对话 = 下一条任务；旧任务已经在上一轮结算过（没结算的由 stop 收）
   currentTaskId = null
+  // C9：上一屏的「继续」意图与未改写草稿一并作废
+  resumeTaskId = null
+  resumeConvId = null
+  if (resumeText && draft.value === resumeText) draft.value = ''
+  resumeText = ''
   turns.value = []
   chips.value = []
+  picker.value = []
   // 附件属于"这次对话"：新开一条就该清空（思考档位是偏好，留着）
   files.value = []
-  conversationId.value = null
   streamConv.value = null
   busy.value = false
   stoppable.value = false
   notice.value = ''
+}
+
+function newConversation(): void {
+  resetConversationState()
+  // C9：走共享入口（会递增 epoch），会话栏与坞头部两个「新对话」同一条清理链
+  sessions.startNew()
   void nextTick(() => composerRef.value?.focus())
 }
 

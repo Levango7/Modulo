@@ -4,6 +4,7 @@ import {
   appendToolTrace,
   appendToolTraceToTask,
   attachConversation,
+  canResume,
   cutGoal,
   findTaskByConversation,
   formatRunTools,
@@ -11,6 +12,7 @@ import {
   normalizeTasks,
   parseTasksDoc,
   removeTask,
+  resumePrompt,
   runDuration,
   runListLabel,
   serializeTasks,
@@ -20,6 +22,7 @@ import {
   startRun,
   TASK_GOAL_MAX,
   TASK_ARTIFACTS_MAX,
+  TASK_RESUME_MAX,
   TASK_RUNS_MAX,
   TASK_RUN_TOOLS_MAX,
   TASKS_MAX,
@@ -303,6 +306,14 @@ describe('按会话反查 / 删除', () => {
 
   it('删除只删那一条', () => {
     expect(removeTask([T({ id: 'a' }), T({ id: 'b' })], 'a').map((t) => t.id)).toEqual(['b'])
+  })
+
+  it('C9 startRun 可覆盖新 run 的会话 id：null = 旧会话已删，省略 = 沿用', () => {
+    const t = T({ conversationId: 'conv-dead' })
+    const cleared = startRun([t], 't1', 9, null)[0]!
+    expect(cleared.runs.at(-1)!.conversationId).toBeNull()
+    const kept = startRun([t], 't1', 9)[0]!
+    expect(kept.runs.at(-1)!.conversationId).toBe('conv-dead')
   })
 })
 
@@ -782,5 +793,81 @@ describe('C7：任务产物账本（artifacts）', () => {
     expect(artifacts[0]!.id).toBe('a1')
     expect(artifacts[0]!.label).toBe('产物 5')
     expect(artifacts.at(-1)!.id).toBe(`a${TASK_ARTIFACTS_MAX}`)
+  })
+})
+
+describe('C9：长任务恢复（resumePrompt）', () => {
+  it('canResume：只有已停止 / 失败可继续，完成与运行中都不给', () => {
+    expect(canResume(T({ status: 'cancelled' }))).toBe(true)
+    expect(canResume(T({ status: 'failed' }))).toBe(true)
+    expect(canResume(T({ status: 'done' }))).toBe(false)
+    expect(canResume(T({ status: 'running' }))).toBe(false)
+    // 节点权威的任务不归前端续跑
+    expect(canResume(T({ status: 'cancelled', owner: 'node-a' }))).toBe(false)
+    expect(canResume(T({ status: 'failed', externalRunId: 'run-1' }))).toBe(false)
+  })
+
+  it('无计划：带回目标一句话，不改任务状态', () => {
+    const t = T({ goal: '整理旅行清单', status: 'cancelled' })
+    expect(resumePrompt(t)).toBe('继续完成这个任务：整理旅行清单')
+    expect(t.status).toBe('cancelled')
+  })
+
+  it('空目标 / 纯不可见字符：不产出悬空冒号', () => {
+    expect(resumePrompt(T({ goal: '   ' }))).toBe('继续完成这个任务')
+    expect(resumePrompt(T({ goal: '\u200b\ufeff' }))).toBe('继续完成这个任务')
+  })
+
+  it('目标折单行、去掉首尾空白（输入框只该看到一句）', () => {
+    expect(resumePrompt(T({ goal: '  第一行\n第二行\t第三  ' }))).toBe(
+      '继续完成这个任务：第一行 第二行 第三',
+    )
+  })
+
+  it('计划标题里的换行也折成单行（模型提议的标题不能把草稿拆开）', () => {
+    const plan = [{ id: 's1', title: '排\n日程\t表 ', status: 'doing' as const }]
+    const text = resumePrompt(T({ plan }))
+    expect(text).toBe('继续完成这个任务：整理今天的待办；计划 0/1 步已完成，下一步：排 日程 表')
+    expect(text.includes('\n')).toBe(false)
+  })
+
+  it('控制字符 / bidi 覆盖 / 零宽 / Tag 区不进入草稿（看到的顺序 = 发送的顺序）', () => {
+    const t = T({
+      goal: 'a\u202eb\u200b\u00adc\u2060\u0007d\ufeff',
+      plan: [{ id: 's1', title: 'x\u2066y\u200f\u061cz\u180e\u{e0020}w', status: 'doing' as const }],
+    })
+    expect(resumePrompt(t)).toBe(
+      '继续完成这个任务：abc d；计划 0/1 步已完成，下一步：xyzw',
+    )
+  })
+
+  it('有计划：报已完成数，下一步优先取 doing，其次第一条未完成', () => {
+    const plan = [
+      { id: 's1', title: '读工作区', status: 'done' as const },
+      { id: 's2', title: '写结论', status: 'todo' as const },
+      { id: 's3', title: '复核', status: 'doing' as const },
+    ]
+    expect(resumePrompt(T({ plan }))).toBe(
+      '继续完成这个任务：整理今天的待办；计划 1/3 步已完成，下一步：复核',
+    )
+    const noDoing = plan.map((s) => (s.status === 'doing' ? { ...s, status: 'todo' as const } : s))
+    expect(resumePrompt(T({ plan: noDoing }))).toContain('下一步：写结论')
+  })
+
+  it('计划全部完成：只说目标与步数，不编下一步', () => {
+    const plan = [{ id: 's1', title: '读工作区', status: 'done' as const }]
+    const text = resumePrompt(T({ plan }))
+    expect(text).toBe('继续完成这个任务：整理今天的待办；计划 1/1 步已完成')
+    expect(text).not.toContain('下一步')
+  })
+
+  it('超长目标 + 计划：按码点封顶到 TASK_RESUME_MAX，前缀仍可读', () => {
+    const t = T({
+      goal: '长'.repeat(TASK_GOAL_MAX + 50),
+      plan: [{ id: 's1', title: '下一步'.repeat(50), status: 'doing' }],
+    })
+    const text = resumePrompt(t)
+    expect(Array.from(text)).toHaveLength(TASK_RESUME_MAX)
+    expect(text.startsWith('继续完成这个任务：长')).toBe(true)
   })
 })

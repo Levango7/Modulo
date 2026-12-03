@@ -189,7 +189,9 @@ const confirmId = ref<string | null>(null)
 
 function pick(id: string): void {
   if (confirmId.value) confirmId.value = null
-  void sessions.load(id)
+  // 旧 load 可能因「后发起者胜」而 reject；错误由最新 load / sessions.error 呈现，
+  // 这里不能再留 unhandled rejection（C9 reviewer Minor）。
+  void sessions.load(id).catch(() => {})
 }
 
 async function remove(id: string): Promise<void> {
