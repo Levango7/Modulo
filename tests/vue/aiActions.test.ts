@@ -28,6 +28,7 @@ import {
   ACTION_TITLE_MAX,
   isActionResult,
   parseActions,
+  proposalLabels,
   runActions,
   runOneAction,
   stripActionLines,
@@ -1403,5 +1404,117 @@ describe('照做后的整句提示：成功 / 半途失败只看已执行前缀�
     expect(note).toContain('前面 2 个已经执行')
     expect(note).toContain('卡片改动可以 Ctrl+Z 撤销')
     expect(note).not.toContain('不在撤销栈')
+  })
+})
+
+/**
+ * 动作计划（F-16）：`@@plan` 行 —— 判据①「目标进、计划出」的落地。
+ *
+ * 六条判据：
+ * 1. **步骤内联进动作批次**（按文本顺序）—— 于是首败即停 / 撤销口径 / 逐条状态
+ *    全部原样复用，不需要第二套执行路径；
+ * 2. **每一步过同一道校验闸门**（`actionFromObject`）—— 一步对不上，整份计划都不执行；
+ * 3. **一份回复只给一份计划**；
+ * 4. **预算照旧**：计划的步骤算进"一次最多 5 个动作"；放不下就**整份不执行**；
+ * 5. **计划行也要被剥掉**（历史里不留 JSON）；
+ * 6. 时间线里计划步骤带「计划 N/M」前缀。
+ */
+describe('动作计划：@@plan 行（F-16）', () => {
+  const plan = (o: Record<string, unknown>): string => `@@plan ${JSON.stringify(o)}`
+
+  const twoSteps = {
+    title: '两件事',
+    steps: [
+      { title: '把餐饮那笔记上', action: { type: 'ledger.add', cents: 1234, category: '餐饮', date: '2026-11-09' } },
+      { title: '看一眼账卡', action: { type: 'context.read', moduleId: 'ledger' } },
+    ],
+  }
+
+  it('步骤内联进动作批次；计划只记位置', () => {
+    const r = parseActions(plan(twoSteps), ctx())
+    expect(r.actions).toHaveLength(2)
+    expect(r.actions[0]).toMatchObject({ type: 'ledger.add' })
+    expect(r.actions[1]).toMatchObject({ type: 'context.read' })
+    expect(r.plan).toEqual({ title: '两件事', start: 0, count: 2, stepTitles: ['把餐饮那笔记上', '看一眼账卡'] })
+    expect(r.bad).toEqual([])
+  })
+
+  it('计划与别的动作按**文本顺序**混排（计划的位置记在批次里）', () => {
+    const text = [act({ type: 'memory.add', text: '先记住' }), plan(twoSteps), act({ type: 'todo.add', text: '再加一条' })].join('\n')
+    const r = parseActions(text, ctx())
+    expect(r.actions.map((a) => a.type)).toEqual(['memory.add', 'ledger.add', 'context.read', 'todo.add'])
+    expect(r.plan).toMatchObject({ start: 1, count: 2 })
+  })
+
+  it('每一步都过同一道闸门：一步对不上，整份计划都不执行', () => {
+    const bad = { title: 'x', steps: [{ title: '好的', action: { type: 'todo.add', text: 'ok' } }, { title: '坏的', action: { type: 'ledger.add', cents: 1 } }] }
+    const r = parseActions(plan(bad), ctx())
+    expect(r.actions).toHaveLength(0)
+    expect(r.plan).toBeUndefined()
+    expect(r.bad[0]).toContain('计划里的一步照做不了')
+  })
+
+  it('坏形态各有各的人话：不是对象 / 没写步骤 / 空计划 / 缺 action / 标题太长', () => {
+    expect(parseActions('@@plan "文本"', ctx()).bad[0]).toContain('没看懂')
+    expect(parseActions(plan({ x: 1 }), ctx()).bad[0]).toContain('没写步骤')
+    expect(parseActions(plan({ title: 'x', steps: [] }), ctx()).bad[0]).toContain('空计划')
+    expect(parseActions(plan({ steps: [{ title: 'a' }] }), ctx()).bad[0]).toContain('缺 action')
+    expect(parseActions(plan({ title: 'x'.repeat(80), steps: [] }), ctx()).bad[0]).toContain('标题太长')
+  })
+
+  it('JSON 不合法也是一条坏行（不是异常）', () => {
+    const r = parseActions('@@plan {oops', ctx())
+    expect(r.actions).toHaveLength(0)
+    expect(r.bad[0]).toContain('JSON 不合法')
+  })
+
+  it('一份回复只给一份计划：第二份说人话，不静默丢', () => {
+    const text = [plan(twoSteps), plan(twoSteps)].join('\n')
+    const r = parseActions(text, ctx())
+    expect(r.bad[0]).toContain('一份回复里只给一份计划')
+    expect(r.actions).toHaveLength(2)
+  })
+
+  it('步数超上限 → 整份不执行', () => {
+    const many = { title: '太多', steps: Array.from({ length: 6 }, (_, i) => ({ title: `第${i + 1}步`, action: { type: 'todo.add', text: 'x' } })) }
+    const r = parseActions(plan(many), ctx())
+    expect(r.actions).toHaveLength(0)
+    expect(r.bad[0]).toContain('超过')
+  })
+
+  it('预算照旧：计划放不下就**整份不执行**（不砍掉其中几步）', () => {
+    const two = { title: '两步', steps: [{ title: 'a', action: { type: 'todo.add', text: 'x' } }, { title: 'b', action: { type: 'todo.add', text: 'y' } }] }
+    const text = [act({ type: 'todo.add', text: '占位' }), act({ type: 'todo.add', text: '占位' }), act({ type: 'todo.add', text: '占位' }), act({ type: 'todo.add', text: '占位' }), plan(two)].join('\n')
+    const r = parseActions(text, ctx())
+    expect(r.actions).toHaveLength(4)
+    expect(r.plan).toBeUndefined()
+    expect(r.bad[0]).toContain('整份没有执行')
+  })
+
+  it('计划行也要被剥掉（历史里不留 JSON）', () => {
+    const text = ['我说：', plan(twoSteps), '完了'].join('\n')
+    expect(stripActionLines(text)).toBe('我说：\n完了')
+  })
+
+  it('时间线里计划步骤带「计划 N/M」前缀，其余动作原样', () => {
+    const text = [act({ type: 'memory.add', text: '先记住' }), plan(twoSteps)].join('\n')
+    const r = parseActions(text, ctx())
+    const labels = proposalLabels(r.actions, r.plan)
+    expect(labels[0]).toBe('记住：先记住')
+    expect(labels[1]).toBe('计划 1/2 · 把餐饮那笔记上')
+    expect(labels[2]).toBe('计划 2/2 · 看一眼账卡')
+  })
+
+  it('没给标题的那一步落回动作的人话', () => {
+    const noTitle = { title: 'x', steps: [{ action: { type: 'todo.add', text: '买牛奶' } }] }
+    const r = parseActions(plan(noTitle), ctx())
+    expect(proposalLabels(r.actions, r.plan)[0]).toBe('计划 1/1 · 加一条待办：买牛奶')
+  })
+
+  it('能力说明里写清了计划怎么写（模型看得见格式）', () => {
+    const p = actionPrompt()
+    expect(p).toContain('@@plan')
+    expect(p).toContain('steps')
+    expect(p).toContain('任一步对不上')
   })
 })

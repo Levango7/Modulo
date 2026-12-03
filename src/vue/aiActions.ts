@@ -31,12 +31,25 @@ import {
   type TaskStepStatus,
 } from './tasks'
 import { builtinToolSpecs, TOOL_ENTRIES, type ToolSpecLite } from './toolRegistry'
+import { PLAN_MAX_STEPS, PLAN_TITLE_MAX, planStepDraft, type PlanStepDraft } from './plan'
 
 /** 下发形状的真身在注册表；老调用方继续从本文件 import（类型只此一处定义） */
 export type { ToolSpecLite } from './toolRegistry'
 
 /** 动作行的前缀（行首；前后允许空白与代码围栏的 `` ` ``） */
 export const ACTION_PREFIX = '@@act'
+/**
+ * 计划行的前缀（F-16，2026-12-03）。**与 `@@act` 平级但不是同一种东西**：
+ * `@@act` 是一步动作，`@@plan` 是**一份有序的步骤清单**（判据①「目标进、计划出」）。
+ *
+ * 为什么不复用 `@@act` 加一个 `type:"plan.propose"`：那会把"计划"塞进 `AiAction` 联合，
+ * 而 `AiAction` 的穷尽表（`UNDO_KIND` / 工具注册表投影）是按**注册表**算的 ——
+ * 计划不是注册表里的工具（它没有 wire 名、也不是模型能调用的工具），
+ * 塞进去就得给注册表加一条 ⇒ **动 wire**（`toolSpecs.golden.json` 要重出），
+ * 而且会顺带把计划暴露给原生 tool-calling 那条路。独立前缀让承诺成立：
+ * **零 wire 改动、零注册表改动**。
+ */
+export const PLAN_PREFIX = '@@plan'
 /** 一次回复最多认几个动作（超出的不执行、列出来说明） */
 export const ACTION_MAX_PER_REPLY = 5
 /** 待办正文上限 */
@@ -158,13 +171,36 @@ export interface ActionTitle {
   instanceId?: string
 }
 
+/**
+ * 一份动作计划在**动作批次里的位置**（F-16）。
+ *
+ * 计划**不是**另一个动作类型 —— 它的每一步**就是**一个动作（已过校验闸门），
+ * 解析时按文本顺序**内联进 `actions`**。于是「首败即停 / 撤销口径 / 逐条状态 / 结果回喂」
+ * 全部**原样复用**，不需要第二套执行路径。
+ *
+ * 这个结构只记"哪一段是计划"：时间线据此把计划的步骤显示成「计划 1/3 · …」，
+ * 任务页据此把计划与执行链一一对上。
+ */
+export interface PlanRange {
+  /** 计划标题（模型给的；没给就是空串） */
+  title: string
+  /** 计划第一步在 `actions` 里的下标 */
+  start: number
+  /** 步数 */
+  count: number
+  /** 每一步的人话标题（模型给的；`null` = 没给，界面落回动作的人话） */
+  stepTitles: (string | null)[]
+}
+
 export interface ParsedActions {
   /** 剥掉动作行之后的展示文本（连续空行折叠、尾部空白清掉） */
   clean: string
-  /** 校验通过、可以执行的提议（按出现顺序） */
+  /** 校验通过、可以执行的提议（按出现顺序；**计划的步骤内联在这里**） */
   actions: AiAction[]
   /** 看不懂 / 不合法 / 超量的行 —— 界面用人话说出来，不许静默丢 */
   bad: string[]
+  /** 这一份回复里的动作计划（没有就是 undefined） */
+  plan?: PlanRange
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
@@ -189,6 +225,61 @@ function actBody(line: string): string | null {
   const t = line.trim().replace(/^[`\s]+/, '')
   if (!t.startsWith(ACTION_PREFIX)) return null
   return t.slice(ACTION_PREFIX.length).trim().replace(/[`\s]+$/, '')
+}
+
+/** 计划行的行首判定（与 `actBody` 同一口径，只是前缀不同） */
+function planBody(line: string): string | null {
+  const t = line.trim().replace(/^[`\s]+/, '')
+  if (!t.startsWith(PLAN_PREFIX)) return null
+  return t.slice(PLAN_PREFIX.length).trim().replace(/[`\s]+$/, '')
+}
+
+/**
+ * 一行计划 → 步骤与标题；或一条"为什么不行"（F-16）。
+ *
+ * **每一步都过 `actionFromObject` 那道闸门** —— 与 `@@act` 完全同一道。
+ * 不另写一份校验：两份校验迟早漂移，而这里每一条都是「能不能写用户数据」的门槛。
+ *
+ * **一步对不上，整份计划都不执行**（与「批量 ≠ 猜」同纪律）：计划是一个整体，
+ * 缺一步的计划不是用户批准过的那份。
+ */
+function parsePlanLine(
+  raw: string,
+  ctx: ActionContext,
+): { steps: AiAction[]; drafts: PlanStepDraft[]; title: string } | { bad: string } {
+  const body = planBody(raw) ?? ''
+  let o: unknown = null
+  try {
+    o = JSON.parse(body)
+  } catch {
+    return { bad: `有一份计划没看懂（JSON 不合法）：${clip(raw.trim(), 60)}` }
+  }
+  if (!isRec(o)) return { bad: '有一份计划没看懂（不是对象）' }
+  const title = str(o.title).trim()
+  if (title.length > PLAN_TITLE_MAX) {
+    return { bad: `计划标题太长（超过 ${PLAN_TITLE_MAX} 字）` }
+  }
+  const rawSteps = o.steps
+  if (!Array.isArray(rawSteps)) return { bad: '它想给一份计划，但没写步骤（steps 要是一组）' }
+  if (!rawSteps.length) return { bad: '它给了一份空计划（至少一步）' }
+  if (rawSteps.length > PLAN_MAX_STEPS) {
+    return { bad: `它给的计划有 ${rawSteps.length} 步，超过 ${PLAN_MAX_STEPS} 步 —— 分批做更稳` }
+  }
+  const steps: AiAction[] = []
+  const drafts: PlanStepDraft[] = []
+  for (const rawStep of rawSteps) {
+    if (!isRec(rawStep)) return { bad: '计划里有一步不是对象' }
+    const stepTitle = str(rawStep.title).trim()
+    if (stepTitle.length > PLAN_TITLE_MAX) {
+      return { bad: `计划里有一步的标题太长（超过 ${PLAN_TITLE_MAX} 字）` }
+    }
+    if (rawStep.action === undefined) return { bad: '计划里有一步没写要做什么（缺 action）' }
+    const one = actionFromObject(rawStep.action, ctx)
+    if ('bad' in one) return { bad: `计划里的一步照做不了：${one.bad}` }
+    steps.push(one)
+    drafts.push(planStepDraft(one.type, stepTitle, rawStep.action))
+  }
+  return { steps, drafts, title }
 }
 
 /** v1.9：接受 title 的 7 个动作（都带卡目标；memory.add 没有卡目标，title 一律拒收） */
@@ -628,14 +719,23 @@ export function actionFromToolCall(
 /** 折叠多余空行（剥掉动作行之后容易留下两条连着） */
 const tidy = (s: string): string => s.replace(/\n{3,}/g, '\n\n').replace(/[ \t]+$/gm, '').trimEnd()
 
-/** 把一段文本里所有动作行剥掉（历史回填的展示口径 —— 解析都不做，只去行） */
+/** 把一段文本里所有动作行与计划行剥掉（历史回填的展示口径 —— 解析都不做，只去行） */
 export function stripActionLines(text: string): string {
-  return tidy(text.split('\n').filter((l) => actBody(l) === null).join('\n'))
+  return tidy(
+    text
+      .split('\n')
+      .filter((l) => actBody(l) === null && planBody(l) === null)
+      .join('\n'),
+  )
 }
 
 /**
  * 从一段回复文本里解析动作。返回剥干净之后的展示文本 + 可执行提议 + 坏行说明。
  * 没有动作行时 `clean` 与原文一致（只做尾空白整理）。
+ *
+ * **动作计划（F-16）**：计划行（`@@plan`）的步骤**按文本顺序内联进 `actions`** ——
+ * 于是「一次回复最多 N 个动作」的预算、首败即停、撤销口径、逐条状态、结果回喂
+ * 全部原样复用，不需要第二套执行路径。计划本身只多记一段位置（`PlanRange`）。
  */
 export function parseActions(text: string, ctx: ActionContext): ParsedActions {
   const max = ctx.max ?? ACTION_MAX_PER_REPLY
@@ -643,9 +743,39 @@ export function parseActions(text: string, ctx: ActionContext): ParsedActions {
   const actions: AiAction[] = []
   const bad: string[] = []
   let overflow = 0
+  let plan: PlanRange | undefined
   for (const line of text.split('\n')) {
-    if (actBody(line) === null) {
+    const isAct = actBody(line) !== null
+    const isPlan = planBody(line) !== null
+    if (!isAct && !isPlan) {
       keep.push(line)
+      continue
+    }
+    if (isPlan) {
+      // 一份回复里只给一份计划（第二份是人话说清，不静默丢）
+      if (plan) {
+        bad.push('一份回复里只给一份计划（多出来的那份没有执行）')
+        continue
+      }
+      const r = parsePlanLine(line, ctx)
+      if ('bad' in r) {
+        bad.push(r.bad)
+        continue
+      }
+      // 放不下就**整份不执行**：计划是一个整体，砍掉其中几步就成不了用户批准过的那份
+      if (actions.length + r.steps.length > max) {
+        bad.push(
+          `计划有 ${r.steps.length} 步，放不下（一次最多 ${max} 个动作），整份没有执行`,
+        )
+        continue
+      }
+      plan = {
+        title: r.title,
+        start: actions.length,
+        count: r.steps.length,
+        stepTitles: r.drafts.map((d) => (d.title ? d.title : null)),
+      }
+      actions.push(...r.steps)
       continue
     }
     const r = parseLine(line, ctx)
@@ -660,7 +790,29 @@ export function parseActions(text: string, ctx: ActionContext): ParsedActions {
     actions.push(r)
   }
   if (overflow) bad.push(`动作超过 ${max} 个，多出来的 ${overflow} 个没有执行`)
-  return { clean: tidy(keep.join('\n')), actions, bad }
+  return { clean: tidy(keep.join('\n')), actions, bad, plan }
+}
+
+/**
+ * 提议块里每一行的人话（时间线用）。
+ *
+ * **计划的步骤带「计划 N/M」前缀** —— 这一行是"计划里的第几步"，不是散着的一个动作；
+ * 不标出来的话，界面与用户都会把它读成五个互不相干的提议。
+ */
+export function proposalLabels(
+  actions: readonly AiAction[],
+  plan: PlanRange | undefined,
+  titleOf?: (id: string) => string | undefined,
+  instanceLabelOf?: (id: string) => string,
+): string[] {
+  return actions.map((a, i) => {
+    const base = actionLabel(a, titleOf, instanceLabelOf)
+    if (!plan) return base
+    const k = i - plan.start
+    if (k < 0 || k >= plan.count) return base
+    const t = plan.stepTitles[k]
+    return `计划 ${k + 1}/${plan.count} · ${t || base}`
+  })
 }
 
 /**
@@ -1085,6 +1237,9 @@ export function actionPrompt(): string {
     `同一张卡开了多张实例时（比如两块「习惯」），在动作里加 \`"instanceId":"habit:2"\` 就能定点写那一张；不给就写第一张。实例 id 从 \`context.read\` 看一眼版面清单里抄。`,
     `不想数 id 也可以：在要定点的动作里加 \`"title":"习惯（2）"\`（单实例写卡名，比如 \`"title":"待办"\`；多实例写带序号的标签，从 \`context.read\` 的清单里一字不差地抄）；title 与 moduleId / instanceId / moduleIds 只能给一个。`,
     `一次最多 ${ACTION_MAX_PER_REPLY} 个。动作只是提议 —— 用户点「照做」才会生效，所以正文里照常把你要做的事说清楚；不需要动手就不要写动作行。`,
+    // F-16 动作计划：一条回复里最多一份；计划的每一步都过同一道校验闸门，**一步对不上整份不执行**。
+    `要做的事超过两三个、或有先后次序时，可以给一份**动作计划**：一行 \`${PLAN_PREFIX} {"title":"…","steps":[{"title":"这一步做什么","action":{"type":"…",…}},…]}\`；步骤最多 ${PLAN_MAX_STEPS} 步，每一步就是上面那些动作（**任一步对不上，整份计划都不执行**）；一份回复只给一份计划。`,
+    `动作计划同样只是提议 —— 用户点「照做」才会按顺序执行（首败即停）；执行中要改计划就重新提议一次（别自己接着往下跑）。`,
     `动作执行之后，系统会把结果以一条「${ACTION_RESULT_MARK}」开头的消息发回来 —— 收到它就接着干：还有要做的继续按格式提议（别重复已经做过的），都完成了就用一两句话收尾。`,
     `常用卡 id：${CURATED_IDS.join(' / ')}（其它卡也能摆，摆不上会说明）。`,
   ].join('\n')
