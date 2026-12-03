@@ -2781,14 +2781,21 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     await page.waitForSelector('[data-task-queue]', { timeout: 15000 })
     expect(await text(page, '[data-task-queue]')).toContain('队列 1 条')
     expect(await text(page, '[data-task-queue]')).toContain('第二条任务')
+    // 再排第三条：链式调度必须能连续跑，不是只跑一条就停
+    await page.type('[data-chat-input]', '第三条任务')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => (document.querySelector('[data-task-queue]')?.textContent ?? '').includes('队列 2 条'),
+      { timeout: 15000 },
+    )
     expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(1)
-    // 放行第一条：done 后调度器自动开第二条
+    // 放行第一条：done 后调度器依次开第二、第三条
     await page.evaluate(() => {
       ;(window as unknown as { __STUB_AI_FINISH_HANG__?: () => void }).__STUB_AI_FINISH_HANG__?.()
     })
     await page.waitForFunction(
-      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 2,
-      { timeout: 15000 },
+      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 3,
+      { timeout: 20000 },
     )
     await page.waitForFunction(
       () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
@@ -2797,13 +2804,13 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     await page.waitForFunction(() => document.querySelector('[data-task-queue]') === null, {
       timeout: 15000,
     })
-    // 两条任务、两条会话，都是 done
+    // 三条任务、三条会话，都是 done
     await page.waitForFunction(
       () => {
         const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
         const doc = JSON.parse(raw) as { tasks?: { status: string; conversationId: string | null }[] }
         const tasks = doc.tasks ?? []
-        return tasks.length === 2 && tasks.every((t) => t.status === 'done' && !!t.conversationId)
+        return tasks.length === 3 && tasks.every((t) => t.status === 'done' && !!t.conversationId)
       },
       { timeout: 15000 },
     )
@@ -2818,8 +2825,8 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
         convs: tasks.map((t) => t.conversationId),
       }
     })
-    expect(goals.goals).toEqual(['第一条任务', '第二条任务'])
-    expect(new Set(goals.convs).size).toBe(2)
+    expect(goals.goals).toEqual(['第一条任务', '第三条任务', '第二条任务'])
+    expect(new Set(goals.convs).size).toBe(3)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
 

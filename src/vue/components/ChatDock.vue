@@ -1020,6 +1020,9 @@ async function dispatchQueuedTask(): Promise<void> {
     await runTurn(item.goal, [], [])
   } finally {
     queueDispatching = false
+    // 普通 done 时，done 回调里的 dispatch 会因为 `queueDispatching` 还被占着而跳过；
+    // 这里在 finally 补一脚，链式队列才可能跑第 3 条及以后。
+    void dispatchQueuedTask()
   }
 }
 
