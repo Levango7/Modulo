@@ -113,7 +113,8 @@ function decisionText(d: ToolTrace['decision']): string {
 
 /** 一行元信息：来源 · 风险 · 审批结果 · 耗时（缺的字段不占位） */
 function traceMeta(x: ToolTrace): string {
-  return `${[sourceText(x.source), riskText(x.risk), decisionText(x.decision)].filter(Boolean).join(' · ')} · ${x.ms} ms`
+  const bits = [sourceText(x.source), riskText(x.risk), decisionText(x.decision)].filter(Boolean)
+  return [...bits, `${x.ms} ms`].join(' · ')
 }
 
 /**

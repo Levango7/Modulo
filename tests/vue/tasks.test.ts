@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   adoptPlan,
@@ -1083,5 +1085,32 @@ describe('C9：长任务恢复（resumePrompt）', () => {
     const text = resumePrompt(t)
     expect(Array.from(text)).toHaveLength(TASK_RESUME_MAX)
     expect(text.startsWith('继续完成这个任务：长')).toBe(true)
+  })
+})
+
+/**
+ * F-16 界面接线守卫（纯文本判据，补不了行为但能钉住"接线还在"）。
+ *
+ * 纯层测试证明**规则**对；这两条只证明**坞与任务页真的调了/展示了** ——
+ * 没有它们，把 `tasks.adoptPlan(...)` 或 `proposalLabels(...)` 从组件里删掉，
+ * 单测仍会全绿，而功能已经断了（本仓组件层没有渲染测试设施）。
+ */
+describe('F-16：界面接线守卫', () => {
+  const read = (rel: string): string => readFileSync(resolve(process.cwd(), rel), 'utf8')
+
+  it('对话坞：采纳 / 写回 / 计划标签都接上', () => {
+    const dock = read('src/vue/components/ChatDock.vue')
+    for (const mark of ['tasks.adoptPlan(', 'tasks.updatePlan(', 'planStepsOf(', 'proposalLabels(']) {
+      expect(dock, `对话坞应调用 ${mark}`).toContain(mark)
+    }
+  })
+
+  it('任务页：只读展示动作计划与执行链（不采纳、不写回）', () => {
+    const panel = read('src/vue/components/TaskPanel.vue')
+    for (const mark of ['data-run-plan', 'data-plan-step', 'data-plan-status', 'PLAN_STATUS_LABEL', 'data-run-trace']) {
+      expect(panel, `任务页应渲染 ${mark}`).toContain(mark)
+    }
+    expect(panel).not.toContain('adoptPlan(')
+    expect(panel).not.toContain('updatePlan(')
   })
 })
