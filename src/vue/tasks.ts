@@ -193,6 +193,8 @@ export const TASK_RESUME_MAX = 280
 export interface TaskResumeRequest {
   text: string
   taskId: string
+  /** 交接时任务的会话 id；坞用它校验「发送时还在同一段会话」——载入期间切走就不接回 */
+  conversationId: string | null
 }
 
 /** C9：只有被中断的任务才提供「继续」—— 完成的没有下一程，运行中的已经有输入框 */
@@ -210,7 +212,10 @@ export function canResume(task: Task): boolean {
 function resumeOneLine(s: string): string {
   return s
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
-    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    // bidi 覆盖 / 零宽 / 软连字符 / ALM / 蒙古文元音分隔符 / WORD JOINER 家族 / BOM
+    .replace(/[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g, '')
+    // Unicode Tag 区（隐藏指令载体）
+    .replace(/[\u{e0001}\u{e0020}-\u{e007f}]/gu, '')
     .replace(/\s+/g, ' ')
     .trim()
 }

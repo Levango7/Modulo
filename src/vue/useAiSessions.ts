@@ -33,6 +33,11 @@ export interface AiSessionsApi {
   error: Ref<string | null>
   /** 列表请求在途（防双击重复拉，UI 据此禁用刷新钮） */
   loading: Ref<boolean>
+  /**
+   * 单条会话的消息体在途（C9）：与 `loading` 分开 —— 列表刷新与「打开一条会话」是两种
+   * 语义，混用会让 `send` 在刷新列表时被误拦，也会让「继续任务」的载入窗口漏拦。
+   */
+  loadingConversation: Ref<boolean>
   refresh(): Promise<void>
   /** 取一条会话的消息体；调用方（坞）负责把 turns 换成返回值并把 active 指过去由这里做 */
   load(id: string): Promise<{ id: string; messages: HistoryMsg[] }>
@@ -48,6 +53,7 @@ export function createAiSessions(): AiSessionsApi {
   const activeId = ref<string | null>(null)
   const error = ref<string | null>(null)
   const loading = ref(false)
+  const loadingConversation = ref(false)
 
   async function refresh(): Promise<void> {
     if (loading.value) return
@@ -63,6 +69,7 @@ export function createAiSessions(): AiSessionsApi {
   }
 
   async function load(id: string): Promise<{ id: string; messages: HistoryMsg[] }> {
+    loadingConversation.value = true
     try {
       const d = await invoke<{ id: string; messages: HistoryMsg[] }>('ai_history_get', { id })
       activeId.value = d.id
@@ -72,6 +79,8 @@ export function createAiSessions(): AiSessionsApi {
     } catch (err) {
       error.value = String(err)
       throw err
+    } finally {
+      loadingConversation.value = false
     }
   }
 
@@ -101,5 +110,17 @@ export function createAiSessions(): AiSessionsApi {
     activeId.value = null
   }
 
-  return { items, lastLoaded, activeId, error, loading, refresh, load, remove, clearAll, startNew }
+  return {
+    items,
+    lastLoaded,
+    activeId,
+    error,
+    loading,
+    loadingConversation,
+    refresh,
+    load,
+    remove,
+    clearAll,
+    startNew,
+  }
 }

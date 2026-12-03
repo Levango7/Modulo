@@ -219,6 +219,14 @@ function beginTask(goal: string): void {
   if (!tasks) return
   const conv = conversationId.value
   if (conv) {
+    // C9：交接要求的是别的会话 = 用户在载入期间切走了 —— 这次发送按当前会话的普通消息
+    // 处理，并如实说一句，免得用户以为还在接着原任务。
+    if (resumeTaskId !== null && resumeConvId !== null && conv !== resumeConvId) {
+      notice.value = '已切换到其他会话，这次不再接回原任务'
+    }
+    // 会话已给出权威归属：C9 的临时指针无论用没用上都必须作废。
+    resumeTaskId = null
+    resumeConvId = null
     const found = tasks.findByConversation(conv)
     if (found) {
       // 同一会话的后续消息：追加一次 run、状态回 running（C3.1，reviewer I-3）——
@@ -228,8 +236,6 @@ function beginTask(goal: string): void {
     } else {
       currentTaskId = tasks.start(goal).id
     }
-    // 会话已给出权威归属：C9 的临时指针无论用没用上都必须作废
-    resumeTaskId = null
     return
   }
   /**
@@ -317,12 +323,15 @@ const threadEl = ref<HTMLElement | null>(null)
 const taskResume = inject<Ref<TaskResumeRequest | null> | null>('taskResume', null)
 /** 本次草稿要接回的任务（只在「没有会话 id」的首轮失败任务上用到，见 beginTask） */
 let resumeTaskId: string | null = null
+/** 交接里那次的会话 id：发送时若已切到别的会话，就不接回（C9 安全回执 N-2） */
+let resumeConvId: string | null = null
 watch(
   () => taskResume?.value ?? null,
   (v) => {
     if (!v) return
     draft.value = v.text
     resumeTaskId = v.taskId
+    resumeConvId = v.conversationId
     if (taskResume) taskResume.value = null
     expand()
     void nextTick(() => composerRef.value?.focus())
@@ -867,7 +876,8 @@ async function send(): Promise<void> {
   const text = draft.value.trim()
   // C9 安全回执 M-1：会话正在载入时不许发 —— 否则 beginTask 读到的是旧 activeId，
   // 而随后的 `lastLoaded` 又会 bumpToken 把这一轮掐掉（消息与任务两边都对不上）。
-  if (!text || busy.value || sessions.loading.value) return
+  // 用 `loadingConversation` 而不是 `loading`：后者是列表刷新，语义不同。
+  if (!text || busy.value || sessions.loadingConversation.value) return
   const usedChips = chips.value.slice()
   const usedFiles = files.value.slice()
   draft.value = ''
@@ -1328,6 +1338,7 @@ function newConversation(): void {
   currentTaskId = null
   // C9：用户明确点了「新对话」—— 上一屏带回的「继续」意图一并作废
   resumeTaskId = null
+  resumeConvId = null
   turns.value = []
   chips.value = []
   // 附件属于"这次对话"：新开一条就该清空（思考档位是偏好，留着）

@@ -818,13 +818,13 @@ describe('C9：长任务恢复（resumePrompt）', () => {
     expect(text.includes('\n')).toBe(false)
   })
 
-  it('控制字符 / bidi 覆盖 / 零宽字符不进入草稿（看到的顺序 = 发送的顺序）', () => {
+  it('控制字符 / bidi 覆盖 / 零宽 / Tag 区不进入草稿（看到的顺序 = 发送的顺序）', () => {
     const t = T({
-      goal: 'a\u202eb\u200bc\u0007',
-      plan: [{ id: 's1', title: 'x\u2066y\u200fz', status: 'doing' as const }],
+      goal: 'a\u202eb\u200b\u00adc\u2060\u0007d\ufeff',
+      plan: [{ id: 's1', title: 'x\u2066y\u200f\u061cz\u180e\u{e0020}w', status: 'doing' as const }],
     })
     expect(resumePrompt(t)).toBe(
-      '继续完成这个任务：abc；计划 0/1 步已完成，下一步：xyz',
+      '继续完成这个任务：abc d；计划 0/1 步已完成，下一步：xyzw',
     )
   })
 

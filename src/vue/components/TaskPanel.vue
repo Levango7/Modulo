@@ -112,6 +112,9 @@ async function resume(t: Task): Promise<void> {
       sessions.startNew()
       try {
         await sessions.load(t.conversationId)
+        // C9 安全回执 N-2：载入期间用户若从会话栏切到别的会话，activeId 会变 ——
+        // 这时**不交付**交接（否则草稿会把 A 的目标带进 D 的会话）。
+        if (sessions.activeId.value !== t.conversationId) return
       } catch {
         // 会话已被删除：startNew 已归零，发送时由 resumeTaskId 接回 A 并建新 conv。
       }
@@ -119,7 +122,9 @@ async function resume(t: Task): Promise<void> {
       sessions.startNew()
     }
   }
-  if (taskResume) taskResume.value = { text: resumePrompt(t), taskId: t.id }
+  if (taskResume) {
+    taskResume.value = { text: resumePrompt(t), taskId: t.id, conversationId: t.conversationId }
+  }
 }
 </script>
 

@@ -100,6 +100,23 @@ describe('useAiSessions：load 的成功与失败两条路', () => {
     expect(got).toBe(d)
   })
 
+  it('load 在途：loadingConversation=true（与列表 loading 分开），完成即归位', async () => {
+    let settle!: (v: { id: string; messages: HistoryMsg[] }) => void
+    const pending = new Promise<{ id: string; messages: HistoryMsg[] }>((r) => {
+      settle = r
+    })
+    invoke.mockReturnValueOnce(pending)
+    const s = createAiSessions()
+    const p = s.load('conv-7')
+    expect(s.loadingConversation.value).toBe(true)
+    // 列表刷新语义不被占用：C9 的 send 守卫只认这一条
+    expect(s.loading.value).toBe(false)
+    settle(detail('conv-7'))
+    await p
+    expect(s.loadingConversation.value).toBe(false)
+    expect(s.activeId.value).toBe('conv-7')
+  })
+
   it('load 失败：写 error 且重新抛出，activeId / lastLoaded 不被写脏', async () => {
     invoke.mockRejectedValueOnce(new Error('读不到这条会话'))
     const s = createAiSessions()
