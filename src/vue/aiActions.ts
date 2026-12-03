@@ -24,6 +24,7 @@
 
 import { MEMORY_TEXT_MAX } from './aiMemory'
 import {
+  TASK_ARTIFACT_LABEL_MAX,
   TASK_PLAN_STEPS_MAX,
   TASK_PLAN_TITLE_MAX,
   TASK_STEP_STATUS_LABEL,
@@ -740,25 +741,31 @@ export interface ArtifactDraft {
   label: string
 }
 
-const ARTIFACT_LABEL_MAX = 120
-
 const artifactText = (s: string): string =>
   s.replace(/\s+/g, ' ').replace(/\s*：\s*/g, '：').trim()
 
 function artifactLabel(text: string): string {
-  return Array.from(artifactText(text)).slice(0, ARTIFACT_LABEL_MAX).join('')
+  return Array.from(artifactText(text)).slice(0, TASK_ARTIFACT_LABEL_MAX).join('')
 }
 
 /**
- * 一次「动手」会产出什么（C7 产物账本）。只覆盖**写产品数据**的动作：
- * 读 / 计划 / 任务查询不产生产物；卡片 / 待办 / 记账 / 便签 / 倒数日 / 习惯 /
- * 记忆 / 资料 / 技能各给一行标签，**不带结果正文**。
+ * 一次「动手」会产出什么（C7 产物账本）。只覆盖**新增内容**的动作：
+ * 读 / 计划 / 任务查询不产生产物；卡片 / 待办 / 记账 / 便签 / 倒数日 / 记忆 / 资料 /
+ * 技能各给一行标签，**不带结果正文**。
+ *
+ * 勾选 / 打卡类（`todo.done` / `todo.done_many` / `habit.check` / `habit.check_many`）
+ * **不算产物**：它们可能因为「本来就没有待办 / 今天已打卡」而无副作用地成功，
+ * 记成产物会让账本说谎。它们是状态变更，不是新增内容（C7 reviewer I-2）。
  */
 export function artifactOf(a: AiAction): ArtifactDraft | null {
   switch (a.type) {
     case 'context.read':
     case 'task.current':
     case 'task.plan':
+    case 'habit.check':
+    case 'todo.done':
+    case 'todo.done_many':
+    case 'habit.check_many':
       return null
     case 'addCard':
       return { kind: a.type, label: artifactLabel(`摆卡：${a.moduleId}`) }
@@ -773,14 +780,6 @@ export function artifactOf(a: AiAction): ArtifactDraft | null {
       return { kind: a.type, label: artifactLabel(`便签：${a.text}`) }
     case 'countdown.set':
       return { kind: a.type, label: artifactLabel(`倒数日：${a.label} · ${a.date}`) }
-    case 'habit.check':
-      return { kind: a.type, label: '习惯打卡' }
-    case 'todo.done':
-      return { kind: a.type, label: artifactLabel(`勾掉待办${a.title ? `：${a.title}` : ''}`) }
-    case 'todo.done_many':
-      return { kind: a.type, label: `勾掉 ${a.instanceIds.length} 条待办` }
-    case 'habit.check_many':
-      return { kind: a.type, label: `给 ${a.instanceIds.length} 个习惯打卡` }
     case 'memory.add':
       return { kind: a.type, label: artifactLabel(`记忆：${a.text}`) }
     case 'knowledge.add':

@@ -1341,6 +1341,19 @@ describe('C7：产物标签（artifactOf）', () => {
     expect(artifactOf({ type: 'context.read' })).toBe(null)
     expect(artifactOf({ type: 'task.current' })).toBe(null)
     expect(artifactOf({ type: 'task.plan', steps: [{ title: 'a' }] })).toBe(null)
+    // C7.1：勾选 / 打卡可能是无副作用成功，不算产物
+    expect(artifactOf({ type: 'habit.check' })).toBe(null)
+    expect(artifactOf({ type: 'todo.done' })).toBe(null)
+    expect(artifactOf({ type: 'todo.done_many', instanceIds: ['a', 'b'] })).toBe(null)
+    expect(artifactOf({ type: 'habit.check_many', instanceIds: ['a'] })).toBe(null)
+    expect(artifactOf({ type: 'addCard', moduleId: 'todo' })).toEqual({
+      kind: 'addCard',
+      label: '摆卡：todo',
+    })
+    expect(artifactOf({ type: 'skill.add', name: '三步总结', text: 'x' })).toEqual({
+      kind: 'skill.add',
+      label: '技能：三步总结',
+    })
   })
 
   it('标签 120 码点封顶，换行折成空格，不复制正文', () => {

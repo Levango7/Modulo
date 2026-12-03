@@ -119,7 +119,10 @@ async function openConversation(t: Task): Promise<void> {
         </div>
         <div v-if="t.artifacts?.length" class="tp-artifacts" :data-task-artifacts="t.id">
           <span class="tp-artifacts-head">
-            产物：{{ t.artifacts.length }} 项{{ t.artifacts.length >= TASK_ARTIFACTS_MAX ? '（最近）' : '' }}
+            <template v-if="t.artifacts.length >= TASK_ARTIFACTS_MAX">
+              最近 {{ t.artifacts.length }} 项
+            </template>
+            <template v-else>产物：{{ t.artifacts.length }} 项</template>
           </span>
           <ul>
             <li v-for="a in t.artifacts" :key="a.id" :data-artifact-kind="a.kind">{{ a.label }}</li>

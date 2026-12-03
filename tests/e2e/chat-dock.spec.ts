@@ -517,6 +517,10 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     const led = await taskLedger(page)
     expect(led, '续轮不建第二条任务').toHaveLength(1)
     expect(led[0]!.status).toBe('done')
+    // C7.1：原生 tool-calling 成功写入也要在任务页留下产物
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
+    expect(await text(page, '[data-task-artifacts]')).toContain('待办：买牛奶')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
