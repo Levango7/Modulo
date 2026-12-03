@@ -154,6 +154,24 @@ describe('useAiSessions：load 的成功与失败两条路', () => {
     expect(s.activeId.value).toBeNull()
   })
 
+  it('删除会话先作废在途 load：delete 之后旧 load 才 resolve，也不许写回 activeId', async () => {
+    let settleLoad!: (v: { id: string; messages: HistoryMsg[] }) => void
+    invoke
+      .mockReturnValueOnce(new Promise((r) => { settleLoad = r }))
+      .mockResolvedValueOnce(undefined) // ai_history_delete
+      .mockResolvedValueOnce([]) // refresh 列表
+    const s = createAiSessions()
+    const p = s.load('conv-c')
+    const r = s.remove('conv-c')
+    // load 在 delete 返回后才 resolve：epoch 已前移，只能把详情返回调用方
+    settleLoad(detail('conv-c'))
+    await p
+    await r
+    expect(s.activeId.value).toBeNull()
+    expect(s.lastLoaded.value).toBeNull()
+    expect(s.loadingConversation.value).toBe(false)
+  })
+
   it('load 失败：写 error 且重新抛出，activeId / lastLoaded 不被写脏', async () => {
     invoke.mockRejectedValueOnce(new Error('读不到这条会话'))
     const s = createAiSessions()

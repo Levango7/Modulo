@@ -104,13 +104,14 @@ export function createAiSessions(): AiSessionsApi {
   }
 
   async function remove(id: string): Promise<void> {
+    // C9：删除是明确的会话动作 —— **先**作废在途 load，再等 IPC；
+    // 否则旧 load 可能抢在 delete 返回前把 activeId 写回来。
+    loadSeq += 1
+    loadEpoch.value += 1
+    loadingConversation.value = false
     try {
       await invoke('ai_history_delete', { id })
       if (activeId.value === id) activeId.value = null
-      // C9 reviewer Minor：删掉一条会话后，任何在途 load 都不许再把 activeId 写回来
-      loadSeq += 1
-      loadEpoch.value += 1
-      loadingConversation.value = false
       error.value = null
       await refresh()
     } catch (err) {
@@ -119,13 +120,13 @@ export function createAiSessions(): AiSessionsApi {
   }
 
   async function clearAll(): Promise<void> {
+    // 清空历史同理：先作废在途 load
+    loadSeq += 1
+    loadEpoch.value += 1
+    loadingConversation.value = false
     try {
       await invoke('ai_history_clear')
       activeId.value = null
-      // 清空历史同理：在途 load 作废
-      loadSeq += 1
-      loadEpoch.value += 1
-      loadingConversation.value = false
       error.value = null
       await refresh()
     } catch (err) {
