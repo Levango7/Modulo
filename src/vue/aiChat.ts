@@ -208,6 +208,10 @@ export const EXCERPT_MAX = 400
 export const CONTEXT_MAX = 2000
 /** 发给模型的历史条数上限（一问一答算两条）。长对话靠会话历史兜底，不靠无限上下文 */
 export const HISTORY_MAX = 12
+/** C8：送给模型的历史字符预算；超过后把较早轮次压成一段本地摘录（不额外调模型） */
+export const HISTORY_CHARS_BUDGET = 6000
+/** C8：摘录本身的上限（system 块里也要有界） */
+export const HISTORY_SUMMARY_MAX = 400
 /** `@` 候选一次最多列几个（再多就没法用方向键选了） */
 export const CHOICE_MAX = 6
 
@@ -612,6 +616,71 @@ export function outgoingFromTurns(turns: readonly ChatTurn[], max: number = HIST
   return done.slice(Math.max(0, done.length - max)).map((t) => ({ role: t.role, content: t.content }))
 }
 
+/** 一段对话摘录（码点安全）；换行折成空格，超长加省略号 */
+function summaryExcerpt(content: string, max: number): string {
+  const one = content.replace(/\s+/g, ' ').trim()
+  const chars = Array.from(one)
+  return chars.length <= max ? one : `${chars.slice(0, max).join('')}…`
+}
+
+/** 较早轮次的本地摘录：首尾各取几轮，中间用「另有 N 轮」如实说；整段有界 */
+function summarizeOlder(turns: readonly OutgoingMsg[], count: number): string {
+  const lines: string[] = []
+  const head = turns.length > 6 ? turns.slice(0, 3) : turns
+  const tail = turns.length > 6 ? turns.slice(-3) : []
+  const omitted = turns.length > 6 ? turns.length - 6 : 0
+  const one = (m: OutgoingMsg): string =>
+    `${m.role === 'user' ? '用户' : 'AI'}：${summaryExcerpt(m.content, 60)}`
+  for (const m of head) lines.push(one(m))
+  if (omitted > 0) lines.push(`…（另有 ${omitted} 轮未展开）`)
+  for (const m of tail) lines.push(one(m))
+  const body = `较早对话（已压缩 ${count} 轮）：\n${lines.join('\n')}`
+  const chars = Array.from(body)
+  return chars.length <= HISTORY_SUMMARY_MAX
+    ? body
+    : `${chars.slice(0, HISTORY_SUMMARY_MAX).join('')}…（摘要已截断）`
+}
+
+export interface CompactedHistory {
+  kept: OutgoingMsg[]
+  /** 较早内容的本地摘录；没有压缩时为 null */
+  summary: string | null
+  /** 被压掉的轮数（界面据此显示「已压缩 N 轮」） */
+  compressed: number
+}
+
+/**
+ * C8：历史超过字符预算时，**保留最近若干轮 + 把较早轮次压成一段本地摘录**。
+ * 不是模型总结（那要额外调用、要花钱，也会把预算又吃回去），而是确定性的有界摘录：
+ * 首尾各几轮 + 被省略轮数；调用方把 summary 拼进 system 块。
+ */
+export function compactHistory(
+  turns: readonly ChatTurn[],
+  budget: number = HISTORY_CHARS_BUDGET,
+  max: number = HISTORY_MAX,
+): CompactedHistory {
+  const done = turns.filter((t) => t.status === 'done' && t.content.trim() !== '')
+  const all = done.map((t) => ({ role: t.role, content: t.content }))
+  const total = all.reduce((n, m) => n + m.content.length, 0)
+  if (total <= budget && all.length <= max) {
+    return { kept: all, summary: null, compressed: 0 }
+  }
+  const kept: OutgoingMsg[] = []
+  let used = 0
+  for (let i = all.length - 1; i >= 0 && kept.length < max; i--) {
+    const one = all[i]!
+    if (kept.length > 0 && used + one.content.length > budget) break
+    kept.unshift(one)
+    used += one.content.length
+  }
+  const older = all.slice(0, all.length - kept.length)
+  return {
+    kept,
+    summary: summarizeOlder(older, older.length),
+    compressed: older.length,
+  }
+}
+
 /** 引用块要用到的卡片内容来源（组件那半从 `cardData` 现取，这里只声明形状） */
 export interface ExcerptSource {
   sticky: string
@@ -1006,12 +1075,14 @@ export function buildMessages(
   /** 「AI 记忆」（第十五笔）：常驻注入（预算在 memoryBlock 里封顶）；不给 = 不注入 */
   memory: readonly MemoryEntry[] = [],
 ): OutgoingMsg[] {
-  const history = outgoingFromTurns(turns)
+  const compacted = compactHistory(turns)
   const block = contextBlock(chips, excerptOf)
   // 能力说明（第十二笔「AI 动手」）：**每次都带** —— 模型得一直知道"可以动手"，
-  // 不然只有引用了卡片那几轮才想得起来摆卡。仍只有一条 system（块 / 记忆 / 说明拼在一起）。
-  const sys = [block, memoryBlock(memory), actionPrompt()].filter((s): s is string => !!s).join('\n\n')
-  return [{ role: 'system', content: sys }, ...history]
+  // 不然只有引用了卡片那几轮才想得起来摆卡。仍只有一条 system（块 / 记忆 / 摘要 / 说明拼在一起）。
+  const sys = [block, memoryBlock(memory), compacted.summary, actionPrompt()]
+    .filter((s): s is string => !!s)
+    .join('\n\n')
+  return [{ role: 'system', content: sys }, ...compacted.kept]
 }
 
 /** 历史详情 → 气泡。只认 user/assistant：system 是拼给模型的，不该出现在界面里 */

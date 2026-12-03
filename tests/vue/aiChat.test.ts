@@ -12,6 +12,7 @@ import {
   canShowDock,
   cardChoices,
   charsLabel,
+  compactHistory,
   contextBlock,
   contextUsage,
   excerptFor,
@@ -532,6 +533,47 @@ describe('组装请求', () => {
     const turns = Array.from({ length: 20 }, (_, i) => turn({ content: `第 ${i} 条` }))
     const out = outgoingFromTurns(turns, 3)
     expect(out.map((m) => m.content)).toEqual(['第 17 条', '第 18 条', '第 19 条'])
+  })
+
+  it('C8 压缩：预算内且条数未超 → 不压缩；超出条数 → 保留最近 max 条并把较早的压成摘录', () => {
+    const short = Array.from({ length: 3 }, (_, i) => turn({ content: `第 ${i} 条` }))
+    expect(compactHistory(short, 10_000, 12)).toEqual({
+      kept: short.map((t) => ({ role: t.role, content: t.content })),
+      summary: null,
+      compressed: 0,
+    })
+
+    const many = Array.from({ length: 20 }, (_, i) =>
+      turn({ role: i % 2 === 0 ? 'user' : 'assistant', content: `第 ${i} 条` }),
+    )
+    const cut = compactHistory(many, 10_000, 3)
+    expect(cut.kept.map((m) => m.content)).toEqual(['第 17 条', '第 18 条', '第 19 条'])
+    expect(cut.compressed).toBe(17)
+    expect(cut.summary).toContain('已压缩 17 轮')
+    expect(cut.summary).toContain('第 0 条')
+    expect(cut.summary).toContain('另有 11 轮未展开')
+    const longOlder = Array.from({ length: 20 }, () => turn({ content: 'x'.repeat(60) }))
+    const capped = compactHistory(longOlder, 100_000, 12)
+    expect(capped.summary?.endsWith('…（摘要已截断）')).toBe(true)
+  })
+
+  it('C8 压缩：字符预算超了保留最近一条（至少一条），摘录进 system 块', () => {
+    const turns = [
+      turn({ content: '旧'.repeat(1000) }),
+      turn({ content: '新'.repeat(1000) }),
+    ]
+    const cut = compactHistory(turns, 1500)
+    expect(cut.kept).toEqual([{ role: 'user', content: '新'.repeat(1000) }])
+    expect(cut.compressed).toBe(1)
+    expect(cut.summary).toContain('旧旧')
+    const long = [
+      turn({ content: '旧'.repeat(4000) }),
+      turn({ content: '新'.repeat(4000) }),
+    ]
+    const out = buildMessages(long, [], () => '')
+    expect(out[0].role).toBe('system')
+    expect(out[0].content).toContain('较早对话（已压缩 1 轮）')
+    expect(out.slice(1)).toEqual([{ role: 'user', content: '新'.repeat(4000) }])
   })
 
   it('有引用时 system 块在最前（引用块 + 能力说明）；没引用时也有一条 system（只装能力说明）', () => {

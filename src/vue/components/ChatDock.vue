@@ -38,6 +38,7 @@ import {
   addFiles,
   attachmentLine,
   buildMessages,
+  compactHistory,
   contextUsage,
   cardChoices,
   excerptFor,
@@ -309,6 +310,11 @@ const excerptOf = (c: CardChoice): string =>
 const chipsDocs = computed(() => chips.value.filter((c) => c.module === 'knowledge').length)
 const chipsSkills = computed(() => chips.value.filter((c) => c.module === 'skills').length)
 const usage = computed(() => contextUsage(chips.value, excerptOf))
+/** C8：较早历史被自动压缩时的提示（按当前气泡现算，与 buildMessages 同源） */
+const historyNote = computed(() => {
+  const compacted = compactHistory(turns.value)
+  return compacted.compressed ? `已压缩 ${compacted.compressed} 轮` : null
+})
 const permLine = computed(() =>
   permNote(chips.value.length - chipsDocs.value - chipsSkills.value, chipsDocs.value, chipsSkills.value),
 )
@@ -1398,6 +1404,7 @@ onBeforeUnmount(() => {
         :thinking="thinking"
         :provider-model="providerModel"
         :usage="usage"
+        :history-note="historyNote"
         :perm-line="permLine"
         :files-note="filesNote"
         :can-summarize="canSummarize"
