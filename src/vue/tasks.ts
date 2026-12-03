@@ -507,6 +507,19 @@ export function attachConversation(tasks: readonly Task[], id: string, conversat
 }
 
 /**
+ * C9：确认任务的会话已被删除后，清掉指向它的 `conversationId`。
+ *
+ * 为什么必须清：`startRun` 会把旧 `conversationId` 复制给新 run，而 `attachConversation`
+ * 只回填「没有会话 id」的 run —— 留着死链接会让恢复后的 run 永远指向一个不存在的会话。
+ * 无链接 / 找不到任务 ⇒ 原样返回同一引用（调用方跳过落盘）。
+ */
+export function detachConversation(tasks: readonly Task[], id: string, at: number): readonly Task[] {
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0 || tasks[idx]!.conversationId === null) return tasks
+  return tasks.map((t, i) => (i === idx ? { ...t, conversationId: null, updatedAt: at } : t))
+}
+
+/**
  * 结算：**只在 `running` 上生效**（重复结算 / 已终态 = 原样返回），
  * 同时把最近一次未收尾的 run 收掉。
  */

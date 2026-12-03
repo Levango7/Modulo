@@ -6,6 +6,7 @@ import {
   attachConversation,
   canResume,
   cutGoal,
+  detachConversation,
   findTaskByConversation,
   formatRunTools,
   newTask,
@@ -306,6 +307,20 @@ describe('按会话反查 / 删除', () => {
 
   it('删除只删那一条', () => {
     expect(removeTask([T({ id: 'a' }), T({ id: 'b' })], 'a').map((t) => t.id)).toEqual(['b'])
+  })
+
+  it('C9 detachConversation：清掉指向已删会话的链接；无链接 / 找不到保持同一引用', () => {
+    const linked = T({ conversationId: 'conv-deleted' })
+    const other = T({ id: 'other', conversationId: 'conv-live' })
+    const next = detachConversation([linked, other], 't1', 9)
+    expect(next[0]!.conversationId).toBeNull()
+    expect(next[0]!.updatedAt).toBe(9)
+    // 别的任务原样（同一个对象）
+    expect(next[1]).toBe(other)
+    const plain = T()
+    const list = [plain]
+    expect(detachConversation(list, 't1', 9)).toBe(list)
+    expect(detachConversation(list, 'nope', 9)).toBe(list)
   })
 })
 

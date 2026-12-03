@@ -117,6 +117,8 @@ async function resume(t: Task): Promise<void> {
         if (sessions.activeId.value !== t.conversationId) return
       } catch {
         // 会话已被删除：startNew 已归零，发送时由 resumeTaskId 接回 A 并建新 conv。
+        // 同步清掉任务上的死链接 —— 否则 reopen 复制旧 id，attach 又只回填空链接。
+        api?.detachConversation(t.id)
       }
     } else {
       sessions.startNew()

@@ -61,6 +61,26 @@ describe('attachRun / settle：状态与链接都落盘', () => {
     expect(reopened.tasks.value[0]!.runs[0]!.conversationId).toBe('conv-1')
   })
 
+  it('C9 detachConversation：死链接清掉并落盘；reopen 的新 run 从 null 起跑再回填', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    const t = api.start('整理旅行清单')
+    api.attachRun(t.id, 'conv-gone')
+    api.detachConversation(t.id)
+    const reopened = createTasks(storage, at(100))
+    expect(reopened.tasks.value[0]!.conversationId).toBeNull()
+    // 恢复后新 run 不再复制死链接；attach 才把它接到新会话
+    api.reopen(t.id)
+    expect(api.tasks.value[0]!.runs.at(-1)!.conversationId).toBeNull()
+    api.attachRun(t.id, 'conv-new')
+    expect(api.tasks.value[0]!.conversationId).toBe('conv-new')
+    expect(api.tasks.value[0]!.runs.at(-1)!.conversationId).toBe('conv-new')
+    // 无链接 / 找不到任务 ⇒ 不产生新数组、不空写盘
+    const before = api.tasks.value
+    api.detachConversation('nope')
+    expect(api.tasks.value).toBe(before)
+  })
+
   it('结算成 done 后重开仍是 done（终态不会因为没人记得而回退）', () => {
     const storage = memoryStorage()
     const api = createTasks(storage, at(100))

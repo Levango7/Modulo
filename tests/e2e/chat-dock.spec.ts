@@ -2539,4 +2539,79 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect((await taskLedger(page))[0]!.status).toBe('cancelled')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
+
+  /**
+   * C9 的删除会话形态：任务指向的 `conversationId` 已经不存在。
+   * 点「继续」必须清掉死链接（否则 reopen 会把它复制进新 run），发送后接回同一条任务，
+   * 新 run 挂到 ai_chat 新建的会话上。
+   */
+  it('C9 长任务恢复：目标会话已删 —— 清死链接，发送后接回同一条任务', async () => {
+    const errs: string[] = []
+    const page = await open({ reply: '好，重新接上。' }, errs)
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'modulo.__stubdoc.modulo.tasks.v1',
+        JSON.stringify({
+          schemaVersion: 1,
+          tasks: [
+            {
+              id: 't-dead-conv',
+              goal: '整理旅行清单',
+              createdAt: 1,
+              updatedAt: 2,
+              status: 'cancelled',
+              conversationId: 'conv-dead',
+              runs: [
+                { conversationId: 'conv-dead', startedAt: 1, endedAt: 2, status: 'cancelled' },
+              ],
+            },
+          ],
+        }),
+      )
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-resume="t-dead-conv"]', { timeout: 15000 })
+    await click(page, '[data-task-resume="t-dead-conv"]')
+    await page.waitForSelector('[data-chat-input]', { timeout: 15000 })
+    // 载入失败后草稿仍出现，且任务上的死链接已被清掉
+    const draft = await page.evaluate(
+      () => (document.querySelector('[data-chat-input]') as HTMLTextAreaElement).value,
+    )
+    expect(draft).toBe('继续完成这个任务：整理旅行清单')
+    expect(await page.evaluate(() => {
+      const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+      const doc = JSON.parse(raw) as { tasks?: { conversationId?: string | null }[] }
+      return doc.tasks?.[0]?.conversationId ?? null
+    })).toBeNull()
+    await page.focus('[data-chat-input]')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as {
+          tasks?: { id: string; status: string; conversationId: string | null; runs: { conversationId: string | null }[] }[]
+        }
+        const t = doc.tasks?.[0]
+        const last = t?.runs.at(-1)
+        return (
+          t?.id === 't-dead-conv' &&
+          t.status === 'done' &&
+          t.runs.length === 2 &&
+          !!last?.conversationId &&
+          last.conversationId !== 'conv-dead'
+        )
+      },
+      { timeout: 15000 },
+    )
+    const led = await taskLedger(page)
+    expect(led).toHaveLength(1)
+    expect(led[0]!.id).toBe('t-dead-conv')
+    expect(led[0]!.runs).toHaveLength(2)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
 })

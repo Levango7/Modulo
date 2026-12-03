@@ -9,6 +9,7 @@ import { ref, type Ref } from 'vue'
 import type { StorageAdapter } from './store'
 import {
   attachConversation,
+  detachConversation as detachFromTask,
   findTaskByConversation,
   newTask,
   normalizeTasks,
@@ -35,6 +36,8 @@ export interface TasksApi {
   start(goal: string): Task
   /** `ai_chat` 返回会话 id 后回填 */
   attachRun(id: string, conversationId: string): void
+  /** C9：目标会话已删除 —— 清掉死链接，让恢复后的新 run 从 null 起跑 */
+  detachConversation(id: string): void
   /** 结算（只在 running 上生效；重复结算幂等） */
   settle(id: string, status: TaskEndStatus): void
   /** 按会话 id 反查任务（「这条会话属于哪条任务」） */
@@ -91,6 +94,10 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     attachRun(id, conversationId) {
       commit(attachConversation(tasks.value, id, conversationId, stamp()))
+    },
+    detachConversation(id) {
+      const next = detachFromTask(tasks.value, id, stamp())
+      if (next !== tasks.value) commit([...next])
     },
     settle(id, status) {
       commit(settleTask(tasks.value, id, status, stamp()))
