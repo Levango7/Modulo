@@ -939,6 +939,9 @@ describe('F-16：动作计划（采纳 / 写回 / 读档）', () => {
     const back = parseTasksDoc(serializeTasks(out))[0]!.runs[0]!.plan!
     expect(back).toHaveLength(1)
     expect(back[0]!.title).toBe('ledger.add')
+    // 纯空白标题同样禁止落盘（trim 后为空）
+    const blank = adoptPlan([T()], 't1', [mkStep(1, { title: '  ' })])
+    expect(blank[0]!.runs[0]!.plan![0]!.title).toBe('ledger.add')
   })
 
   it('adoptPlan：调用方给的全是坏步骤（无标题且无类型 / 状态非法）⇒ 不写', () => {

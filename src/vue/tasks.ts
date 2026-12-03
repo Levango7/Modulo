@@ -685,7 +685,7 @@ export function adoptPlan(
   const task = tasks[idx]!
   const runIdx = targetRunIndex(task, runStartedAt)
   if (runIdx < 0) return tasks
-  const plan = sanitizePlan(steps.map((s) => (s.title ? s : { ...s, title: s.actionType })))
+  const plan = sanitizePlan(steps.map((s) => (s.title.trim() ? s : { ...s, title: s.actionType })))
   if (!plan.length) return tasks
   const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, plan } : r))
   return tasks.map((t, i) => (i === idx ? { ...t, runs } : t))
