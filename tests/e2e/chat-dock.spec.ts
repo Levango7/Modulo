@@ -2718,4 +2718,35 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(led.find((t) => t.id === 't-abandon')!.status).toBe('cancelled')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
+
+  /**
+   * C9 与流式输出：助手还在写的时候点会话栏「新对话」。
+   * 必须作废在途流、结算旧任务、清掉 busy —— 不能出现 applyEvent(undefined) 的 pageerror，
+   * 也不能让新对话卡在「永远在忙」。
+   */
+  it('C9 新对话在流式中也安全：作废在途流、不卡 busy、能发下一条', async () => {
+    const errs: string[] = []
+    const page = await open({ wide: true, hang: true }, errs)
+    await expand(page)
+    await ask(page, '慢慢答这一条')
+    await page.waitForSelector('[data-role="assistant"][data-status="streaming"]', { timeout: 15000 })
+    await page.waitForSelector('[data-new-chat]', { timeout: 15000 })
+    await click(page, '[data-new-chat]')
+    // 旧气泡被清掉，且没有 pageerror（applyEvent(undefined) 会在这里炸）
+    await page.waitForFunction(() => document.querySelector('[data-role="assistant"]') === null, {
+      timeout: 15000,
+    })
+    // 解除挂起，确认新对话仍能正常发一条
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_HANG__?: boolean }).__STUB_AI_HANG__ = false
+    })
+    await page.waitForSelector('[data-chat-input]', { timeout: 15000 })
+    await page.type('[data-chat-input]', '新的一条')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
 })

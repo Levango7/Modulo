@@ -107,6 +107,10 @@ export function createAiSessions(): AiSessionsApi {
     try {
       await invoke('ai_history_delete', { id })
       if (activeId.value === id) activeId.value = null
+      // C9 reviewer Minor：删掉一条会话后，任何在途 load 都不许再把 activeId 写回来
+      loadSeq += 1
+      loadEpoch.value += 1
+      loadingConversation.value = false
       error.value = null
       await refresh()
     } catch (err) {
@@ -118,6 +122,10 @@ export function createAiSessions(): AiSessionsApi {
     try {
       await invoke('ai_history_clear')
       activeId.value = null
+      // 清空历史同理：在途 load 作废
+      loadSeq += 1
+      loadEpoch.value += 1
+      loadingConversation.value = false
       error.value = null
       await refresh()
     } catch (err) {

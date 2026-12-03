@@ -355,15 +355,9 @@ watch(
  * 用共享 epoch 作信号，保证两个入口都能把一次性交接清掉（reviewer I-①）。
  */
 watch(sessions.newChatEpoch, () => {
-  resumeTaskId = null
-  resumeConvId = null
-  // 草稿没被用户动过 ⇒ 一并清掉；改过的字保留（用户可能正想拿这段开头写别的）
-  if (resumeText && draft.value === resumeText) draft.value = ''
-  resumeText = ''
-  // 会话栏的「新对话」也要换掉气泡 / 引用 / 附件（与坞头部 newConversation 同款）
-  turns.value = []
-  chips.value = []
-  files.value = []
+  // 与坞头部「新对话」同一套重置：作废在途流 / 结算旧任务 / 清气泡与指针。
+  // 不在 watcher 里再调 startNew（会递归 epoch）。
+  resetConversationState()
 })
 
 /** provider 列表**每次发送时现读**（用户可能刚在设置里加了服务；读的是镜像，零 IO） */
@@ -1358,24 +1352,35 @@ async function stop(): Promise<void> {
   }
 }
 
-function newConversation(): void {
+/**
+ * C9：两个「新对话」入口（坞头部 / 会话栏）共用的会话重置。
+ * **不调 `sessions.startNew()`** —— 本函数会被 `newChatEpoch` watcher 调用，再调会递归。
+ */
+function resetConversationState(): void {
   if (busy.value) void stop()
   bumpToken()
   // C3：新对话 = 下一条任务；旧任务已经在上一轮结算过（没结算的由 stop 收）
   currentTaskId = null
-  // C9：用户明确点了「新对话」—— 上一屏带回的「继续」意图一并作废
+  // C9：上一屏的「继续」意图与未改写草稿一并作废
   resumeTaskId = null
   resumeConvId = null
+  if (resumeText && draft.value === resumeText) draft.value = ''
+  resumeText = ''
   turns.value = []
   chips.value = []
+  picker.value = []
   // 附件属于"这次对话"：新开一条就该清空（思考档位是偏好，留着）
   files.value = []
-  // C9：走共享入口（会递增 epoch），会话栏与坞头部两个「新对话」同一条清理链
-  sessions.startNew()
   streamConv.value = null
   busy.value = false
   stoppable.value = false
   notice.value = ''
+}
+
+function newConversation(): void {
+  resetConversationState()
+  // C9：走共享入口（会递增 epoch），会话栏与坞头部两个「新对话」同一条清理链
+  sessions.startNew()
   void nextTick(() => composerRef.value?.focus())
 }
 
