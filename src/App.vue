@@ -878,6 +878,7 @@ provide(
       settingsOpen.value ||
       templatesOpen.value ||
       paletteOpen.value ||
+      art.value.narrow &&
       artOverlayOpen.value ||
       moreOpen.value ||
       !!onboarding.visible.value,

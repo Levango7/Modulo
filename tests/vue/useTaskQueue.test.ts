@@ -49,8 +49,19 @@ describe('C10 useTaskQueue：读档 / 落盘', () => {
     const taken = q.takeNext()
     expect(taken?.goal).toBe('第二件')
     expect(q.items.value).toEqual([])
+    // 取空后 paused/manual 一起归零：空队列不该留下手动暂停闩
+    expect(q.paused.value).toBe(false)
+    expect(q.manualPaused.value).toBe(false)
     expect(q.takeNext()).toBeUndefined()
     expect(createTaskQueue(storage, at(100)).items.value).toEqual([])
+    // 删空同理
+    const one = createTaskQueue(memoryStorage(), at(100))
+    one.enqueue(input('唯一一条'))
+    one.pause()
+    expect(one.manualPaused.value).toBe(true)
+    one.remove(one.items.value[0]!.id)
+    expect(one.paused.value).toBe(false)
+    expect(one.manualPaused.value).toBe(false)
   })
 
   it('pause / resume 只改内存标志，不落盘', () => {

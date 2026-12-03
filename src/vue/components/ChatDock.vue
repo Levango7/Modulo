@@ -1017,6 +1017,11 @@ let queueDispatching = false
 let dockDisposed = false
 async function dispatchQueuedTask(): Promise<void> {
   if (dockDisposed || !taskQueue || queueDispatching) return
+  // 遮罩是 level-trigger 硬门闩：不依赖 watch 是否看到某次 false→true 跳变
+  if (overlayOpen?.value) {
+    taskQueue.pause(false)
+    return
+  }
   const gate = queueGate({
     busy: busy.value,
     loadingConversation: sessions.loadingConversation.value,
