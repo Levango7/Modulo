@@ -100,20 +100,26 @@ async function resume(t: Task): Promise<void> {
   if (!bus) return
   const r = bus.dispatch('view.chat')
   if (!r.ok) return
-  if (taskResume) taskResume.value = { text: resumePrompt(t), taskId: t.id }
   await nextTick()
-  if (!sessions) return
-  if (t.conversationId) {
-    try {
-      await sessions.load(t.conversationId)
-    } catch {
-      // 会话已被删除：**必须归零**，否则坞会停在上一段会话里 —— 用户点了「继续 A」，
-      // 发出去却挂到 B 上。归零后由 resumeTaskId 接回 A，并在发送时建新 conv。
+  /**
+   * **先载会话、后填草稿**（C9 安全回执 M-1）：草稿一旦进输入框，用户就能立刻按发送；
+   * 若 `load` 还在途中，发送会读到旧 `activeId` / 被随后到达的 `lastLoaded` 抢走。
+   * 先 `startNew` 再 `load`：载入成功由 `load` 写回 activeId；失败就停在 null，
+   * 由交接里的 `taskId` 接回原任务（绝不落到上一段会话上）。
+   */
+  if (sessions) {
+    if (t.conversationId) {
+      sessions.startNew()
+      try {
+        await sessions.load(t.conversationId)
+      } catch {
+        // 会话已被删除：startNew 已归零，发送时由 resumeTaskId 接回 A 并建新 conv。
+      }
+    } else {
       sessions.startNew()
     }
-  } else {
-    sessions.startNew()
   }
+  if (taskResume) taskResume.value = { text: resumePrompt(t), taskId: t.id }
 }
 </script>
 

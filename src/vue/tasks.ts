@@ -203,6 +203,19 @@ export function canResume(task: Task): boolean {
 }
 
 /**
+ * C9：草稿的一行净化 —— 折空白之外，去掉 C0/C1 控制字符、bidi 覆盖与零宽字符。
+ * 目标由用户输入、计划标题由模型提议：后者可能带这些字符，让「看到的顺序」与
+ * 「实际发送的码点顺序」不一致（安全回执 M-3）。不做 NFC —— 不改用户原文的可见码点。
+ */
+function resumeOneLine(s: string): string {
+  return s
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
  * 长任务恢复（C9）：把「要继续什么」折成一句可以放回输入框的话。
  *
  * 三条边界：
@@ -212,13 +225,13 @@ export function canResume(task: Task): boolean {
  * 3. 单行 + 码点封顶：目标里可能有换行，输入框只该看到一句。
  */
 export function resumePrompt(task: Task): string {
-  const goal = task.goal.replace(/\s+/g, ' ').trim()
+  const goal = resumeOneLine(task.goal)
   const steps = task.plan ?? []
   const left = steps.filter((s) => s.status !== 'done')
   const next = left.find((s) => s.status === 'doing') ?? left[0]
   // 计划标题来自模型提议；读档只做了 trim 与码点截断 —— 这里再折一次单行，
-  // 否则带换行的标题会把「一句话草稿」拆成多行。
-  const nextTitle = next?.title.replace(/\s+/g, ' ').trim() ?? ''
+  // 否则带换行 / bidi 的标题会把「一句话草稿」拆开或重排。
+  const nextTitle = next ? resumeOneLine(next.title) : ''
   const tail = steps.length
     ? `；计划 ${steps.length - left.length}/${steps.length} 步已完成${nextTitle ? `，下一步：${nextTitle}` : ''}`
     : ''

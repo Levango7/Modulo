@@ -865,7 +865,9 @@ async function executeToolStep(s: ToolStep, ask: ToolAsk): Promise<ToolResult> {
 
 async function send(): Promise<void> {
   const text = draft.value.trim()
-  if (!text || busy.value) return
+  // C9 安全回执 M-1：会话正在载入时不许发 —— 否则 beginTask 读到的是旧 activeId，
+  // 而随后的 `lastLoaded` 又会 bumpToken 把这一轮掐掉（消息与任务两边都对不上）。
+  if (!text || busy.value || sessions.loading.value) return
   const usedChips = chips.value.slice()
   const usedFiles = files.value.slice()
   draft.value = ''
