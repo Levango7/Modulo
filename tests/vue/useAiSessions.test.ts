@@ -117,6 +117,39 @@ describe('useAiSessions：load 的成功与失败两条路', () => {
     expect(s.activeId.value).toBe('conv-7')
   })
 
+  it('并发 load：后发起的胜，旧响应晚到不覆盖 activeId / lastLoaded', async () => {
+    let settleA!: (v: { id: string; messages: HistoryMsg[] }) => void
+    let settleB!: (v: { id: string; messages: HistoryMsg[] }) => void
+    invoke
+      .mockReturnValueOnce(new Promise((r) => { settleA = r }))
+      .mockReturnValueOnce(new Promise((r) => { settleB = r }))
+    const s = createAiSessions()
+    const a = s.load('conv-a')
+    const b = s.load('conv-b')
+    settleB(detail('conv-b', [msg({ content: 'B' })]))
+    await b
+    expect(s.activeId.value).toBe('conv-b')
+    settleA(detail('conv-a', [msg({ content: 'A' })]))
+    await a
+    // 旧请求（seq 1）晚到：只把详情返回给调用方，不写共享状态
+    expect(s.activeId.value).toBe('conv-b')
+    expect(s.lastLoaded.value?.id).toBe('conv-b')
+    expect(s.loadingConversation.value).toBe(false)
+  })
+
+  it('startNew 让在途 load 作废：旧请求失败不写 error、不碰 loadingConversation', async () => {
+    let rejectA!: (e: Error) => void
+    invoke.mockReturnValueOnce(new Promise((_, r) => { rejectA = r }))
+    const s = createAiSessions()
+    const a = s.load('conv-a')
+    s.startNew()
+    rejectA(new Error('旧请求失败'))
+    await expect(a).rejects.toThrow('旧请求失败')
+    expect(s.error.value).toBeNull()
+    expect(s.loadingConversation.value).toBe(false)
+    expect(s.activeId.value).toBeNull()
+  })
+
   it('load 失败：写 error 且重新抛出，activeId / lastLoaded 不被写脏', async () => {
     invoke.mockRejectedValueOnce(new Error('读不到这条会话'))
     const s = createAiSessions()
@@ -196,6 +229,8 @@ describe('useAiSessions：startNew 与命令形状', () => {
     invoke.mockClear()
     s.startNew()
     expect(s.activeId.value).toBeNull()
+    // C9：两个「新对话」入口靠这条共享信号清一次性交接
+    expect(s.newChatEpoch.value).toBe(1)
     expect(invoke).not.toHaveBeenCalled()
     expect(s.items.value).toEqual([])
     expect(s.lastLoaded.value).toBe(loaded)

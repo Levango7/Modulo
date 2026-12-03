@@ -70,6 +70,7 @@ import { createKnowledge } from './vue/useKnowledge'
 import { createMemory } from './vue/useMemory'
 import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
+import type { TaskResumeRequest } from './vue/tasks'
 import { createSkills } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
 import { createMcp } from './vue/useMcp'
@@ -595,6 +596,8 @@ const commandBus: CommandBus = useAppCommands(cmdCtx, {
   leaveEdit: () => onLeaveEditToWorkbench(),
 })
 provide('commandBus', commandBus)
+/** C9：任务页「继续」在异步载入后要确认用户仍停在对话页（切走就不交付迟到草稿） */
+provide('activePage', activePage)
 
 /**
  * AI 会话的共享状态（改天换地 PR-D）：坞与左栏（SessionRail）共用同一份清单与
@@ -622,7 +625,7 @@ provide('tasks', tasks)
  * 为什么放 App 级：任务页与对话坞是两棵子树（任务页点完就卸载），共享一个 ref 是最小
  * 通道 —— 不落盘、不进任务账本、不改任何执行路径。坞取走即清空，避免下次开坞又冒出来。
  */
-const taskResume = ref<{ text: string; taskId: string } | null>(null)
+const taskResume = ref<TaskResumeRequest | null>(null)
 provide('taskResume', taskResume)
 /**
  * 「AI 记忆」的共享状态（第十五笔）：dock 注入 system 块、设置面板列它删它 —— 两处同一份。

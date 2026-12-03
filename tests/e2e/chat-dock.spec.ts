@@ -2537,15 +2537,34 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(draft).toBe('继续完成这个任务：整理旅行清单')
     expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(0)
     expect((await taskLedger(page))[0]!.status).toBe('cancelled')
+    // 主路径也要真发一次：有会话的任务按 conversationId 归队（不是只靠 taskId 分支）
+    await page.focus('[data-chat-input]')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as {
+          tasks?: { id: string; status: string; conversationId: string | null; runs: unknown[] }[]
+        }
+        const t = doc.tasks?.[0]
+        return t?.id === 't-resume-conv' && t.status === 'done' && t.runs.length === 2 && t.conversationId === 'conv-old'
+      },
+      { timeout: 15000 },
+    )
+    expect((await taskLedger(page))[0]!.id).toBe('t-resume-conv')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
 
   /**
    * C9 的删除会话形态：任务指向的 `conversationId` 已经不存在。
-   * 点「继续」必须清掉死链接（否则 reopen 会把它复制进新 run），发送后接回同一条任务，
-   * 新 run 挂到 ai_chat 新建的会话上。
+   * 点「继续」仍只读：草稿出现、任务不改；发送时 `reopen(id,null)` 让新 run 从 null 起跑，
+   * 再由 `attachConversation` 接到 ai_chat 新建的会话（不复制死链接）。
    */
-  it('C9 长任务恢复：目标会话已删 —— 清死链接，发送后接回同一条任务', async () => {
+  it('C9 长任务恢复：目标会话已删 —— 点击只读，发送后覆盖死链接', async () => {
     const errs: string[] = []
     const page = await open({ reply: '好，重新接上。' }, errs)
     await page.evaluate(() => {
@@ -2574,7 +2593,7 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     await page.waitForSelector('[data-task-resume="t-dead-conv"]', { timeout: 15000 })
     await click(page, '[data-task-resume="t-dead-conv"]')
     await page.waitForSelector('[data-chat-input]', { timeout: 15000 })
-    // 载入失败后草稿仍出现，且任务上的死链接已被清掉
+    // 点击只读：草稿出现；任务链接 / 状态 / 模型调用都没动（死链接等到发送时才覆盖）
     const draft = await page.evaluate(
       () => (document.querySelector('[data-chat-input]') as HTMLTextAreaElement).value,
     )
@@ -2583,7 +2602,9 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
       const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
       const doc = JSON.parse(raw) as { tasks?: { conversationId?: string | null }[] }
       return doc.tasks?.[0]?.conversationId ?? null
-    })).toBeNull()
+    })).toBe('conv-dead')
+    expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(0)
+    expect((await taskLedger(page))[0]!.status).toBe('cancelled')
     await page.focus('[data-chat-input]')
     await page.keyboard.press('Enter')
     await page.waitForFunction(
@@ -2612,6 +2633,78 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(led).toHaveLength(1)
     expect(led[0]!.id).toBe('t-dead-conv')
     expect(led[0]!.runs).toHaveLength(2)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
+
+  /**
+   * C9 交接与「新对话」：宽屏会话栏的 `data-new-chat` 只调 `sessions.startNew()`，
+   * 必须通过共享 epoch 把坞里的一次性指针清掉（reviewer I-2）。
+   * 断言：点新对话后草稿被清；发送后原任务保持 cancelled / runs 1，另起一条新任务。
+   */
+  it('C9 长任务恢复：点会话栏「新对话」清掉交接，发送不接回原任务', async () => {
+    const errs: string[] = []
+    const page = await open({ wide: true, reply: '新的一条。' }, errs)
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'modulo.__stubdoc.modulo.tasks.v1',
+        JSON.stringify({
+          schemaVersion: 1,
+          tasks: [
+            {
+              id: 't-abandon',
+              goal: '整理旅行清单',
+              createdAt: 1,
+              updatedAt: 2,
+              status: 'cancelled',
+              conversationId: null,
+              runs: [{ conversationId: null, startedAt: 1, endedAt: 2, status: 'cancelled' }],
+            },
+          ],
+        }),
+      )
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-resume="t-abandon"]', { timeout: 15000 })
+    await click(page, '[data-task-resume="t-abandon"]')
+    await page.waitForSelector('[data-chat-input]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-input]') as HTMLTextAreaElement).value.includes('整理旅行清单'),
+      { timeout: 15000 },
+    )
+    await page.waitForSelector('[data-new-chat]', { timeout: 15000 })
+    await click(page, '[data-new-chat]')
+    // 交接原文被清掉（用户没改过它）
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-input]') as HTMLTextAreaElement).value === '',
+      { timeout: 15000 },
+    )
+    await page.type('[data-chat-input]', '另一件新事情')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { id: string; status: string; runs: unknown[] }[] }
+        const tasks = doc.tasks ?? []
+        const old = tasks.find((t) => t.id === 't-abandon')
+        const fresh = tasks.find((t) => t.id !== 't-abandon')
+        return (
+          !!old &&
+          old.status === 'cancelled' &&
+          old.runs.length === 1 &&
+          !!fresh &&
+          fresh.status === 'done'
+        )
+      },
+      { timeout: 15000 },
+    )
+    const led = await taskLedger(page)
+    expect(led).toHaveLength(2)
+    expect(led.find((t) => t.id === 't-abandon')!.status).toBe('cancelled')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
 })

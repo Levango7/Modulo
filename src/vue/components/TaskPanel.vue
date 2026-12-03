@@ -34,6 +34,8 @@ const sessions = inject<AiSessionsApi | null>('aiSessions', null)
 const bus = inject<CommandBus | null>('commandBus', null)
 /** C9：任务页 → 对话坞的一次性草稿（App 级共享；坞取走即清空） */
 const taskResume = inject<Ref<TaskResumeRequest | null> | null>('taskResume', null)
+/** C9：迟到交付判据 —— 载入完成后用户是否仍停在对话页 */
+const activePage = inject<Ref<string> | null>('activePage', null)
 
 const list = computed(() => api?.tasks.value ?? [])
 const confirm = ref<string | null>(null)
@@ -97,7 +99,7 @@ async function openConversation(t: Task): Promise<void> {
  * 3. 有会话就打开那次会话（看清上文）；没有会话（首轮就失败）就开新会话，由后端建 conv。
  */
 async function resume(t: Task): Promise<void> {
-  if (!bus) return
+  if (!bus || !canResume(t)) return
   const r = bus.dispatch('view.chat')
   if (!r.ok) return
   await nextTick()
@@ -106,24 +108,32 @@ async function resume(t: Task): Promise<void> {
    * 若 `load` 还在途中，发送会读到旧 `activeId` / 被随后到达的 `lastLoaded` 抢走。
    * 先 `startNew` 再 `load`：载入成功由 `load` 写回 activeId；失败就停在 null，
    * 由交接里的 `taskId` 接回原任务（绝不落到上一段会话上）。
+   *
+   * 点击**不写任务账本**（reviewer I-1）：目标会话是否已删，等到真正发送时由
+   * `reopen(id, null)` 让新 run 从 null 起跑，`attachConversation` 再回填新会话。
    */
   if (sessions) {
     if (t.conversationId) {
       sessions.startNew()
+      const epoch = sessions.newChatEpoch.value
       try {
         await sessions.load(t.conversationId)
-        // C9 安全回执 N-2：载入期间用户若从会话栏切到别的会话，activeId 会变 ——
-        // 这时**不交付**交接（否则草稿会把 A 的目标带进 D 的会话）。
+        // 载入期间用户切走（切页 / 切到别的会话 / 另开新对话）⇒ 不交付交接
+        if (activePage && activePage.value !== 'chat') return
+        if (sessions.newChatEpoch.value !== epoch) return
         if (sessions.activeId.value !== t.conversationId) return
       } catch {
+        if (activePage && activePage.value !== 'chat') return
+        if (sessions.newChatEpoch.value !== epoch) return
+        // 用户已切到别的会话：这一笔作废（不能让 A 的草稿落进 B）
+        if (sessions.activeId.value !== null) return
         // 会话已被删除：startNew 已归零，发送时由 resumeTaskId 接回 A 并建新 conv。
-        // 同步清掉任务上的死链接 —— 否则 reopen 复制旧 id，attach 又只回填空链接。
-        api?.detachConversation(t.id)
       }
     } else {
       sessions.startNew()
     }
   }
+  if (activePage && activePage.value !== 'chat') return
   if (taskResume) {
     taskResume.value = { text: resumePrompt(t), taskId: t.id, conversationId: t.conversationId }
   }

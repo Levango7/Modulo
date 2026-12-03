@@ -6,7 +6,6 @@ import {
   attachConversation,
   canResume,
   cutGoal,
-  detachConversation,
   findTaskByConversation,
   formatRunTools,
   newTask,
@@ -309,18 +308,12 @@ describe('按会话反查 / 删除', () => {
     expect(removeTask([T({ id: 'a' }), T({ id: 'b' })], 'a').map((t) => t.id)).toEqual(['b'])
   })
 
-  it('C9 detachConversation：清掉指向已删会话的链接；无链接 / 找不到保持同一引用', () => {
-    const linked = T({ conversationId: 'conv-deleted' })
-    const other = T({ id: 'other', conversationId: 'conv-live' })
-    const next = detachConversation([linked, other], 't1', 9)
-    expect(next[0]!.conversationId).toBeNull()
-    expect(next[0]!.updatedAt).toBe(9)
-    // 别的任务原样（同一个对象）
-    expect(next[1]).toBe(other)
-    const plain = T()
-    const list = [plain]
-    expect(detachConversation(list, 't1', 9)).toBe(list)
-    expect(detachConversation(list, 'nope', 9)).toBe(list)
+  it('C9 startRun 可覆盖新 run 的会话 id：null = 旧会话已删，省略 = 沿用', () => {
+    const t = T({ conversationId: 'conv-dead' })
+    const cleared = startRun([t], 't1', 9, null)[0]!
+    expect(cleared.runs.at(-1)!.conversationId).toBeNull()
+    const kept = startRun([t], 't1', 9)[0]!
+    expect(kept.runs.at(-1)!.conversationId).toBe('conv-dead')
   })
 })
 
@@ -818,6 +811,11 @@ describe('C9：长任务恢复（resumePrompt）', () => {
     const t = T({ goal: '整理旅行清单', status: 'cancelled' })
     expect(resumePrompt(t)).toBe('继续完成这个任务：整理旅行清单')
     expect(t.status).toBe('cancelled')
+  })
+
+  it('空目标 / 纯不可见字符：不产出悬空冒号', () => {
+    expect(resumePrompt(T({ goal: '   ' }))).toBe('继续完成这个任务')
+    expect(resumePrompt(T({ goal: '\u200b\ufeff' }))).toBe('继续完成这个任务')
   })
 
   it('目标折单行、去掉首尾空白（输入框只该看到一句）', () => {

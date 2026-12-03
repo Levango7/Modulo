@@ -221,7 +221,7 @@ function beginTask(goal: string): void {
   if (conv) {
     // C9：交接要求的是别的会话 = 用户在载入期间切走了 —— 这次发送按当前会话的普通消息
     // 处理，并如实说一句，免得用户以为还在接着原任务。
-    if (resumeTaskId !== null && resumeConvId !== null && conv !== resumeConvId) {
+    if (resumeTaskId !== null && conv !== resumeConvId) {
       notice.value = '已切换到其他会话，这次不再接回原任务'
     }
     // 会话已给出权威归属：C9 的临时指针无论用没用上都必须作废。
@@ -246,7 +246,9 @@ function beginTask(goal: string): void {
     const target = tasks.tasks.value.find((t) => t.id === resumeTaskId)
     resumeTaskId = null
     if (target) {
-      tasks.reopen(target.id)
+      // 新 run 从 null 起跑：目标会话可能已被删，不能把旧 id 复制进来；
+      // `ai_chat` 返回后 attachConversation 会把任务与新 run 一起接到新会话。
+      tasks.reopen(target.id, null)
       currentTaskId = target.id
       return
     }
@@ -318,26 +320,40 @@ const threadEl = ref<HTMLElement | null>(null)
  * 也替用户把话说了（与空态引子 `pickIdea` 同一条纪律）。
  *
  * 取走即清空：草稿只该生效一次；否则下次开坞又冒出来，用户还得手动删。
- * `immediate` 是为了覆盖「切页后新坞才挂上」：交接在挂载前就写好了，等不到下一次变化。
+ * `immediate` 覆盖「交接先写好、坞后挂载」；TaskPanel 也可能在挂载后才写，watch 同样收得到。
  */
 const taskResume = inject<Ref<TaskResumeRequest | null> | null>('taskResume', null)
 /** 本次草稿要接回的任务（只在「没有会话 id」的首轮失败任务上用到，见 beginTask） */
 let resumeTaskId: string | null = null
 /** 交接里那次的会话 id：发送时若已切到别的会话，就不接回（C9 安全回执 N-2） */
 let resumeConvId: string | null = null
+/** 交接原文：新对话时只在草稿仍是这段原文的情况下清掉（不误删用户改过的字） */
+let resumeText = ''
 watch(
   () => taskResume?.value ?? null,
   (v) => {
-    if (!v) return
+    if (!v || !props.full) return
     draft.value = v.text
     resumeTaskId = v.taskId
     resumeConvId = v.conversationId
+    resumeText = v.text
     if (taskResume) taskResume.value = null
     expand()
     void nextTick(() => composerRef.value?.focus())
   },
   { immediate: true },
 )
+/**
+ * C9：会话栏的「新对话」只调 `sessions.startNew()`，拿不到坞的局部变量 ——
+ * 用共享 epoch 作信号，保证两个入口都能把一次性交接清掉（reviewer I-①）。
+ */
+watch(sessions.newChatEpoch, () => {
+  resumeTaskId = null
+  resumeConvId = null
+  // 草稿没被用户动过 ⇒ 一并清掉；改过的字保留（用户可能正想拿这段开头写别的）
+  if (resumeText && draft.value === resumeText) draft.value = ''
+  resumeText = ''
+})
 
 /** provider 列表**每次发送时现读**（用户可能刚在设置里加了服务；读的是镜像，零 IO） */
 const providers = computed(() => parseAiDoc(storage.get(AI_DOC_KEY)))
@@ -1343,7 +1359,8 @@ function newConversation(): void {
   chips.value = []
   // 附件属于"这次对话"：新开一条就该清空（思考档位是偏好，留着）
   files.value = []
-  conversationId.value = null
+  // C9：走共享入口（会递增 epoch），会话栏与坞头部两个「新对话」同一条清理链
+  sessions.startNew()
   streamConv.value = null
   busy.value = false
   stoppable.value = false

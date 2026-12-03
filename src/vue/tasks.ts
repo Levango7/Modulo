@@ -240,7 +240,7 @@ export function resumePrompt(task: Task): string {
   const tail = steps.length
     ? `；计划 ${steps.length - left.length}/${steps.length} 步已完成${nextTitle ? `，下一步：${nextTitle}` : ''}`
     : ''
-  const text = `继续完成这个任务：${goal}${tail}`
+  const text = goal ? `继续完成这个任务：${goal}${tail}` : `继续完成这个任务${tail}`
   const chars = Array.from(text)
   return chars.length <= TASK_RESUME_MAX ? chars.join('') : chars.slice(0, TASK_RESUME_MAX).join('')
 }
@@ -479,12 +479,23 @@ export function newTask(goal: string, id: string, at: number): Task {
  * 这是「1 条任务 = 1 个主会话 + N 次 runs」的落地点（reviewer I-3）：不追加 run 的话，
  * 任务一旦终态，后续消息里的 stop / error 全是 no-op —— 页面会一直显示「完成」。
  */
-export function startRun(tasks: readonly Task[], id: string, at: number): Task[] {
+export function startRun(
+  tasks: readonly Task[],
+  id: string,
+  at: number,
+  /** C9：覆盖新 run 的会话 id（`null` = 旧会话已删，别再复制死链接）；省略 = 沿用任务当前会话 */
+  conversationId?: string | null,
+): Task[] {
   return tasks.map((t) => {
     if (t.id !== id) return t
     const runs = [
       ...t.runs,
-      { conversationId: t.conversationId, startedAt: at, endedAt: null, status: 'running' as const },
+      {
+        conversationId: conversationId === undefined ? t.conversationId : conversationId,
+        startedAt: at,
+        endedAt: null,
+        status: 'running' as const,
+      },
     ].slice(-TASK_RUNS_MAX)
     return { ...t, runs, status: 'running', updatedAt: at }
   })
@@ -504,19 +515,6 @@ export function attachConversation(tasks: readonly Task[], id: string, conversat
     )
     return { ...t, conversationId, runs, updatedAt: at }
   })
-}
-
-/**
- * C9：确认任务的会话已被删除后，清掉指向它的 `conversationId`。
- *
- * 为什么必须清：`startRun` 会把旧 `conversationId` 复制给新 run，而 `attachConversation`
- * 只回填「没有会话 id」的 run —— 留着死链接会让恢复后的 run 永远指向一个不存在的会话。
- * 无链接 / 找不到任务 ⇒ 原样返回同一引用（调用方跳过落盘）。
- */
-export function detachConversation(tasks: readonly Task[], id: string, at: number): readonly Task[] {
-  const idx = tasks.findIndex((t) => t.id === id)
-  if (idx < 0 || tasks[idx]!.conversationId === null) return tasks
-  return tasks.map((t, i) => (i === idx ? { ...t, conversationId: null, updatedAt: at } : t))
 }
 
 /**
