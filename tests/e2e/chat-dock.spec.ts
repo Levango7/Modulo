@@ -2747,6 +2747,20 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
       () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
       { timeout: 15000 },
     )
+    // 旧任务被停止、新任务独立：不是把新消息接回旧任务
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { status: string; runs: unknown[] }[] }
+        const tasks = doc.tasks ?? []
+        return tasks.length === 2 && tasks.some((t) => t.status === 'cancelled') && tasks.some((t) => t.status === 'done')
+      },
+      { timeout: 15000 },
+    )
+    const led = await taskLedger(page)
+    expect(led).toHaveLength(2)
+    expect(led.filter((t) => t.status === 'cancelled')).toHaveLength(1)
+    expect(led.filter((t) => t.status === 'done')).toHaveLength(1)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
 })
