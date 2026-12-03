@@ -2400,4 +2400,77 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     )
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
+
+  /**
+   * C9（2026-12-03）：长任务恢复 —— 已停止的任务可以「继续」。
+   *
+   * 这条钉三件事：
+   * 1. 点「继续」只把目标与计划进度带回输入框，**不自动发送**（ai_chat 仍是 0 次）；
+   * 2. 点「继续」不改任务状态（账本仍是已停止）—— 用户真发出去才 reopen；
+   * 3. 首轮就失败、没有会话 id 的任务也不会被另建成新任务：发送后仍是同一条，
+   *    runs 从 1 次变 2 次（交接里带 taskId 的意义）。
+   */
+  it('C9 长任务恢复：已停止任务带回目标、停在草稿，发送后接回同一条任务', async () => {
+    const errs: string[] = []
+    const page = await open({ reply: '好的，接着来。' }, errs)
+    // 种一条已停止任务（有目标、有半截计划，没有会话 id —— 模拟首轮就失败）
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'modulo.__stubdoc.modulo.tasks.v1',
+        JSON.stringify({
+          schemaVersion: 1,
+          tasks: [
+            {
+              id: 't-resume',
+              goal: '整理旅行清单',
+              createdAt: 1,
+              updatedAt: 2,
+              status: 'cancelled',
+              conversationId: null,
+              runs: [{ conversationId: null, startedAt: 1, endedAt: 2, status: 'cancelled' }],
+              plan: [
+                { id: 's1', title: '收集景点', status: 'done' },
+                { id: 's2', title: '排日程', status: 'doing' },
+              ],
+            },
+          ],
+        }),
+      )
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-resume="t-resume"]', { timeout: 15000 })
+    await click(page, '[data-task-resume="t-resume"]')
+    await page.waitForSelector('[data-chat-input]', { timeout: 15000 })
+    const draft = await page.evaluate(
+      () => (document.querySelector('[data-chat-input]') as HTMLTextAreaElement).value,
+    )
+    expect(draft).toBe('继续完成这个任务：整理旅行清单；计划 1/2 步已完成，下一步：排日程')
+    // ① 不自动发送
+    expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(0)
+    // ② 账本状态没被点按钮改掉
+    expect((await taskLedger(page))[0]!.status).toBe('cancelled')
+    // ③ 真发出去：接回同一条任务（不是新建一条），并追加一次运行
+    await page.focus('[data-chat-input]')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { id: string; status: string; runs: unknown[] }[] }
+        const t = doc.tasks?.[0]
+        return t?.id === 't-resume' && t.status === 'done' && t.runs.length === 2
+      },
+      { timeout: 15000 },
+    )
+    const led = await taskLedger(page)
+    expect(led).toHaveLength(1)
+    expect(led[0]!.id).toBe('t-resume')
+    expect(led[0]!.status).toBe('done')
+    expect(led[0]!.runs).toHaveLength(2)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
 })

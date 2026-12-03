@@ -20,7 +20,7 @@
  * `ChatComposer` / `ChatEmpty`）。这一层留的是**状态机本身** —— 发送、流式、token 作废、
  * 提议执行 —— 它仨互相咬合，拆成 composable 会在四份 ref 之间来回传，风险大于收益。
  */
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import * as E from '@levango7/engine'
 import type { CardDataApi } from '../cardData'
@@ -97,7 +97,7 @@ import ChatTimeline from './ChatTimeline.vue'
 import { createToolExecutor, toolElapsedMs, type ToolAsk } from '../toolExec'
 import { toolEntryOfAction } from '../toolRegistry'
 import type { TasksApi } from '../useTasks'
-import { pickCurrentTask, taskSummary } from '../tasks'
+import { pickCurrentTask, taskSummary, type TaskResumeRequest } from '../tasks'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
 
@@ -228,7 +228,22 @@ function beginTask(goal: string): void {
     } else {
       currentTaskId = tasks.start(goal).id
     }
+    // 会话已给出权威归属：C9 的临时指针无论用没用上都必须作废
+    resumeTaskId = null
     return
+  }
+  /**
+   * C9：任务页「继续」一条**首轮就失败、没有会话 id** 的任务。
+   * 只认交接时那条任务（可能已被删）；找不到就照常新建，绝不把消息挂到别的任务上。
+   */
+  if (resumeTaskId) {
+    const target = tasks.tasks.value.find((t) => t.id === resumeTaskId)
+    resumeTaskId = null
+    if (target) {
+      tasks.reopen(target.id)
+      currentTaskId = target.id
+      return
+    }
   }
   currentTaskId = tasks.start(goal).id
 }
@@ -291,6 +306,29 @@ const files = ref<MountedFile[]>([])
 const miniEl = ref<HTMLInputElement | null>(null)
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null)
 const threadEl = ref<HTMLElement | null>(null)
+
+/**
+ * C9：任务页「继续任务」带回的目标。**只填输入框、不自动发送** —— 发出去要花用户的钱、
+ * 也替用户把话说了（与空态引子 `pickIdea` 同一条纪律）。
+ *
+ * 取走即清空：草稿只该生效一次；否则下次开坞又冒出来，用户还得手动删。
+ * 不用 `immediate` 的「清空」逻辑 —— 空串本来就不做事。
+ */
+const taskResume = inject<Ref<TaskResumeRequest | null> | null>('taskResume', null)
+/** 本次草稿要接回的任务（只在「没有会话 id」的首轮失败任务上用到，见 beginTask） */
+let resumeTaskId: string | null = null
+watch(
+  () => taskResume?.value ?? null,
+  (v) => {
+    if (!v) return
+    draft.value = v.text
+    resumeTaskId = v.taskId
+    if (taskResume) taskResume.value = null
+    expand()
+    void nextTick(() => composerRef.value?.focus())
+  },
+  { immediate: true },
+)
 
 /** provider 列表**每次发送时现读**（用户可能刚在设置里加了服务；读的是镜像，零 IO） */
 const providers = computed(() => parseAiDoc(storage.get(AI_DOC_KEY)))
@@ -1286,6 +1324,8 @@ function newConversation(): void {
   bumpToken()
   // C3：新对话 = 下一条任务；旧任务已经在上一轮结算过（没结算的由 stop 收）
   currentTaskId = null
+  // C9：用户明确点了「新对话」—— 上一屏带回的「继续」意图一并作废
+  resumeTaskId = null
   turns.value = []
   chips.value = []
   // 附件属于"这次对话"：新开一条就该清空（思考档位是偏好，留着）

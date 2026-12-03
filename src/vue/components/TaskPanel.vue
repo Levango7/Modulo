@@ -12,16 +12,18 @@
  *    不让用户以为这里能看到全部运行。
  * 4. **删除两步**：与记忆 / 资料 / 定时同款（第一下变「确认删除」）。
  */
-import { computed, inject, nextTick, ref } from 'vue'
+import { computed, inject, nextTick, ref, type Ref } from 'vue'
 import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { TasksApi } from '../useTasks'
-import type { Task } from '../tasks'
+import type { Task, TaskResumeRequest } from '../tasks'
 import {
   TASK_STATUS_LABEL as STATUS_TEXT,
   TASK_STEP_STATUS_LABEL as STEP_TEXT,
   TASK_ARTIFACTS_MAX,
+  canResume,
   formatRunTools,
+  resumePrompt,
   runDuration,
   runListLabel,
 } from '../tasks'
@@ -30,6 +32,8 @@ import { isDesktop } from '../useShell'
 const api = inject<TasksApi | null>('tasks', null)
 const sessions = inject<AiSessionsApi | null>('aiSessions', null)
 const bus = inject<CommandBus | null>('commandBus', null)
+/** C9：任务页 → 对话坞的一次性草稿（App 级共享；坞取走即清空） */
+const taskResume = inject<Ref<TaskResumeRequest | null> | null>('taskResume', null)
 
 const list = computed(() => api?.tasks.value ?? [])
 const confirm = ref<string | null>(null)
@@ -80,6 +84,33 @@ async function openConversation(t: Task): Promise<void> {
   } catch {
     // 会话可能已被删除：切页后本面板**已经卸载**，在这里写 notice 没人渲染 ——
     // 如实交给对话坞（C2 起它渲染 `sessions.error` / `data-chat-load-error`），不再留死提示。
+  }
+}
+
+/**
+ * C9：继续一条已停止 / 失败的任务 —— 切到对话、带上目标、**停在草稿**。
+ *
+ * 三条边界：
+ * 1. **不自动发送**：填进输入框就结束；发不发、要不要改，是用户的决定。
+ * 2. **不改任务状态**：这里只预填。真正发出去时 `beginTask` 才发现同一会话并 `reopen` ——
+ *    如果这里先 reopen，用户点完不发就会留下一次假运行。
+ * 3. 有会话就打开那次会话（看清上文）；没有会话（首轮就失败）就开新会话，由后端建 conv。
+ */
+async function resume(t: Task): Promise<void> {
+  if (!bus) return
+  const r = bus.dispatch('view.chat')
+  if (!r.ok) return
+  if (taskResume) taskResume.value = { text: resumePrompt(t), taskId: t.id }
+  await nextTick()
+  if (!sessions) return
+  if (t.conversationId) {
+    try {
+      await sessions.load(t.conversationId)
+    } catch {
+      // 会话已被删除：草稿已经带过去了，用户仍可在一个新会话里继续（错误由坞渲染）。
+    }
+  } else {
+    sessions.startNew()
   }
 }
 </script>
@@ -164,6 +195,15 @@ async function openConversation(t: Task): Promise<void> {
           </ol>
         </div>
         <div class="tp-actions">
+          <button
+            v-if="canResume(t)"
+            class="link resume"
+            :data-task-resume="t.id"
+            title="把目标带回输入框（不会自动发送）"
+            @click="resume(t)"
+          >
+            继续任务
+          </button>
           <button
             v-if="t.conversationId"
             class="link"
@@ -261,6 +301,9 @@ async function openConversation(t: Task): Promise<void> {
 }
 .link:hover {
   color: var(--text-1);
+}
+.link.resume {
+  color: var(--accent);
 }
 .link.del[data-confirm='true'] {
   color: var(--c-red);

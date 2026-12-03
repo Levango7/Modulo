@@ -617,6 +617,14 @@ provide('knowledge', knowledge)
 const tasks = createTasks(storage)
 provide('tasks', tasks)
 /**
+ * C9：任务页「继续任务」把目标带回对话坞（一次性草稿）。
+ *
+ * 为什么放 App 级：任务页与对话坞是两棵子树（任务页点完就卸载），共享一个 ref 是最小
+ * 通道 —— 不落盘、不进任务账本、不改任何执行路径。坞取走即清空，避免下次开坞又冒出来。
+ */
+const taskResume = ref<{ text: string; taskId: string } | null>(null)
+provide('taskResume', taskResume)
+/**
  * 「AI 记忆」的共享状态（第十五笔）：dock 注入 system 块、设置面板列它删它 —— 两处同一份。
  * 与资料同一形状（构造时读档、变更落盘）；见 §12.73。
  */
