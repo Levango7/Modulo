@@ -29,6 +29,7 @@ describe('C11.4a agentLane：只读旁路', () => {
     expect(seen.req?.tools).toBeUndefined()
     expect(seen.req?.messages[0]?.role).toBe('system')
     expect(seen.req?.messages[0]?.content).toContain('只读旁路边界')
+    expect(seen.req?.messages[0]?.content).toContain('引用资料开始')
     expect(seen.req?.messages[0]?.content).toContain('便签：买牛奶')
     expect(seen.req?.messages[1]).toEqual({ role: 'user', content: '概括一下版面' })
     expect(lane.turns.value[1]).toMatchObject({ role: 'assistant', content: '答案', status: 'done' })
@@ -86,6 +87,26 @@ describe('C11.4a agentLane：只读旁路', () => {
     const before = lane.turns.value[1]?.content
     emitRef.fn?.([{ t: 'text', delta: '迟到' }])
     expect(lane.turns.value[1]?.content).toBe(before)
+  })
+
+  it('stop 发生在响应之前：拿到 conversationId 后补发一次取消', async () => {
+    const release: { resolve: ((v: { conversationId: string; streamEnded: boolean }) => void) | null } = {
+      resolve: null,
+    }
+    const cancel = vi.fn(async () => {})
+    const stream: AgentStreamApi = {
+      run() {
+        return new Promise((resolve) => {
+          release.resolve = resolve
+        })
+      },
+    }
+    const lane = createAgentLane(laneInput(), { stream, cancel })
+    await lane.stop()
+    expect(cancel).not.toHaveBeenCalled()
+    release.resolve?.({ conversationId: 'c-late', streamEnded: false })
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith('c-late'))
+    expect(lane.status.value).toBe('cancelled')
   })
 
   it('dispose：作废 token 但不发取消失败噪声', () => {

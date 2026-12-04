@@ -90,6 +90,20 @@ describe('C11.4a agentRuntime：App 级 lane 宿主', () => {
       ]) {
         expect(src).not.toContain(gone)
       }
+      // 直接 import 说明符也要钉：别名/重导出不一定带类型名
+      const imports = [...src.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1])
+      for (const mod of [
+        './tasks',
+        './taskQueue',
+        './toolExec',
+        './mcpExec',
+        './useAiSessions',
+        './agentTurn',
+        './aiActions',
+        './toolRegistry',
+      ]) {
+        expect(imports).not.toContain(mod)
+      }
     }
   })
 })
