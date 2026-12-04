@@ -72,6 +72,25 @@ describe('C11.4a agentRuntime：App 级 lane 宿主', () => {
     expect(r.lanes.value).toHaveLength(0)
   })
 
+  it('provider supportsTools=true 也不会给 lane 传 tools', async () => {
+    const seen: { req: Parameters<AgentStreamApi['run']>[0] | null } = { req: null }
+    const stream: AgentStreamApi = {
+      async run(req, _token, _control, emit) {
+        seen.req = req
+        emit([{ t: 'done', reason: 'stop' }])
+        return { conversationId: 'c', streamEnded: true }
+      },
+    }
+    const r = createAgentRuntime({
+      canRun: () => true,
+      providers: () => [{ ...provider(), supportsTools: true }],
+      stream,
+    })
+    expect(r.startReadOnly({ prompt: '问', providerId: 'p1', thinking: 'off' }).ok).toBe(true)
+    await vi.waitFor(() => expect(seen.req).not.toBeNull())
+    expect(seen.req?.tools).toBeUndefined()
+  })
+
   it('宿主与 lane 不依赖任务 / 队列 / 执行器（源码守卫）', () => {
     const runtimeSrc = readFileSync(resolve(__dirname, '../../src/vue/agentRuntime.ts'), 'utf8')
     const laneSrc = readFileSync(resolve(__dirname, '../../src/vue/agentLane.ts'), 'utf8')
@@ -81,12 +100,21 @@ describe('C11.4a agentRuntime：App 级 lane 宿主', () => {
         'TasksApi',
         'TaskQueueApi',
         'AiSessionsApi',
+        'createTasks',
+        'useTasks',
+        'createAiSessions',
+        'useAiSessions',
+        'createMcpExecution',
         'createToolExecutor',
+        'toolExec',
         'toolRunner',
         'writeAction',
         'mcpExec',
         'waitApproval',
         'taskQueue',
+        'agentTurn',
+        'createAgentTurn',
+        'runTurn',
       ]) {
         expect(src).not.toContain(gone)
       }
@@ -98,6 +126,9 @@ describe('C11.4a agentRuntime：App 级 lane 宿主', () => {
         './toolExec',
         './mcpExec',
         './useAiSessions',
+        './useMcpExecution',
+        './useTasks',
+        './useTaskQueue',
         './agentTurn',
         './aiActions',
         './toolRegistry',

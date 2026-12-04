@@ -16,7 +16,7 @@ import {
 } from './agentLane'
 import type { AgentStreamApi } from './agentStream'
 
-/** 第一切片最多一条在跑的只读旁路；终态后要显式 dismiss 才腾位 */
+/** 同时最多一条**在跑**的只读旁路；终态卡片可累积，需手动 dismiss 关闭 */
 export const MAX_ACTIVE_LANES = 1
 
 export interface AgentRuntimeInput {

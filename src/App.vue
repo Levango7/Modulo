@@ -635,6 +635,14 @@ const agentRuntime = createAgentRuntime({
   cancel: (conversationId) => invoke('ai_chat_cancel', { conversationId }),
 })
 provide('agentRuntime', agentRuntime)
+// lane 完成时 Rust 已 upsert 会话历史；刷新会话清单，让「进入历史」在 UI 上可发现
+watch(
+  () => agentRuntime.lanes.value.map((l) => l.status.value),
+  (next, prev) => {
+    const ended = next.some((s, i) => s !== 'running' && prev?.[i] === 'running')
+    if (ended) void aiSessions.refresh()
+  },
+)
 /**
  * C9：任务页「继续任务」把目标带回对话坞（一次性草稿）。
  *
@@ -659,7 +667,8 @@ provide('skills', skills)
 /**
  * 「智囊笔」（第三十九笔）：把版面折成只读简报 —— 标签串与坞里 chip 同源
  * （`cardChoices` 的 label），摘要与 `@卡片` 同源（`excerptFor`），模型抄标题 /
- * 引用内容不会抄错。定时任务与后台只读 lane 共用这一份；两条通道都不带 tools。
+ * 引用内容不会抄错。**定时任务专用**；只读旁路的引用上下文由 ChatDock 在启动时
+ * 按当前 @ 引用冻结后传入，不读这一份。
  */
 const aiBrief = (): string =>
   briefFromCards(
