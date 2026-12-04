@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { MCP_POLICY_PREFIX } from '../../src/vue/mcpTools'
 import {
   approvalFor,
   createToolExecutor,
@@ -350,6 +351,22 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     expect(r.error).not.toContain('C:\\')
     expect(r.error).not.toContain('alice')
     expect(r.error).not.toContain('MCP_OFFLINE')
+  })
+
+  it('MCP：策略拒绝（MCP_POLICY: 前缀）⇒ 透传安全人话，不折成传输失败', async () => {
+    const { runner, ask } = makeRunner({
+      route: { kind: 'mcp', serverId: 's1', tool: 'delete_all' },
+      mcp: async () => {
+        throw new Error(`${MCP_POLICY_PREFIX}「文件服务」没有广告工具「delete_all」；先刷新工具清单`)
+      },
+    })
+    const r = await runner.runStep(step('delete_all'), ask)
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('没有广告工具')
+    expect(r.error).toContain('delete_all')
+    // 前缀只给机器看，不进回喂；也不能被当成"连不上"
+    expect(r.error).not.toContain(MCP_POLICY_PREFIX)
+    expect(r.error).not.toContain(MCP_TRANSPORT_FAIL_TEXT)
   })
 
   it('MCP：参数快照失败（循环引用 / 超 64 KiB）⇒ 不发 IPC，按失败落账', async () => {

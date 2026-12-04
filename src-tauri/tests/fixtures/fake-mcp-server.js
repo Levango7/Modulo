@@ -11,6 +11,13 @@
 //   hang            读到行也不回，挂住等父进程杀
 //   eof             读到第一行（initialize）后立刻退出，制造 EOF
 //   garbage         对 initialize 回一行非 JSON 文本
+//   list-once       第一次 tools/list 正常回，第二次直接退出（模拟"列过一次后服务坏了"）
+//
+// F-17 A 追加（可选参数，可与任意模式组合）：
+//   --tools=ping,echo    tools/list 广告这些工具；tools/call 回 `called <name>`。
+//                       缺省仍是空清单 + 固定 `ok`（既有用例口径不变）。
+//   --counter=<file>     initialize 记 `init`，每次 tools/call 记 `call <name>`；
+//                        拒绝路径是否起过进程、成功路径起了几次，都靠它取证。
 //
 // 协议取 `state.rs` 的固定 id：initialize 的 id 是数字 1，回包必须带同一个 id 与 jsonrpc 2.0。
 
@@ -24,13 +31,33 @@ const arg = process.argv.slice(2).find((a) => a.startsWith('--mode=')) || '--mod
 const spec = arg.slice('--mode='.length)
 const eq = spec.indexOf('=')
 const mode = eq === -1 ? spec : spec.slice(0, eq)
-const counterFile = eq === -1 ? '' : spec.slice(eq + 1)
+
+const toolsArg = process.argv.slice(2).find((a) => a.startsWith('--tools='))
+const toolNames = toolsArg
+  ? toolsArg
+      .slice('--tools='.length)
+      .split(',')
+      .filter((n) => n.length > 0)
+  : []
+
+const counterArg = process.argv.slice(2).find((a) => a.startsWith('--counter='))
+const counterFile = counterArg
+  ? counterArg.slice('--counter='.length)
+  : eq === -1
+    ? ''
+    : spec.slice(eq + 1)
+
+function note(line) {
+  if (counterFile) fs.appendFileSync(counterFile, line + '\n')
+}
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
 
 function reply(id, result) {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n')
 }
+
+let listCount = 0
 
 rl.on('line', (line) => {
   if (mode === 'hang') return // 一个字节都不回，等父进程的超时把它杀掉
@@ -48,7 +75,7 @@ rl.on('line', (line) => {
       process.stdout.write('not json\n')
       return
     }
-    if (mode === 'counter') fs.appendFileSync(counterFile, 'init\n')
+    note('init')
     reply(msg.id, {
       protocolVersion: '2025-06-18',
       capabilities: { tools: {} },
@@ -57,10 +84,20 @@ rl.on('line', (line) => {
     return
   }
   if (msg.method === 'tools/list') {
-    reply(msg.id, { tools: [] })
+    listCount += 1
+    if (mode === 'list-once' && listCount > 1) process.exit(0)
+    const tools = toolNames.map((name) => ({
+      name,
+      description: '假工具 ' + name,
+      inputSchema: { type: 'object', properties: {} },
+    }))
+    reply(msg.id, { tools })
   }
   // 固定结果：连续两次 tools/call 的稳定字段必须逐字相同（id 每次不同，不参与比较）。
   if (msg.method === 'tools/call') {
-    reply(msg.id, { content: [{ type: 'text', text: 'ok' }], isError: false })
+    const name = String(msg.params && msg.params.name ? msg.params.name : '')
+    note('call ' + name)
+    const text = toolNames.length > 0 ? 'called ' + name : 'ok'
+    reply(msg.id, { content: [{ type: 'text', text }], isError: false })
   }
 })

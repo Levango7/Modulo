@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
+use super::ops::{call_impl, list_impl};
 use super::{gate, session_for, shape_call, McpState};
 use crate::ai::mcp::pure::{self, ServerCfg};
 use crate::ai::mcp::views::parse_call_tool_result;
@@ -38,6 +39,26 @@ fn cfg(mode: &str) -> ServerCfg {
         command: "node".to_string(),
         args: vec![FIXTURE.to_string(), format!("--mode={mode}")],
         enabled: true,
+    }
+}
+
+/// 在 `--mode=ok` 基础上追加参数（`--tools=` / `--counter=`）。
+fn cfg_with(extra: &[&str]) -> ServerCfg {
+    let mut args = vec![FIXTURE.to_string(), "--mode=ok".to_string()];
+    args.extend(extra.iter().map(|x| x.to_string()));
+    ServerCfg {
+        id: "s1".to_string(),
+        name: "假服务".to_string(),
+        command: "node".to_string(),
+        args,
+        enabled: true,
+    }
+}
+
+fn doc(servers: Vec<ServerCfg>) -> pure::McpDoc {
+    pure::McpDoc {
+        gate: true,
+        servers,
     }
 }
 
@@ -233,5 +254,176 @@ fn 同参数_mcp_call_连续两次结果一致() {
         assert!(!outs[0].is_error, "假 server 回的是正常结果，不是工具失败");
         assert_eq!(outs[0].truncated, outs[1].truncated, "截断标记两次应当一致");
         assert_eq!(outs[0].notice, outs[1].notice, "提示文案两次应当一致");
+    })
+}
+
+/// A 的核心 fail-closed：没列过清单就调 —— 拒绝必须发生在起进程之前（counter 文件不出现）。
+#[test]
+fn allowlist_未列清单拒绝且不起进程() {
+    block_on(async {
+        let counter = counter_path("allow-nolist");
+        let c = cfg_with(&[&format!("--counter={}", counter.to_string_lossy())]);
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.confirmed.record(&c).expect("确认应当成功");
+
+        let err = call_impl(&d, &state, "s1", "ping", None)
+            .await
+            .expect_err("没列过清单必须拒绝");
+        assert!(
+            err.starts_with("MCP_POLICY:"),
+            "策略拒绝必须带稳定前缀（前端据此透传）：{err}"
+        );
+        assert!(
+            err.contains("还没有列过工具清单"),
+            "文案要指出先列清单：{err}"
+        );
+        assert!(
+            !counter.exists(),
+            "拒绝必须发生在起进程之前，counter 不该出现"
+        );
+    })
+}
+
+/// 列清单后只放行广告过的工具；成功调用复用同一进程（counter = init + 两次 call）。
+#[test]
+fn allowlist_列清单后放行且只起一个进程() {
+    block_on(async {
+        let counter = counter_path("allow-ok");
+        let c = cfg_with(&[
+            "--tools=ping,echo",
+            &format!("--counter={}", counter.to_string_lossy()),
+        ]);
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.confirmed.record(&c).expect("确认应当成功");
+
+        let list = list_impl(&d, &state, "s1").await.expect("列清单应当成功");
+        assert_eq!(
+            list.tools
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["ping", "echo"],
+            "假服务广告的工具必须原样进入清单"
+        );
+
+        let ping = call_impl(&d, &state, "s1", "ping", None)
+            .await
+            .expect("广告过的工具应当放行");
+        assert_eq!(ping.text, "called ping", "结果应当来自假服务");
+        let echo = call_impl(&d, &state, "s1", "echo", None)
+            .await
+            .expect("第二个广告工具也应当放行");
+        assert_eq!(echo.text, "called echo");
+
+        let lines = std::fs::read_to_string(&counter).expect("假服务应当写下 init / call");
+        assert_eq!(
+            lines.lines().collect::<Vec<_>>(),
+            vec!["init", "call ping", "call echo"],
+            "两次调用必须复用同一进程（只 init 一次）"
+        );
+        let _ = std::fs::remove_file(&counter);
+    })
+}
+
+/// 未广告的工具：拒绝且不新增进程 / 不发 tools/call（counter 行数不变）。
+#[test]
+fn allowlist_未广告工具拒绝且不再起进程() {
+    block_on(async {
+        let counter = counter_path("allow-unknown");
+        let c = cfg_with(&[
+            "--tools=ping",
+            &format!("--counter={}", counter.to_string_lossy()),
+        ]);
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.confirmed.record(&c).expect("确认应当成功");
+        list_impl(&d, &state, "s1").await.expect("列清单应当成功");
+
+        let err = call_impl(&d, &state, "s1", "delete_all", None)
+            .await
+            .expect_err("没广告的工具必须拒绝");
+        assert!(err.starts_with("MCP_POLICY:"), "策略拒绝要带前缀：{err}");
+        assert!(
+            err.contains("没有广告工具"),
+            "文案要指出工具未被广告：{err}"
+        );
+        assert!(err.contains("delete_all"), "错误里要带被拒的工具名");
+
+        let lines = std::fs::read_to_string(&counter).expect("假服务应当写下 init");
+        assert_eq!(
+            lines.lines().collect::<Vec<_>>(),
+            vec!["init"],
+            "拒绝路径不许起第二个进程，也不许发 tools/call"
+        );
+        let _ = std::fs::remove_file(&counter);
+    })
+}
+
+/// 配置变更后旧清单失效：即使重新确认了新配置，没重新列清单也不许调。
+#[test]
+fn allowlist_配置变更后旧清单失效() {
+    block_on(async {
+        let counter = counter_path("allow-cfgchange");
+        let a = cfg_with(&[
+            "--tools=ping",
+            &format!("--counter={}", counter.to_string_lossy()),
+        ]);
+        let state = McpState::default();
+        state.confirmed.record(&a).expect("确认应当成功");
+        list_impl(&doc(vec![a.clone()]), &state, "s1")
+            .await
+            .expect("列清单应当成功");
+
+        let mut b = a.clone();
+        b.args.push("--changed".to_string());
+        let d = doc(vec![b.clone()]);
+        state.confirmed.record(&b).expect("重新确认应当成功");
+        let err = call_impl(&d, &state, "s1", "ping", None)
+            .await
+            .expect_err("换配置后旧清单必须失效");
+        assert!(err.starts_with("MCP_POLICY:"), "策略拒绝要带前缀：{err}");
+        assert!(err.contains("连接配置变过"), "文案要指出配置变更：{err}");
+
+        let lines = std::fs::read_to_string(&counter).expect("假服务应当写下 init");
+        assert_eq!(lines.lines().count(), 1, "拒绝路径不许起新进程");
+        let _ = std::fs::remove_file(&counter);
+    })
+}
+
+/// 复审 I1：`tools/list` 一次失败**不清**上一份成功清单（瞬时故障不该让已确认服务全瘫）。
+#[test]
+fn allowlist_列清单失败保留旧清单() {
+    block_on(async {
+        let counter = counter_path("allow-listfail");
+        let c = ServerCfg {
+            id: "s1".to_string(),
+            name: "假服务".to_string(),
+            command: "node".to_string(),
+            args: vec![
+                FIXTURE.to_string(),
+                "--mode=list-once".to_string(),
+                "--tools=ping".to_string(),
+                format!("--counter={}", counter.to_string_lossy()),
+            ],
+            enabled: true,
+        };
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.confirmed.record(&c).expect("确认应当成功");
+        list_impl(&d, &state, "s1")
+            .await
+            .expect("第一次列清单应当成功");
+
+        let err = list_impl(&d, &state, "s1")
+            .await
+            .expect_err("第二次列清单应当失败（假服务退出）");
+        assert!(err.contains("列工具失败"), "错误要说明列清单失败：{err}");
+        assert!(
+            state.tool_allow.check(&c, "ping").is_ok(),
+            "列清单失败不许清掉上一份成功清单"
+        );
+        let _ = std::fs::remove_file(&counter);
     })
 }
