@@ -24,9 +24,9 @@ import {
 import type { ToolSpecLite } from './toolRegistry'
 import type { AgentRunControl } from './agentRun'
 
-/** Channel 在测试里可替换的最小面：只要求能挂 `onmessage` */
+/** Channel 在测试里可替换的最小面：只要求能挂 `onmessage`（生产路径始终非空） */
 export interface AgentStreamChannel {
-  onmessage: ((raw: unknown) => void) | null
+  onmessage: (raw: unknown) => void
 }
 
 export interface AgentStreamRequest {

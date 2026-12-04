@@ -679,7 +679,7 @@ async function streamTurn(
    * 它后面一定还跟着 `done{reason:'error'}` —— 在那儿收尾，停止按钮与忙碌态才不会漏清。
    *
    * C11.2：Channel / 归一 / token 过滤已经交给 `agentStream.run`；这里收到的是
-   * **一帧归一后的全部事件**（旧形状一帧会拆成 error + done 两条）。
+   * **一帧归一后的全部事件**（旧形状一帧可能拆成 error / text / done 多条）。
    */
   const onStreamEvents = (events: AiEvent[]): void => {
     for (const ev of events) {

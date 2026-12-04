@@ -42,9 +42,9 @@
   `tools` 只在实际出现时透传；`run` 在 `ai_chat` 响应返回时 resolve，**不是流结束**；
   `streamEnded` 是那一刻的快照。
 - **不做**：`streamTurn` / `runToolPhase` / 任务结算 / 动作执行搬移、App 级宿主、并行 lane。
-- **判据**：`agentStream` 单测 8 条（默认/注入依赖、旧帧拆批、无 done 快照、token
-  运行中/运行前过滤、tools 两种请求、done 终态、IPC 失败）；分支覆盖 100%，
-  进受测层与逐文件棘轮。
+- **判据**：`agentStream` 单测 9 条（默认/注入依赖、旧帧拆批、无 done 快照与
+  resolve 后到达的 done、token 运行中/运行前过滤、tools 两种请求、done 终态、
+  IPC 失败）；分支覆盖 100%，进受测层与逐文件棘轮。
 - **安全复审回执**：C0/I0；已按建议补 run 前 token 闸门与 done 终态。测试注入缝仍留在
   模块 API（仅内部调用，未暴露给用户/插件），属后续 runtime 设计取舍。
 

@@ -8,9 +8,9 @@ import {
 import { createAgentRunControl } from '../../src/vue/agentRun'
 
 const core = vi.hoisted(() => {
-  const channels: Array<{ onmessage: ((raw: unknown) => void) | null }> = []
+  const channels: Array<{ onmessage: (raw: unknown) => void }> = []
   class FakeChannel {
-    onmessage: ((raw: unknown) => void) | null = null
+    onmessage: (raw: unknown) => void = () => {}
     constructor() {
       channels.push(this)
     }
@@ -47,7 +47,7 @@ function harness(
   const args: AgentChatArgs[] = []
   const stream = createAgentStream({
     channel: () => {
-      const ch: AgentStreamChannel = { onmessage: null }
+      const ch: AgentStreamChannel = { onmessage: () => {} }
       channels.push(ch)
       return ch
     },
@@ -84,8 +84,8 @@ describe('C11.2 agentStream：传输层', () => {
     const p = stream.run(request, run.token, run, (events) => seen.push(events))
     const ch = core.channels[0]
     expect(typeof ch.onmessage).toBe('function')
-    ch.onmessage?.({ t: 'text', delta: '你' })
-    ch.onmessage?.({ t: 'done', reason: 'stop' })
+    ch.onmessage({ t: 'text', delta: '你' })
+    ch.onmessage({ t: 'done', reason: 'stop' })
     await expect(p).resolves.toEqual({ conversationId: 'conv-default', streamEnded: true })
     expect(core.invoke).toHaveBeenCalledWith('ai_chat', {
       providerId: 'deepseek',
@@ -107,9 +107,19 @@ describe('C11.2 agentStream：传输层', () => {
     const run = createAgentRunControl()
     const seen: unknown[] = []
     const p = h.stream.run(request, run.token, run, (events) => seen.push(events))
-    h.channel.onmessage?.({ t: 'text', delta: '半句' })
+    h.channel.onmessage({ t: 'text', delta: '半句' })
     await expect(p).resolves.toEqual({ conversationId: 'conv-1', streamEnded: false })
     expect(seen).toEqual([[{ t: 'text', delta: '半句' }]])
+  })
+
+  it('resolve 之后才到的 done：仍会 emit；返回值仍是那一刻的快照', async () => {
+    const h = harness()
+    const run = createAgentRunControl()
+    const seen: unknown[] = []
+    const p = h.stream.run(request, run.token, run, (events) => seen.push(events))
+    await expect(p).resolves.toEqual({ conversationId: 'conv-1', streamEnded: false })
+    h.channel.onmessage({ t: 'done', reason: 'stop' })
+    expect(seen).toEqual([[{ t: 'done', reason: 'stop' }]])
   })
 
   it('旧帧一帧拆成 error + text + done：整批交给 emit，streamEnded 为真', async () => {
@@ -117,7 +127,7 @@ describe('C11.2 agentStream：传输层', () => {
     const run = createAgentRunControl()
     const batches: unknown[] = []
     const p = h.stream.run(request, run.token, run, (events) => batches.push(events))
-    h.channel.onmessage?.({ error: '断了', delta: '半句', done: true })
+    h.channel.onmessage({ error: '断了', delta: '半句', done: true })
     await expect(p).resolves.toEqual({ conversationId: 'conv-1', streamEnded: true })
     expect(batches).toEqual([
       [
@@ -135,7 +145,7 @@ describe('C11.2 agentStream：传输层', () => {
     const token = run.token
     const p = h.stream.run(request, token, run, (events) => seen.push(events))
     run.bump()
-    h.channel.onmessage?.({ t: 'done', reason: 'stop' })
+    h.channel.onmessage({ t: 'done', reason: 'stop' })
     await expect(p).resolves.toEqual({ conversationId: 'conv-1', streamEnded: false })
     expect(seen).toEqual([])
   })
@@ -155,22 +165,29 @@ describe('C11.2 agentStream：传输层', () => {
     const run = createAgentRunControl()
     const batches: unknown[] = []
     const p = h.stream.run(request, run.token, run, (events) => batches.push(events))
-    h.channel.onmessage?.({ t: 'done', reason: 'stop' })
-    h.channel.onmessage?.({ t: 'done', reason: 'tool' })
+    h.channel.onmessage({ t: 'done', reason: 'stop' })
+    h.channel.onmessage({ t: 'done', reason: 'tool' })
     await expect(p).resolves.toEqual({ conversationId: 'conv-1', streamEnded: true })
     expect(batches).toEqual([[{ t: 'done', reason: 'stop' }]])
   })
 
   it('工具清单：有值才带 tools 键（空数组也算有值），不带时整键不出现', async () => {
     const withTools = harness()
-    await withTools.stream.run({ ...request, tools: [] }, 0, createAgentRunControl(), () => {})
+    const withToolsRun = createAgentRunControl()
+    await withTools.stream.run(
+      { ...request, tools: [] },
+      withToolsRun.token,
+      withToolsRun,
+      () => {},
+    )
     expect(withTools.args[0]).toHaveProperty('tools', [])
     // Channel 身份与安装顺序：交给 Rust 的必须是同一个、已挂 handler 的 Channel
     expect(withTools.args[0].onChunk).toBe(withTools.channel)
     expect(typeof withTools.args[0].onChunk.onmessage).toBe('function')
 
     const withoutTools = harness()
-    await withoutTools.stream.run(request, 0, createAgentRunControl(), () => {})
+    const withoutToolsRun = createAgentRunControl()
+    await withoutTools.stream.run(request, withoutToolsRun.token, withoutToolsRun, () => {})
     expect(withoutTools.args[0]).not.toHaveProperty('tools')
   })
 
