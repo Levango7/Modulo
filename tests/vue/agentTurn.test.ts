@@ -1,0 +1,195 @@
+/**
+ * C11.3：`createAgentTurn` 的运行循环单测（2026-12-05）。
+ *
+ * 这一层不碰 UI / Channel：用 fake deps 直接喂事件与工具结果，钉住
+ * 「done{tool} 交棒 → 回灌续跑 → 收尾」「无步骤失败结算」「origin:'auto' 不建任务」
+ * 与迟到 resolve 这几条时序。真实浏览器路径仍由 chat-dock E2E 覆盖。
+ */
+import { computed, ref, type Ref } from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+import { createAgentRunControl } from '../../src/vue/agentRun'
+import type { AgentStreamApi } from '../../src/vue/agentStream'
+import { createAgentTurn, type AgentTurnDeps, type Turn } from '../../src/vue/agentTurn'
+import type { AiEvent } from '../../src/vue/aiChat'
+import type { AiProvider } from '../../src/vue/aiSettings'
+import type { ToolResult } from '../../src/vue/aiChat'
+import type { ToolSpecLite } from '../../src/vue/aiActions'
+
+const provider = (supportsTools = false): AiProvider => ({
+  id: 'p1',
+  kind: 'openai-compatible',
+  baseUrl: 'http://127.0.0.1:1234',
+  model: 'm',
+  supportsTools,
+})
+
+const tool = (name = 'todo_add'): ToolSpecLite => ({
+  name,
+  description: '假工具',
+  parameters: { type: 'object', properties: {} },
+})
+
+interface Harness {
+  api: ReturnType<typeof createAgentTurn>
+  turns: Ref<Turn[]>
+  run: ReturnType<typeof createAgentRunControl>
+  deps: AgentTurnDeps
+  calls: AiEvent[][]
+  runStep: ReturnType<typeof vi.fn>
+  beginTask: ReturnType<typeof vi.fn>
+  settle: ReturnType<typeof vi.fn>
+  dispatch: ReturnType<typeof vi.fn>
+}
+
+function make(
+  over: {
+    supportsTools?: boolean
+    script?: (call: number) => AiEvent[]
+    late?: boolean
+    runStep?: (id: string) => ToolResult
+  } = {},
+): Harness {
+  const run = createAgentRunControl()
+  const turns = ref<Turn[]>([])
+  const calls: AiEvent[][] = []
+  let taskId: string | null = null
+  const runStep = vi.fn(
+    async (s: { id: string; name: string }, _ask: unknown) =>
+      over.runStep?.(s.id) ?? {
+        id: s.id,
+        name: s.name,
+        ok: true,
+        result: 'ok',
+        error: null,
+        truncated: false,
+      },
+  )
+  const beginTask = vi.fn((_goal: string) => {
+    taskId = 't1'
+  })
+  const settle = vi.fn((_status: 'done' | 'failed' | 'cancelled') => {
+    taskId = null
+  })
+  const dispatch = vi.fn()
+
+  const agentStream: AgentStreamApi = {
+    async run(_req, _token, control, emit) {
+      const n = calls.length
+      calls.push([])
+      const events = over.script?.(n) ?? [{ t: 'text', delta: 'hi' }, { t: 'done', reason: 'stop' }]
+      // 迟到 resolve：先把 token 作废，再交付帧（帧会被 transport 过滤，这里模拟空批）
+      if (over.late) control.bump()
+      else emit(events)
+      return { conversationId: 'c1', streamEnded: true }
+    },
+  }
+
+  const deps: AgentTurnDeps = {
+    run,
+    turns,
+    busy: run.busy,
+    streamConv: run.streamConv,
+    stoppable: run.stoppable,
+    notice: run.notice,
+    conversationId: ref<string | null>(null),
+    providers: computed(() => [provider(over.supportsTools)]),
+    providerId: ref('p1'),
+    thinking: ref('off'),
+    memoryEntries: ref([]),
+    excerptOf: () => '',
+    sessions: { activeId: ref<string | null>(null), refresh: vi.fn() },
+    tasks: null,
+    taskQueue: null,
+    agentStream,
+    currentTaskId: () => taskId,
+    beginTask,
+    settleCurrentTask: settle,
+    attachTaskConversation: vi.fn(),
+    attachActions: vi.fn(),
+    setToolStepState: vi.fn(),
+    runStep,
+    prepareTools: vi.fn(async () => [tool()]),
+    fallbackTools: () => [],
+    endTurnTools: vi.fn(),
+    scrollDown: vi.fn(),
+    dispatchQueuedTask: dispatch,
+    missingProvider: () => false,
+  }
+  return {
+    api: createAgentTurn(deps),
+    turns,
+    run,
+    deps,
+    calls,
+    runStep,
+    beginTask,
+    settle,
+    dispatch,
+  }
+}
+
+describe('C11.3 agentTurn：运行循环', () => {
+  it('空文本 / busy：一个请求都不发', async () => {
+    const h = make()
+    h.run.busy.value = true
+    await h.api.runTurn('x', [], [])
+    expect(h.calls).toHaveLength(0)
+    h.run.busy.value = false
+    await h.api.runTurn('   '.trim(), [], [])
+    expect(h.calls).toHaveLength(0)
+  })
+
+  it('正常收尾：建任务、done 结算、清 busy、交回队列', async () => {
+    const h = make()
+    await h.api.runTurn('你好', [], [])
+    expect(h.beginTask).toHaveBeenCalledWith('你好')
+    expect(h.calls).toHaveLength(1)
+    expect(h.turns.value.at(-1)?.status).toBe('done')
+    expect(h.turns.value.at(-1)?.content).toContain('hi')
+    expect(h.settle).toHaveBeenCalledWith('done')
+    expect(h.run.busy.value).toBe(false)
+    expect(h.dispatch).toHaveBeenCalled()
+    expect(h.deps.endTurnTools).toHaveBeenCalled()
+  })
+
+  it('done{tool} 交棒：执行工具 → 回灌 → 第二轮续跑，工具清单只算一次', async () => {
+    const h = make({
+      supportsTools: true,
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'todo_add', args: { text: '买牛奶' } },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '加好了' }, { t: 'done', reason: 'stop' }],
+    })
+    await h.api.runTurn('加一条', [], [])
+    await vi.waitFor(() => expect(h.runStep).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(h.calls).toHaveLength(2), { timeout: 2000 })
+    expect(h.runStep.mock.calls[0]![0]).toMatchObject({ id: 'x1', name: 'todo_add' })
+    expect(h.turns.value.at(-1)?.status).toBe('done')
+    expect(h.turns.value.at(-1)?.content).toContain('加好了')
+    expect(h.settle).toHaveBeenCalledWith('done')
+    // 第二轮不再 prepare：同一轮清单缓存复用
+    expect(h.deps.prepareTools).toHaveBeenCalledTimes(1)
+  })
+
+  it('done{tool} 却无可执行步骤：直接按失败结算，不空转', async () => {
+    const h = make({ supportsTools: true, script: () => [{ t: 'done', reason: 'tool' }] })
+    await h.api.runTurn('加一条', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed'))
+    expect(h.runStep).not.toHaveBeenCalled()
+    expect(h.run.busy.value).toBe(false)
+  })
+
+  it('origin:auto 不建任务；迟到 resolve 仍把任务会话挂上但不回写 UI', async () => {
+    const h = make({ late: true })
+    await h.api.runTurn('机器拼的回灌', [], [], 'auto')
+    expect(h.beginTask).not.toHaveBeenCalled()
+    expect(h.deps.attachTaskConversation).toHaveBeenCalledWith(null, 'c1')
+    // 帧一条都没交付：助手气泡停在 streaming，conversationId 不被迟到响应覆盖
+    expect(h.turns.value.at(-1)?.status).toBe('streaming')
+    expect(h.turns.value.at(-1)?.content).toBe('')
+    expect(h.run.busy.value).toBe(true)
+  })
+})

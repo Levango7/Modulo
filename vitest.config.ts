@@ -96,6 +96,9 @@ const GATED_VUE_MODULES = [
   // 它不碰业务判定，但「token 作废后还回调」「done 没收全」都会直接写错别人的对话 ——
   // 默认依赖与注入依赖两条路都锁满。
   'src/vue/agentStream.ts',
+  // C11.3 运行循环：流 → 工具 → 回灌 → 续跑。用 fake deps 钉住 done{tool} 交棒、
+  // 无步骤失败结算、origin:auto 不建任务、迟到 resolve；浏览器路径仍由 E2E。
+  'src/vue/agentTurn.ts',
   // 模块库搜索（F-09，2026-10-26）：判定层单独成文件就是为了能被断言 —— 本仓**没有组件测试
   // 设施**（无 @vue/test-utils / jsdom），判定留在组件里就只剩 E2E 一层兜底。
   'src/vue/moduleFilter.ts',
@@ -299,6 +302,9 @@ export default defineConfig({
         // C11.2 传输层：默认/注入两条依赖、token 有效/作废、tools 带/不带、旧帧拆批全有用例，
         // 单独跑实测分支 100，锁满。
         'src/vue/agentStream.ts': { branches: 100 },
+        // C11.3 运行循环：首版单测覆盖主路径（实测分支 60.43%），地板按实测取 60；
+        // 审批 / 轮次用尽 / 停止等边角仍由 chat-dock E2E 兜底，后续补测再抬地板。
+        'src/vue/agentTurn.ts': { branches: 60 },
         'src/vue/outsideClick.ts': { branches: 100 },
         // 模块库搜索（F-09，2026-10-26）：6/6 分支全满 —— 两个 `??`（缺 blurb / 缺 group 的模块，
         // 用例里刻意留了一个两样都没有的「便签」）+ 空查询早退的两侧。锁 100 的语义同 openUI：

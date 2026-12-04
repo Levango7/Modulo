@@ -146,6 +146,8 @@ describe('组件侧：唯一执行入口 + 审批不可跳过（源码守卫）'
       'TOOL_DENY_TEXT',
     ]) {
       expect(DOCK, `组件不该再出现 ${gone}`).not.toContain(gone)
+      // C11.3：循环也在受测层，守卫要同时扫新位置
+      expect(TURN, `agentTurn 不该再出现 ${gone}`).not.toContain(gone)
     }
   })
 

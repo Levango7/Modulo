@@ -21,6 +21,8 @@
   `agentTurn` 的清单缓存由同一个 `endTurnTools()` 回调同边界清空。
 - **行为零变化**：`ai_chat` wire、任务账本 schema、审批语义、F-16 计划归属、F-18 产物来源
   全不动；E2E chat-dock 63/63 与全量 213 条通过；`toolExec` 源码守卫改指新模块。
+- **C11.3.1 复审回执**：补 `tests/vue/agentTurn.test.ts` 5 条，`agentTurn.ts` 纳入受测层
+  并登记首版分支地板 60（实测 60.43%）；`toolExec` 直调守卫同套到新模块。
 - **不做**：C11.4 的 App 级 runtime 宿主 / 第二只读 lane / 并行执行；不搬 `toolRunner`。
 
 ### F-18：产物来源 provenance（2026-12-04）
