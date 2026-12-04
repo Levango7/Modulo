@@ -20,9 +20,12 @@ export interface AgentRunControl {
   streamConv: Ref<string | null>
   /** 用户可见的一行提示（由调用方决定怎么渲染） */
   notice: Ref<string | null>
-  /** 当前 token；迟到帧带旧 token 时一律丢弃 */
+  /**
+   * 当前 token；迟到帧带旧 token 时一律丢弃。
+   * **不要解构**（`const { token } = run` 会拿到快照），始终读 `run.token`。
+   */
   readonly token: number
-  /** 用户按过停止（或本轮作废）—— 工具循环每步都看它 */
+  /** 用户按过停止（或本轮作废）—— 工具循环每步都看它。同样不要解构。 */
   readonly aborted: boolean
   /** 作废本轮：清挂起审批 + token 前移，返回新 token */
   bump(): number
@@ -47,6 +50,11 @@ export function createAgentRunControl(): AgentRunControl {
   const approvalWaiters = new Map<string, (ok: boolean) => void>()
   let token = 0
   let aborted = false
+  /** bump / flush 共用：把所有挂起审批按拒绝收尾 */
+  const flushWaiters = (): void => {
+    for (const fn of approvalWaiters.values()) fn(false)
+    approvalWaiters.clear()
+  }
 
   const run: AgentRunControl = {
     busy,
@@ -60,8 +68,7 @@ export function createAgentRunControl(): AgentRunControl {
       return aborted
     },
     bump() {
-      for (const fn of approvalWaiters.values()) fn(false)
-      approvalWaiters.clear()
+      flushWaiters()
       token += 1
       return token
     },
@@ -75,6 +82,10 @@ export function createAgentRunControl(): AgentRunControl {
       aborted = true
     },
     waitApproval(id) {
+      // 同 id 重登记：旧等待者先按拒绝收尾，绝不留一个永不 resolve 的 await。
+      // 单轮里 step id 唯一（执行器有 executed 集合）；这条是给 C11.2 多 lane 的防线。
+      const old = approvalWaiters.get(id)
+      if (old) old(false)
       return new Promise<boolean>((resolve) => {
         approvalWaiters.set(id, resolve)
       })

@@ -33,6 +33,16 @@ describe('C11.1 执行控制原语：审批', () => {
     expect(run.resolveApproval('s1', false)).toBe(false)
   })
 
+  it('同 id 重登记：旧等待者按拒绝收尾，不留永不 resolve 的 await', async () => {
+    const run = createAgentRunControl()
+    const old = run.waitApproval('s1')
+    const next = run.waitApproval('s1')
+    await expect(old).resolves.toBe(false)
+    expect(run.pendingApprovals()).toBe(1)
+    expect(run.resolveApproval('s1', true)).toBe(true)
+    await expect(next).resolves.toBe(true)
+  })
+
   it('flushApprovals 全部按拒绝收尾', async () => {
     const run = createAgentRunControl()
     const p = run.waitApproval('s1')
