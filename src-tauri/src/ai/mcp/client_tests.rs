@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::{confirm_in, is_confirmed, session_for, shape_call, McpState};
+use super::{gate, session_for, shape_call, McpState};
 use crate::ai::mcp::pure::{self, ServerCfg};
 use crate::ai::mcp::views::parse_call_tool_result;
 use crate::ai::mcp::wire::Session;
@@ -155,20 +155,56 @@ fn 顺序重复_session_for_只起一个子进程() {
     })
 }
 
-/// 幂等来自 `HashSet::insert`：同一个 id 记三次和记一次的状态完全相同。这里测的是
-/// `mcp_confirm` 的状态部分（`confirm_in`，见 client.rs），不为一个 HashSet 起 Tauri 应用。
+/// 确认记录幂等，但**绑定的是启动配置**：同一份配置重复确认不产生新状态；换配置后旧确认失效。
 #[test]
-fn mcp_confirm_重复调用幂等() {
+fn mcp_confirm_幂等且绑定启动配置() {
     let state = McpState::default();
-    assert!(!is_confirmed(&state, "s1"), "默认全部未确认");
+    let c = cfg("ok");
+    assert!(gate(&state, &c).is_err(), "默认全部未确认");
     for i in 1..=3 {
-        confirm_in(&state, "s1").unwrap_or_else(|e| panic!("第 {i} 次确认应当成功：{e}"));
+        state
+            .confirmed
+            .record(&c)
+            .unwrap_or_else(|e| panic!("第 {i} 次确认应当成功：{e}"));
     }
-    assert!(is_confirmed(&state, "s1"), "三次确认之后必须是已确认");
+    assert!(gate(&state, &c).is_ok(), "三次确认之后必须是已确认");
     assert!(
-        confirm_in(&state, "s1").is_ok(),
-        "第四次确认仍然 Ok —— HashSet insert 幂等"
+        state.confirmed.record(&c).is_ok(),
+        "第四次确认仍然 Ok —— 同一指纹重复写入幂等"
     );
+
+    let mut changed = c.clone();
+    changed.args.push("--changed".to_string());
+    let err = gate(&state, &changed).unwrap_err();
+    assert!(
+        err.contains("连接配置变过"),
+        "换配置后旧确认必须失效：{err}"
+    );
+    state.confirmed.record(&changed).expect("重新确认应当成功");
+    assert!(gate(&state, &changed).is_ok(), "重新确认后新配置放行");
+}
+
+/// F-17：同一 id 换了 command/args，`session_for` 必须丢弃旧会话、起新进程；
+/// 否则旧进程会顶着新配置继续跑，工具清单也会张冠李戴。
+#[test]
+fn 配置变更重建子进程() {
+    block_on(async {
+        let counter = counter_path("cfgchange");
+        let a = cfg(&format!("counter={}", counter.to_string_lossy()));
+        let state = McpState::default();
+        let first = session_for(&state, &a).await.expect("第一次取会话应当成功");
+
+        let mut b = a.clone();
+        b.args.push("--changed".to_string());
+        let second = session_for(&state, &b)
+            .await
+            .expect("配置变更后重建应当成功");
+        assert!(!Arc::ptr_eq(&first, &second), "配置变了不能复用旧会话");
+
+        let lines = std::fs::read_to_string(&counter).expect("假 server 应当写下 initialize 次数");
+        assert_eq!(lines.lines().count(), 2, "两套配置应当各起一次进程");
+        let _ = std::fs::remove_file(&counter);
+    })
 }
 
 /// 同参数连调两次，只比稳定字段（text / isError / truncated / notice）：JSON-RPC 的 id
