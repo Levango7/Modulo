@@ -11,6 +11,19 @@
 
 ## 未发布
 
+### F-18：产物来源 provenance（2026-12-04）
+
+- `TaskArtifact` 追加三个**可选**字段：`via: 'act' | 'tool'`（执行通道）、`tool`
+  （注册表 wire 名，可与 `runs[].tools[].name` join）、`runStartedAt`（产出它的那次运行
+  坐标）。旧档没有就是未知，不迁移、不补默认值；坏值只丢该字段，不丢整条产物。
+- 两条记录点按调用点传 meta：原生 tool-calling 记 `via:'tool'` + 工具名；`@@act` 照做记
+  `via:'act'` + 注册表 wire 名。`artifactOf` 的 `{kind,label}` 契约不变。
+- 任务页产物行只读显示「原生工具 / 批处理 · 工具名 · 第 N 次运行」；运行坐标按
+  `runs[].startedAt` 现查，不存易变索引。
+- **不做**：产物 `version`（append-only 标签没有同一产物修订身份，不拿运行序号冒充）、
+  「可再编辑」按钮（待办 / 记账 / 记忆 / 资料 / 技能拿不到目标 id；便签 / 倒数日 / 卡片
+  版面需要 App 级导航桥，独立切片）。判据③仍为**部分成立**。
+
 ### F-17：MCP 确认 / 会话 / 工具名绑定（2026-12-04）
 
 - Rust `mcp_confirm` 现在记录**当前这份启动配置**（command + args 指纹）；配置改过旧确认

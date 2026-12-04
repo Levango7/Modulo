@@ -16,7 +16,7 @@ import { computed, inject, nextTick, ref, type Ref } from 'vue'
 import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { TasksApi } from '../useTasks'
-import type { Task, TaskResumeRequest } from '../tasks'
+import type { Task, TaskArtifact, TaskResumeRequest } from '../tasks'
 import {
   TASK_STATUS_LABEL as STATUS_TEXT,
   TASK_STEP_STATUS_LABEL as STEP_TEXT,
@@ -46,6 +46,22 @@ const openRuns = ref<string | null>(null)
 
 function toggleRuns(id: string): void {
   openRuns.value = openRuns.value === id ? null : id
+}
+
+/** F-18：一条产物的来源人话（通道 · 工具 · 第 N 次运行；缺哪项就不说哪项） */
+function artifactSource(a: TaskArtifact): string {
+  const via = a.via === 'tool' ? '原生工具' : a.via === 'act' ? '批处理' : ''
+  return [via, a.tool].filter(Boolean).join(' · ')
+}
+
+function artifactRun(t: Task, a: TaskArtifact): string {
+  if (a.runStartedAt === undefined) return ''
+  const i = t.runs.findIndex((r) => r.startedAt === a.runStartedAt)
+  return i >= 0 ? `第 ${i + 1} 次运行` : ''
+}
+
+function artifactMeta(t: Task, a: TaskArtifact): string {
+  return [artifactSource(a), artifactRun(t, a)].filter(Boolean).join(' · ')
 }
 
 function when(at: number): string {
@@ -235,7 +251,15 @@ async function resume(t: Task): Promise<void> {
             <template v-else>产物：{{ t.artifacts.length }} 项</template>
           </span>
           <ul>
-            <li v-for="a in t.artifacts" :key="a.id" :data-artifact-kind="a.kind">{{ a.label }}</li>
+            <li v-for="a in t.artifacts" :key="a.id" :data-artifact-kind="a.kind">
+              {{ a.label }}
+              <span
+                v-if="artifactMeta(t, a)"
+                class="tp-artifact-src"
+                :data-artifact-via="a.via ?? ''"
+                >{{ artifactMeta(t, a) }}</span
+              >
+            </li>
           </ul>
         </div>
         <div v-if="t.runs.length" class="tp-runs">
@@ -645,5 +669,9 @@ async function resume(t: Task): Promise<void> {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tp-artifact-src {
+  margin-left: 6px;
+  color: var(--text-3);
 }
 </style>

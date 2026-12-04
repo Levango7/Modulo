@@ -520,7 +520,11 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     // C7.1：原生 tool-calling 成功写入也要在任务页留下产物
     await gotoTasks(page)
     await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
-    expect(await text(page, '[data-task-artifacts]')).toContain('待办：买牛奶')
+    const nativeArtifactText = await text(page, '[data-task-artifacts]')
+    expect(nativeArtifactText).toContain('待办：买牛奶')
+    // F-18：来源显示执行通道 + 工具（原生 tool-calling 路径）
+    expect(nativeArtifactText).toContain('原生工具')
+    expect(nativeArtifactText).toContain('todo_add')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -747,7 +751,12 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     )
     await gotoTasks(page)
     await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
-    expect(await text(page, '[data-task-artifacts]')).toContain('待办：买牛奶')
+    const artifactText = await text(page, '[data-task-artifacts]')
+    expect(artifactText).toContain('待办：买牛奶')
+    // F-18：来源显示执行通道 + 工具 + 运行坐标（@@act 照做路径）
+    expect(artifactText).toContain('批处理')
+    expect(artifactText).toContain('todo_add')
+    expect(artifactText).toContain('第 1 次运行')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 

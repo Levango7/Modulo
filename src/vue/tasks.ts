@@ -44,6 +44,8 @@ export const TASK_PLAN_TITLE_MAX = 120
 export const TASK_ARTIFACTS_MAX = 30
 export const TASK_ARTIFACT_KIND_MAX = 48
 export const TASK_ARTIFACT_LABEL_MAX = 120
+/** 产物来源的工具名帽（注册表 wire 名最长 64） */
+export const TASK_ARTIFACT_TOOL_MAX = 64
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'cancelled'
 /** 终态（结算只认这三个） */
@@ -63,8 +65,23 @@ export const TASK_STEP_STATUS_LABEL: Record<TaskStepStatus, string> = {
   done: '完成',
 }
 
+/** F-18：产物的执行通道（只有调用点知道；`artifactOf` 不猜） */
+export type ArtifactVia = 'act' | 'tool'
+
+/**
+ * F-18：产物来源的单次附加信息。**全部可选**：旧档没有就是未知，不迁移、不补默认值。
+ * `runStartedAt` 与 `Turn.runStartedAt` 同口径，是那次运行的坐标（不是 run 索引 ——
+ * `TASK_RUNS_MAX` 会把旧 run 挤出，索引不稳定）。
+ */
+export interface ArtifactMeta {
+  via?: ArtifactVia
+  /** 注册表 wire 名；与 `runs[].tools[].name` 可 join */
+  tool?: string
+  runStartedAt?: number
+}
+
 /** C7：一次写入在任务账本里留下的产物（只有标签，不复制正文 / 不存结果） */
-export interface TaskArtifact {
+export interface TaskArtifact extends ArtifactMeta {
   id: string
   /** 动作类型（`todo.add` / `memory.add` / `knowledge.add` …） */
   kind: string
@@ -370,7 +387,16 @@ function cleanArtifacts(v: unknown): TaskArtifact[] | undefined {
     const label = clipArtifact(artifactOneLine(x.label), TASK_ARTIFACT_LABEL_MAX)
     const at = num(x.at)
     if (!kind || !label || at === null) continue
-    out.push({ id: `a${out.length + 1}`, kind, label, at })
+    const item: TaskArtifact = { id: `a${out.length + 1}`, kind, label, at }
+    // F-18：来源字段有才写；坏值只丢该字段，不丢整条（旧档照常读）
+    if (x.via === 'act' || x.via === 'tool') item.via = x.via
+    if (typeof x.tool === 'string') {
+      const tool = clipArtifact(artifactOneLine(x.tool), TASK_ARTIFACT_TOOL_MAX)
+      if (tool) item.tool = tool
+    }
+    const runStartedAt = num(x.runStartedAt)
+    if (runStartedAt !== null && runStartedAt > 0) item.runStartedAt = runStartedAt
+    out.push(item)
   }
   return out.length ? out : undefined
 }
@@ -426,13 +452,14 @@ export function appendTaskArtifact(
   taskId: string,
   artifact: { kind: string; label: string },
   at: number,
+  meta?: ArtifactMeta,
 ): readonly Task[] {
   if (!taskId) return tasks
   const idx = tasks.findIndex((t) => t.id === taskId)
   if (idx < 0) return tasks
   const task = tasks[idx]!
   // 整表重新清洗：id 按最终顺序重排（C7.1 修掉每次追加都拿到 a1 的重复 id），同时封顶
-  const artifacts = cleanArtifacts([...(task.artifacts ?? []), { ...artifact, at }])
+  const artifacts = cleanArtifacts([...(task.artifacts ?? []), { ...artifact, ...meta, at }])
   if (!artifacts) return tasks
   return tasks.map((t, i) => (i === idx ? { ...t, artifacts, updatedAt: at } : t))
 }

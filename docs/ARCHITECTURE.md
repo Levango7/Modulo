@@ -7773,3 +7773,26 @@ F-17 第二切片（A，2026-12-04）：
 - **A 仍不是安全边界**：正常模型路径已由前端 `routeToolCall` 限制；能执行前端代码的调用
   方仍可先列清单再调清单内工具。判据④仍为**部分成立**，不替代 B。
 
+### 12.138 F-18：产物来源 provenance（2026-12-04，自主推进）
+
+判据③的 provenance 半刀。产物账本（C7）原来只有 `{id,kind,label,at}`，"来源 / 版本 /
+可再编辑"三格都空；这一刀只补**来源**，不伪造另外两格：
+
+- `TaskArtifact` 追加三个**可选**字段（`src/vue/tasks.ts`）：
+  `via: 'act' | 'tool'`（执行通道）、`tool`（注册表 wire 名）、`runStartedAt`
+  （产出它的那次运行坐标，与 `Turn.runStartedAt` / `adoptPlan` 同口径）。
+  旧档缺省即未知，不迁移、不补默认值；读档坏枚举 / 坏类型只丢该字段，不丢整条产物。
+- 记录点只有调用点知道通道：`ChatDock.vue` 原生 tool-calling 记 `via:'tool'` + `s.name`；
+  `@@act` 照做记 `via:'act'` + `entry.wireName`。运行坐标在 `await` 之前固化，
+  回来时 `turns` 已被整份换掉也不会写错。
+- `appendTaskArtifact` 增加可选 `ArtifactMeta` 参数；`artifactOf` 的 `{kind,label}` 契约、
+  `a1...` 重排、30 条上限、`DATA_KEYS` 与存储 schema 版本全不动。
+- 任务页产物行只读显示「原生工具 / 批处理 · 工具名 · 第 N 次运行」；运行序号按
+  `runs[].startedAt` 现查（不存索引 —— `TASK_RUNS_MAX` 会挤出旧 run）。
+- **不做**：`version` 字段（append-only 标签没有「同一产物修订」身份，不拿运行序号冒充）；
+  「可再编辑」按钮（待办 / 记账 / 记忆 / 资料 / 技能拿不到目标 id；便签 / 倒数日 / 卡片
+  版面需要 App 级导航桥，独立切片）。判据③仍为**部分成立**。
+- 判据：meta 有才写 / 不给 meta 旧形状逐字不变；读档坏来源字段只丢该字段；工具名折单行 +
+  截断；`via/tool/runStartedAt` 写盘重开可读；E2E 两条执行路各断言通道 + 工具 + 第 N 次运行。
+
+
