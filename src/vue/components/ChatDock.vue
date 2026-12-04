@@ -35,6 +35,7 @@ import {
   addFiles,
   attachmentLine,
   compactHistory,
+  contextBlock,
   contextUsage,
   cardChoices,
   excerptFor,
@@ -101,6 +102,8 @@ import {
   type PlanStepDraft,
 } from '../plan'
 import type { TaskQueueApi } from '../useTaskQueue'
+import type { AgentRuntimeApi } from '../agentRuntime'
+import AgentLanePanel from './AgentLanePanel.vue'
 import { queueGate, TASK_QUEUE_MAX } from '../taskQueue'
 import { createAgentRunControl } from '../agentRun'
 import ChatComposer from './ChatComposer.vue'
@@ -177,6 +180,8 @@ function setToolStepState(idx: number, id: string, step: ActStep): void {
 const tasks = inject<TasksApi | null>('tasks', null)
 /** C10：串行任务队列（App 一份） */
 const taskQueue = inject<TaskQueueApi | null>('taskQueue', null)
+/** C11.4a：App 级只读旁路宿主（切页卸载本组件后 lane 仍活） */
+const agentRuntime = inject<AgentRuntimeApi | null>('agentRuntime', null)
 /** C10：设置/模板/命令面板/引导等全屏遮罩打开时暂停队列（chat 坞不会卸载） */
 const overlayOpen = inject<Ref<boolean> | null>('overlayOpen', null)
 watch(
@@ -341,6 +346,10 @@ const excerptOf = (c: CardChoice): string =>
 const chipsDocs = computed(() => chips.value.filter((c) => c.module === 'knowledge').length)
 const chipsSkills = computed(() => chips.value.filter((c) => c.module === 'skills').length)
 const usage = computed(() => contextUsage(chips.value, excerptOf))
+/** C11.4a：已有一条只读旁路在跑时，入口禁用（runtime 仍会二次校验） */
+const laneRunning = computed(
+  () => (agentRuntime?.lanes.value ?? []).some((l) => l.status.value === 'running'),
+)
 /** C8：较早历史被自动压缩时的提示（按当前气泡现算，与 buildMessages 同源） */
 const historyNote = computed(() => {
   const compacted = compactHistory(turns.value)
@@ -547,6 +556,33 @@ function missingProvider(): boolean {
   if (providerId.value) return false
   notice.value = '还没有可用的模型服务：先去「设置 → 实验室」添加一个并点「测试连接」'
   return true
+}
+
+/** C11.4a：把当前草稿 + 引用冻结成只读旁路（不建任务、不进队列、不带工具） */
+function startReadOnlyLane(): void {
+  const prompt = draft.value.trim()
+  if (!prompt || !agentRuntime) return
+  const r = agentRuntime.startReadOnly({
+    prompt,
+    providerId: providerId.value,
+    thinking: thinking.value,
+    contextBlock: contextBlock(chips.value, excerptOf),
+  })
+  if (!r.ok) {
+    notice.value = r.reason
+    return
+  }
+  draft.value = ''
+  picker.value = []
+  notice.value = '已开只读旁路（不带工具、不改版面）；切页后回来仍能看到结果'
+}
+
+function stopReadOnlyLane(id: string): void {
+  void agentRuntime?.stopLane(id)
+}
+
+function dismissReadOnlyLane(id: string): void {
+  agentRuntime?.dismissLane(id)
 }
 
 /**
@@ -1286,6 +1322,16 @@ onBeforeUnmount(() => {
           {{ providers[0].model || providers[0].id }}
         </span>
         <span class="grow" />
+        <button
+          v-if="agentRuntime"
+          class="link"
+          data-chat-lane
+          :disabled="!draft.trim() || laneRunning"
+          title="把当前输入另起一条只读问答：不带工具、不改版面，可在切页后继续"
+          @click="startReadOnlyLane"
+        >
+          只读旁路
+        </button>
         <button class="link" data-chat-new title="开一段新对话" @click="newConversation">新对话</button>
         <button v-if="!full" class="link" data-chat-collapse title="收起（Esc）" @click="collapse">收起</button>
       </header>
@@ -1293,6 +1339,14 @@ onBeforeUnmount(() => {
       <!-- 会话层错误也要在坞上看得见（reviewer I-2）：读某次对话失败时用户人被切到这一页，
            而会显示 `sessions.error` 的会话栏在真实页上整块 `v-show` 隐藏 ⇒ 不在这儿说就等于没说 -->
       <p v-if="sessions.error.value" class="err" data-chat-load-error>{{ sessions.error.value }}</p>
+
+      <AgentLanePanel
+        v-for="lane in agentRuntime?.lanes.value ?? []"
+        :key="lane.id"
+        :lane="lane"
+        @stop="stopReadOnlyLane(lane.id)"
+        @dismiss="dismissReadOnlyLane(lane.id)"
+      />
 
       <div ref="threadEl" class="thread" data-chat-thread>
         <ChatEmpty v-if="!turns.length" @pick="pickIdea" />

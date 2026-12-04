@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, ref, watch, type Component } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
 import { useElementSize } from './vue/useElementSize'
 import { useProjection } from './vue/useProjection'
 import { measureWantedRows } from './vue/useDensity'
@@ -71,6 +72,7 @@ import { createMemory } from './vue/useMemory'
 import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
 import { createTaskQueue } from './vue/useTaskQueue'
+import { createAgentRuntime } from './vue/agentRuntime'
 import type { TaskResumeRequest } from './vue/tasks'
 import { createSkills } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
@@ -624,6 +626,24 @@ provide('tasks', tasks)
 const taskQueue = createTaskQueue(storage)
 provide('taskQueue', taskQueue)
 /**
+ * C11.4a：只读旁路宿主。切页卸载 ChatDock 后 lane 仍活着；它不拿任务账本 / 队列 /
+ * 执行器，只持有自己的运行态。网页版没有 ai_chat，canRun 直接拒绝启动。
+ */
+const agentRuntime = createAgentRuntime({
+  canRun: () => isDesktop,
+  providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
+  cancel: (conversationId) => invoke('ai_chat_cancel', { conversationId }),
+})
+provide('agentRuntime', agentRuntime)
+// lane 完成时 Rust 已 upsert 会话历史；刷新会话清单，让「进入历史」在 UI 上可发现
+watch(
+  () => agentRuntime.lanes.value.map((l) => l.status.value),
+  (next, prev) => {
+    const ended = next.some((s, i) => s !== 'running' && prev?.[i] === 'running')
+    if (ended) void aiSessions.refresh()
+  },
+)
+/**
  * C9：任务页「继续任务」把目标带回对话坞（一次性草稿）。
  *
  * 为什么放 App 级：任务页与对话坞是两棵子树（任务页点完就卸载），共享一个 ref 是最小
@@ -645,6 +665,20 @@ provide('memory', memory)
 const skills = createSkills(storage)
 provide('skills', skills)
 /**
+ * 「智囊笔」（第三十九笔）：把版面折成只读简报 —— 标签串与坞里 chip 同源
+ * （`cardChoices` 的 label），摘要与 `@卡片` 同源（`excerptFor`），模型抄标题 /
+ * 引用内容不会抄错。**定时任务专用**；只读旁路的引用上下文由 ChatDock 在启动时
+ * 按当前 @ 引用冻结后传入，不读这一份。
+ */
+const aiBrief = (): string =>
+  briefFromCards(
+    cardChoices(store.doc.value.items, (m) => E.findModule(store.reg, m)?.title ?? m).map((c) => ({
+      title: c.label,
+      excerpt: excerptFor(c, cardDataApi.state),
+    })),
+  )
+
+/**
  * 「定时任务」的共享状态（PR-F2）：栏里列它、到点由这里驱动执行。
  * `providers` 读启动时 hydrate 的 ai-settings 镜像（与坞同一份，零 IO）；
  * `canRun` 门着网页版 —— ai_chat 是 Tauri IPC，网页没有这条通道（与坞同一条边界）。
@@ -653,18 +687,7 @@ const cron = createCron({
   storage,
   providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
   canRun: () => isDesktop,
-  /**
-   * 「智囊笔」（第三十九笔）：把版面折成只读简报给定时任务 ——
-   * 标签串与坞里 chip 同源（`cardChoices` 的 label），摘要与 `@卡片` 同源（`excerptFor`），
-   * 模型抄标题 / 引用内容不会抄错。写动作不在这个通道里（cron 请求不带 tools）。
-   */
-  brief: () =>
-    briefFromCards(
-      cardChoices(store.doc.value.items, (m) => E.findModule(store.reg, m)?.title ?? m).map((c) => ({
-        title: c.label,
-        excerpt: excerptFor(c, cardDataApi.state),
-      })),
-    ),
+  brief: aiBrief,
 })
 provide('cron', cron)
 /**
@@ -713,6 +736,8 @@ const onWindowResize = () => {
 }
 onMounted(() => window.addEventListener('resize', onWindowResize))
 onBeforeUnmount(() => window.removeEventListener('resize', onWindowResize))
+// C11.4a：App 卸载 / 热重载时作废所有只读 lane 的 token（不等待 IPC）
+onBeforeUnmount(() => agentRuntime.dispose())
 /** 会话栏宽（SessionRail 的 .rail flex 基线） */
 const RAIL_W = 224
 /**

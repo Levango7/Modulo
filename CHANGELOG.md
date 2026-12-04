@@ -11,6 +11,19 @@
 
 ## 未发布
 
+### C11.4a：App 级只读旁路（2026-12-05）
+
+- 新增 `src/vue/agentLane.ts` + `src/vue/agentRuntime.ts`：App 持有 lane 注册表；每条 lane
+  独立执行控制 + `ai_chat` 传输，**请求不带 `tools`**，工具事件一律判失败；system 块固定
+  只读边界，可附启动时冻结的引用上下文。
+- `AgentLanePanel.vue` 在对话坞内显示只读气泡与完成/失败/已停止状态；切页卸载 ChatDock
+  后 lane 仍活，回来能看到结果。
+- **边界**：不建 Task、不记工具轨迹/产物、不进串行队列、不读写会话 active id；lane 会话
+  作为普通会话进历史。同时最多一条运行中的 lane（终态卡片手动关闭）；停止只取消 lane
+  自己的 conversation。
+- **不做**：lane 工具 / MCP / 审批 / 多 lane / 续聊 / 持久化 / 跨进程 / 全局通知；B 方案
+  （runtime 拥有前台 turns/任务/工具循环）留后续。
+
 ### C11.3：agent 运行循环搬出 ChatDock（2026-12-05）
 
 - 新增 `src/vue/agentTurn.ts` 的 `createAgentTurn(deps)`：`runTurn` / `streamTurn` /
