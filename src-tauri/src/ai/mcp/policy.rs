@@ -79,7 +79,10 @@ impl Confirmed {
     /// 只用于测试 / 诊断：这个 id 有没有确认记录（不校验当前配置）。
     #[cfg(test)]
     fn has(&self, id: &str) -> bool {
-        self.inner.lock().map(|m| m.contains_key(id)).unwrap_or(false)
+        self.inner
+            .lock()
+            .map(|m| m.contains_key(id))
+            .unwrap_or(false)
     }
 }
 
@@ -113,7 +116,10 @@ mod tests {
         let b = cfg(&["b.js"]);
         let err = state.check(&b).unwrap_err();
         assert!(err.contains("连接配置变过"), "配置变更要如实说：{err}");
-        assert!(!err.contains("还没有确认过"), "不是'没确认'，是'旧确认失效'");
+        assert!(
+            !err.contains("还没有确认过"),
+            "不是'没确认'，是'旧确认失效'"
+        );
     }
 
     #[test]
@@ -146,6 +152,10 @@ mod tests {
         let mut b = a.clone();
         b.name = "改个名".to_string();
         b.enabled = false;
-        assert_eq!(fingerprint(&a), fingerprint(&b), "只有 command/args 决定进程");
+        assert_eq!(
+            fingerprint(&a),
+            fingerprint(&b),
+            "只有 command/args 决定进程"
+        );
     }
 }

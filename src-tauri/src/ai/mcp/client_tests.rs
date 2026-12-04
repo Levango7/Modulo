@@ -176,7 +176,10 @@ fn mcp_confirm_幂等且绑定启动配置() {
     let mut changed = c.clone();
     changed.args.push("--changed".to_string());
     let err = gate(&state, &changed).unwrap_err();
-    assert!(err.contains("连接配置变过"), "换配置后旧确认必须失效：{err}");
+    assert!(
+        err.contains("连接配置变过"),
+        "换配置后旧确认必须失效：{err}"
+    );
     state.confirmed.record(&changed).expect("重新确认应当成功");
     assert!(gate(&state, &changed).is_ok(), "重新确认后新配置放行");
 }
@@ -193,7 +196,9 @@ fn 配置变更重建子进程() {
 
         let mut b = a.clone();
         b.args.push("--changed".to_string());
-        let second = session_for(&state, &b).await.expect("配置变更后重建应当成功");
+        let second = session_for(&state, &b)
+            .await
+            .expect("配置变更后重建应当成功");
         assert!(!Arc::ptr_eq(&first, &second), "配置变了不能复用旧会话");
 
         let lines = std::fs::read_to_string(&counter).expect("假 server 应当写下 initialize 次数");
