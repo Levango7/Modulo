@@ -871,6 +871,7 @@ describe('C7：任务产物账本（artifacts）', () => {
               tool: 'x'.repeat(TASK_ARTIFACT_TOOL_MAX + 5),
               runStartedAt: 0,
             },
+            { kind: 'todo.add', label: '待办：空白来源', at: 6, tool: '   ' },
           ],
         },
       ],
@@ -895,6 +896,7 @@ describe('C7：任务产物账本（artifacts）', () => {
         at: 5,
         tool: 'x'.repeat(TASK_ARTIFACT_TOOL_MAX),
       },
+      { id: 'a5', kind: 'todo.add', label: '待办：空白来源', at: 6 },
     ])
   })
 })
