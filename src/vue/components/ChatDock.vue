@@ -110,6 +110,7 @@ import {
 } from '../plan'
 import type { TaskQueueApi } from '../useTaskQueue'
 import { queueGate, TASK_QUEUE_MAX } from '../taskQueue'
+import { createAgentRunControl } from '../agentRun'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
 
@@ -166,50 +167,26 @@ type Turn = ChatTurn & {
 const draft = ref('')
 const turns = ref<Turn[]>([])
 const conversationId = sessions.activeId
+/** C11.1：执行控制（token / busy / stoppable / 停止 / 审批等待者）抽到可复用原语 */
+const run = createAgentRunControl()
 /** 正在流式输出的那个会话 id —— 「停止」按的就是它 */
-const streamConv = ref<string | null>(null)
-const busy = ref(false)
-/** 模型轮次（含工具执行）可停止；摘要也置 busy，但不置这里 */
-const stoppable = ref(false)
-const notice = ref<string | null>(null)
-/** 每次发送/新对话自增：上一轮的迟到帧按 token 丢弃，不会写进新会话 */
-let streamToken = 0
-
-/**
- * C2 审批：挂起中的等待者（工具步骤 id → resolve）。
- *
- * 为什么必须有它：原生 tool-calling 的写工具要等用户点「允许」，那是一个 `await`；
- * 用户此时可以按停止、可以新开对话、可以切会话、组件也可以卸载 —— 这些都会让
- * **这一轮作废**，而作废的那一轮里那个 await 还在挂着。不主动收尾，`busy` 永远是 true，
- * 界面就出现「在转但没人干活」。所以 `bumpToken()` 里统一按「拒绝」清空。
- */
-const approvalWaiters = new Map<string, (ok: boolean) => void>()
+const streamConv = run.streamConv
+const busy = run.busy
+const stoppable = run.stoppable
+const notice = run.notice
 
 /** 挂着的审批一律按「拒绝」收尾（token 前移 / 停止 / 卸载共用） */
-function flushApprovals(): void {
-  for (const fn of approvalWaiters.values()) fn(false)
-  approvalWaiters.clear()
-}
+const flushApprovals = (): void => run.flushApprovals()
 
 /** 作废旧的这一轮：token 前移 + 清挂起的审批（顺序不能反 —— 先清再前移也行，但不许只前移） */
-function bumpToken(): number {
-  flushApprovals()
-  return ++streamToken
-}
+const bumpToken = (): number => run.bump()
 
 /** 等用户点「允许 / 拒绝」。resolve 的时机只有两处：用户点了，或者这一轮被作废（`flushApprovals`）。 */
-function waitApproval(id: string): Promise<boolean> {
-  return new Promise<boolean>((resolve) => {
-    approvalWaiters.set(id, resolve)
-  })
-}
+const waitApproval = (id: string): Promise<boolean> => run.waitApproval(id)
 
 /** 时间线上的「允许 / 拒绝」按钮走这里（`ChatTimeline` 的 `tool-allow` / `tool-deny`） */
 function resolveToolApproval(id: string, ok: boolean): void {
-  const fn = approvalWaiters.get(id)
-  if (!fn) return
-  approvalWaiters.delete(id)
-  fn(ok)
+  run.resolveApproval(id, ok)
 }
 
 /** 把某一步的时间线状态改掉（审批前先落 `pending`，批准后回 `running`） */
@@ -315,9 +292,8 @@ function settleCurrentTask(status: 'done' | 'failed' | 'cancelled'): void {
 /**
  * 用户按了「停止」。F4c-1 起工具是在**流结束之后**才执行的，那时 `ai_chat_cancel`
  * 已经没有在跑的请求可取消 —— 光靠它拦不住执行与续跑，所以单独记一个标志。
- * 每次用户主动发新消息时清掉（`runTurn`）。
+ * 每次用户主动发新消息时清掉（`run.clearAbort()`）。
  */
-let aborted = false
 /** C5：`@@act` 同步执行期间的本轮 task id（`runActs` 设置 / 清空；不跨轮存活） */
 let actTaskId: string | null = null
 /**
@@ -596,7 +572,7 @@ async function runTurn(
 ): Promise<void> {
   if (!text || busy.value) return
   // 用户又发了话：上一轮的「停止」不再作数（F4c-1 的工具循环读这个标志）
-  aborted = false
+  run.clearAbort()
   // 新的**一轮**：工具清单与路由表重新算（用户可能刚在设置里允许了一个服务）——
   // 生命周期见 `turnTools` 的注释。这里清、`prepareTurnTools` 里算，一线到底。
   endTurnTools()
@@ -702,7 +678,7 @@ async function streamTurn(
    */
   const ch = new Channel<unknown>()
   ch.onmessage = (raw) => {
-    if (token !== streamToken) return
+    if (!run.isCurrent(token)) return
     for (const ev of normalizeEvent(raw)) {
       const cur = turns.value[idx]
       if (ev.t === 'toolStart' || ev.t === 'toolEnd' || ev.t === 'round') {
@@ -740,7 +716,7 @@ async function streamTurn(
       void sessions.refresh()
       // C10：只有正常结束才自动跑下一条；真实失败暂停，用户处理后再继续。
       // `aborted` = 用户停止：stop() 已 pause；取消产生的 error+done 不能再覆盖用户刚点的继续。
-      if (failed && !aborted) taskQueue?.pause()
+      if (failed && !run.aborted) taskQueue?.pause()
       else void dispatchQueuedTask()
     }
     scrollDown()
@@ -756,7 +732,7 @@ async function streamTurn(
     if (supportsTools && !turnTools) {
       turnTools = await prepareTurnTools()
       // 等待期间世界可能已经变了（新对话 / 切会话 / 组件卸载）：这一趟请求作废，别再发出去
-      if (token !== streamToken) return
+      if (!run.isCurrent(token)) return
     }
     const r = await invoke<{ conversationId: string }>('ai_chat', {
       providerId: providerId.value,
@@ -772,7 +748,7 @@ async function streamTurn(
       round,
       onChunk: ch,
     })
-    if (token !== streamToken) {
+    if (!run.isCurrent(token)) {
       // 迟到响应只跳过 UI 回写，但任务账本仍要挂上这次会话（C3 的「查看会话」）
       attachTaskConversation(turnTaskId, r.conversationId)
       return
@@ -785,7 +761,7 @@ async function streamTurn(
       stoppable.value = true
     }
   } catch (err) {
-    if (token !== streamToken) return
+    if (!run.isCurrent(token)) return
     turns.value[idx] = { ...turns.value[idx], status: 'error', error: String(err) }
     // C3：发都没发出去 / 通道炸了 —— 任务记失败
     settleCurrentTask('failed')
@@ -824,7 +800,7 @@ async function runToolPhase(
   const results: ToolResult[] = []
   const executed = new Set<string>()
   for (const s of steps) {
-    if (token !== streamToken || aborted) break
+    if (!run.isCurrent(token) || run.aborted) break
     if (executed.has(s.id)) continue
     executed.add(s.id)
     /**
@@ -848,7 +824,7 @@ async function runToolPhase(
       const ok = await waitApproval(s.id)
       askWaitMs += Date.now() - waitFrom
       // 等答案期间被顶掉 / 按了停止：既不执行，也不补 ToolEnd（收尾统一由 stop 路径结算）
-      if (token !== streamToken || aborted) {
+      if (!run.isCurrent(token) || run.aborted) {
         askedAborted = true
         return false
       }
@@ -892,7 +868,7 @@ async function runToolPhase(
         }
       }
     }
-    if (token !== streamToken) break
+    if (!run.isCurrent(token)) break
     if (askedAborted) break
     /**
      * `executeToolStep` 现在会 `await`（MCP 调用是一次真 IPC，可能几秒）—— **回来之后
@@ -904,9 +880,9 @@ async function runToolPhase(
      * ② **用户按了停止**（`token` 没变、`aborted` 为真）：这一步**已经跑完了**，
      *    副作用就在那儿（写进去的账、发出去的命令都收不回）。此时不记这一行，用户会看到
      *    「这一步没拿到结果」—— 那是假的。所以如实记下来，然后立刻停手：
-     *    不再执行下一步、也不再回灌续跑（下面的 `if (aborted)` 收尾）。
+     *    不再执行下一步、也不再回灌续跑（下面的 `if (run.aborted)` 收尾）。
      */
-    if (token !== streamToken) break
+    if (!run.isCurrent(token)) break
     results.push(r)
     // 回写时间线：这一步的结论。仍走 `applyToolEvent`，不另造一条写状态的路
     const cur = turns.value[idx]
@@ -914,12 +890,12 @@ async function runToolPhase(
       ...cur,
       tools: applyToolEvent(cur.tools, { t: 'toolEnd', id: r.id, ok: r.ok, result: r.result, error: r.error }),
     }
-    if (aborted) break
+    if (run.aborted) break
   }
 
   // 被新对话顶掉：那一轮已经收过尾，这里什么都不许动
-  if (token !== streamToken) return
-  if (aborted) {
+  if (!run.isCurrent(token)) return
+  if (run.aborted) {
     finishToolPhase(idx)
     return
   }
@@ -956,7 +932,7 @@ function finishToolPhase(idx: number, status: 'failed' | null = null): void {
   endTurnTools()
   void sessions.refresh()
   // C10：失败 / 停止都不自动跑下一条；只有正常结束才交回 dispatch（见 done 分支）
-  if (status || aborted) taskQueue?.pause()
+  if (status || run.aborted) taskQueue?.pause()
 }
 
 /**
@@ -1551,14 +1527,14 @@ async function summarize(): Promise<void> {
       text,
       style: 'plain',
     })
-    if (token !== streamToken) return
+    if (!run.isCurrent(token)) return
     turns.value[idx] = { ...turns.value[idx], content: r.summary, status: 'done' }
   } catch (err) {
-    if (token !== streamToken) return
+    if (!run.isCurrent(token)) return
     turns.value[idx] = { ...turns.value[idx], status: 'error', error: String(err) }
   } finally {
     // 新对话/卸载会让 token 前移：那时这轮已作废，别再动 busy（它属于下一轮）
-    if (token === streamToken) {
+    if (run.isCurrent(token)) {
       busy.value = false
       // C10：摘要结束也要给队列一次机会（resume 可能发生在摘要窗口里）
       void dispatchQueuedTask()
@@ -1571,7 +1547,7 @@ async function stop(): Promise<void> {
   taskQueue?.pause()
   // 先立牌子再取消：F4c-1 起工具是在流结束之后执行的，那时已经没有在跑的请求可取消，
   // 只有这个标志能拦住「执行下一步」和「回灌续跑」（`runToolPhase` 每步都查它）。
-  aborted = true
+  run.abort()
   // C2：正停在「等你允许」的那一步也要收尾 —— 不主动 resolve，那个 await 会一直挂着
   flushApprovals()
   // C3：用户主动停下 = 任务记「已停止」（不是失败：失败是通道 / 服务的问题）
@@ -1579,11 +1555,11 @@ async function stop(): Promise<void> {
   const id = streamConv.value
   if (!id) return
   // C9：取消是异步的；若期间用户开了新对话（token 已前移），失败提示不许写进新会话
-  const token = streamToken
+  const token = run.token
   try {
     await invoke('ai_chat_cancel', { conversationId: id })
   } catch (err) {
-    if (token === streamToken) notice.value = String(err)
+    if (run.isCurrent(token)) notice.value = String(err)
   }
 }
 

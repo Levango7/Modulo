@@ -89,6 +89,9 @@ const GATED_VUE_MODULES = [
   // 落盘与 provide 在 `useTasks` 胶水半（同样可断言，一起进受测层）。
   'src/vue/tasks.ts',
   'src/vue/useTasks.ts',
+  // C11.1 执行控制原语（2026-12-04）：token / 审批等待者 / 停止标志的共享闸门 ——
+  // bump 顺序与「同一 id 只 resolve 一次」都是可断言语义，锁 100。
+  'src/vue/agentRun.ts',
   // 模块库搜索（F-09，2026-10-26）：判定层单独成文件就是为了能被断言 —— 本仓**没有组件测试
   // 设施**（无 @vue/test-utils / jsdom），判定留在组件里就只剩 E2E 一层兜底。
   'src/vue/moduleFilter.ts',
@@ -287,6 +290,8 @@ export default defineConfig({
         'src/vue/tasks.ts': { branches: 100 },
         // 任务账本的落盘胶水（C3）：读档 / 落盘 / 重开 / 坏档 / 默认时钟全覆盖，锁定 100。
         'src/vue/useTasks.ts': { branches: 100 },
+        // C11.1 执行控制原语：重复 id / 无命中 / bump flush / 停止标志两侧全有用例，锁 100。
+        'src/vue/agentRun.ts': { branches: 100 },
         'src/vue/outsideClick.ts': { branches: 100 },
         // 模块库搜索（F-09，2026-10-26）：6/6 分支全满 —— 两个 `??`（缺 blurb / 缺 group 的模块，
         // 用例里刻意留了一个两样都没有的「便签」）+ 空查询早退的两侧。锁 100 的语义同 openUI：
