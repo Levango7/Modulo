@@ -24,6 +24,18 @@
   重复确认幂等 / 重新确认恢复）；真子进程（同配置复用一条会话；同 id 换 args 起新进程）。
   **零新增 IPC / 命令签名 / 配置 schema / 前端 API**。
 
+### C11.1：agent 执行控制原语（2026-12-04）
+
+- 从 ChatDock 抽出 `createAgentRunControl()`：`busy` / `stoppable` / `streamConv` / `notice`
+  四个 ref + 只读 `token` / `aborted`；`bump()` 先按拒绝清空挂起审批再前移 token，
+  `isCurrent()` 判迟到帧，审批同一 id 只 resolve 一次。
+- ChatDock 只做别名/薄包装，发送、流式、工具、任务、动作行为**零变化**；
+  C11 后续（流/工具循环搬移、App 级 runtime、第二 lane）以此为基础。
+- **不做**：`streamTurn` / `runToolPhase` / 任务账本 / 动作执行搬移、App 级宿主、并行 lane。
+- **判据**：`agentRun` 单测（token / 审批 / 停止 / UI ref）；C9/C10 现有 E2E 保持全绿。
+
+### C10：串行任务队列 v1（2026-12-04）
+
 ### C10：串行任务队列 v1（2026-12-04）
 
 - 当前任务运行中再发一条：不再被静默丢掉，而是排队为**下一条新任务**（独立会话 + 独立 Task）。
@@ -49,7 +61,7 @@
 - **不新增** IPC / Rust 命令 / 执行通道；零 wire / 零注册表改动（`toolSpecs.golden.json` 不动）。
 - **判据**：`plan.ts` / `toolTrace.ts` / `aiActions` 解析（内联顺序 / 整份拒收 / 预算 /
   只给一份 / 剥行 / 标签前缀）、`tasks.ts` 采纳与写回（旧档兼容 / 坏步丢弃 / 只动最后一次）、
-  `useTasks` 落盘；单测 **159 文件 / 3009 条**、E2E **213 条** 不变。
+  `useTasks` 落盘；单测 **159 文件 / 3015 条**、E2E **213 条** 不变。
 - **复审回执**：空标题计划步落盘时用动作人话兜底（刷新不再丢步）；采纳/写回按
   `runStartedAt` 定位提议所属的运行（旧提案不写进 reopen 后的新 run）；审批块同时显示
   模型标题与底层动作人话；轨迹/计划错误复用参数值级脱敏；读档截断与序号重排；
