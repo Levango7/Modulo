@@ -35,12 +35,18 @@
 
 - 新增 `src/vue/agentStream.ts`：一轮请求的 Channel / 帧归一 / token 过滤 / `done` 记账
   收进 `createAgentStream()`；ChatDock 只保留事件分发与业务判定。
-- token 作废后的迟到帧一律不回调；`emit` 收到的是**一帧归一后的全部事件**（旧形状一帧会
-  拆成 `error` + `done`），`streamEnded` 由传输层返回。
-- 依赖可注入（Channel / invoke），默认路径才碰 Tauri；`tools` 只在实际出现时透传。
+- token 作废后的迟到帧一律不回调；`run` 前 token 已作废则直接拒绝、不发 IPC；
+  `emit` 收到的是**一帧归一后的全部事件**（旧形状一帧可能拆成 `error` / `text` / `done`
+  多条），`streamEnded` 在交付后记账；`done` 即终态，重放的同名字帧不再回调。
+- 依赖可注入（Channel / invoke），默认路径才碰 Tauri；注入只允许两端一起注入。
+  `tools` 只在实际出现时透传；`run` 在 `ai_chat` 响应返回时 resolve，**不是流结束**；
+  `streamEnded` 是那一刻的快照。
 - **不做**：`streamTurn` / `runToolPhase` / 任务结算 / 动作执行搬移、App 级宿主、并行 lane。
-- **判据**：`agentStream` 单测 5 条（默认/注入依赖、旧帧拆批、token 过滤、tools 两种请求、
-  IPC 失败）；分支覆盖 100%，进受测层与逐文件棘轮。
+- **判据**：`agentStream` 单测 8 条（默认/注入依赖、旧帧拆批、无 done 快照、token
+  运行中/运行前过滤、tools 两种请求、done 终态、IPC 失败）；分支覆盖 100%，
+  进受测层与逐文件棘轮。
+- **安全复审回执**：C0/I0；已按建议补 run 前 token 闸门与 done 终态。测试注入缝仍留在
+  模块 API（仅内部调用，未暴露给用户/插件），属后续 runtime 设计取舍。
 
 ### C11.1：agent 执行控制原语（2026-12-04）
 
