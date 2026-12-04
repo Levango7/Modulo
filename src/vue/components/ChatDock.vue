@@ -21,8 +21,9 @@
  * 提议执行 —— 它仨互相咬合，拆成 composable 会在四份 ref 之间来回传，风险大于收益。
  */
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue'
-import { Channel, invoke } from '@tauri-apps/api/core'
+import { invoke } from '@tauri-apps/api/core'
 import * as E from '@levango7/engine'
+import { createAgentStream } from '../agentStream'
 import type { CardDataApi } from '../cardData'
 import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
@@ -32,7 +33,6 @@ import {
   applyEvent,
   applyToolEvent,
   settleToolSteps,
-  normalizeEvent,
   toolRows,
   ATTACH_MAX_BYTES,
   addFiles,
@@ -54,6 +54,7 @@ import {
   toolResultLine,
   turnsFromHistory,
   type CardChoice,
+  type AiEvent,
   type ChatTurn,
   type ToolResult,
   type ToolState,
@@ -169,6 +170,8 @@ const turns = ref<Turn[]>([])
 const conversationId = sessions.activeId
 /** C11.1：执行控制（token / busy / stoppable / 停止 / 审批等待者）抽到可复用原语 */
 const run = createAgentRunControl()
+/** C11.2：一轮 ai_chat 的传输层（Channel / 归一 / token 过滤 / done 记账） */
+const agentStream = createAgentStream()
 /** 正在流式输出的那个会话 id —— 「停止」按的就是它 */
 const streamConv = run.streamConv
 const busy = run.busy
@@ -664,7 +667,6 @@ async function streamTurn(
   ]
   busy.value = true
   const token = bumpToken()
-  let streamEnded = false // 流事件可能早于 ai_chat 的响应 Promise
   const idx = turns.value.length - 1
   scrollDown()
 
@@ -675,11 +677,12 @@ async function streamTurn(
    *
    * 收尾**只认 `done`**（契约 §2.2 的不变量）：`error` 只是"这条通道破了"，
    * 它后面一定还跟着 `done{reason:'error'}` —— 在那儿收尾，停止按钮与忙碌态才不会漏清。
+   *
+   * C11.2：Channel / 归一 / token 过滤已经交给 `agentStream.run`；这里收到的是
+   * **一帧归一后的全部事件**（旧形状一帧可能拆成 error / text / done 多条）。
    */
-  const ch = new Channel<unknown>()
-  ch.onmessage = (raw) => {
-    if (!run.isCurrent(token)) return
-    for (const ev of normalizeEvent(raw)) {
+  const onStreamEvents = (events: AiEvent[]): void => {
+    for (const ev of events) {
       const cur = turns.value[idx]
       if (ev.t === 'toolStart' || ev.t === 'toolEnd' || ev.t === 'round') {
         turns.value[idx] = { ...cur, tools: applyToolEvent(cur.tools, ev) }
@@ -687,7 +690,6 @@ async function streamTurn(
       }
       turns.value[idx] = applyEvent(cur, ev)
       if (ev.t !== 'done') continue
-      streamEnded = true
       const t = turns.value[idx]
       if (ev.reason === 'tool' && t.status !== 'error') {
         // 流结束了，活没干完：工具还在排队（契约 §2.2 的 `done{tool}`）。
@@ -734,20 +736,24 @@ async function streamTurn(
       // 等待期间世界可能已经变了（新对话 / 切会话 / 组件卸载）：这一趟请求作废，别再发出去
       if (!run.isCurrent(token)) return
     }
-    const r = await invoke<{ conversationId: string }>('ai_chat', {
-      providerId: providerId.value,
-      conversationId: conversationId.value,
-      messages,
-      thinking: thinking.value,
-      attachments: usedFiles.map((f) => ({ name: f.name, content: f.content })),
-      // F4c-1：工具清单由前端从动作白名单生成（`toolSpecs`），与 `@@act` 文字约定同一份口径。
-      // 契约 §2.3（P1b）：仅在 provider 的 supportsTools 为真时附带 —— 键整条不出现 = 退回 @@act 文字约定
-      // （`request::chat_body` 也把空清单当没传，两处口径一致）。
-      // J1 起这张表多了已确认服务的 MCP 工具（`mergeToolLists` 合出来的那一张）。
-      ...(supportsTools ? { tools: turnTools ?? toolSpecs() } : {}),
-      round,
-      onChunk: ch,
-    })
+    const r = await agentStream.run(
+      {
+        providerId: providerId.value,
+        conversationId: conversationId.value,
+        messages,
+        thinking: thinking.value,
+        attachments: usedFiles.map((f) => ({ name: f.name, content: f.content })),
+        // F4c-1：工具清单由前端从动作白名单生成（`toolSpecs`），与 `@@act` 文字约定同一份口径。
+        // 契约 §2.3（P1b）：仅在 provider 的 supportsTools 为真时附带 —— 键整条不出现 = 退回 @@act 文字约定
+        // （`request::chat_body` 也把空清单当没传，两处口径一致）。
+        // J1 起这张表多了已确认服务的 MCP 工具（`mergeToolLists` 合出来的那一张）。
+        ...(supportsTools ? { tools: turnTools ?? toolSpecs() } : {}),
+        round,
+      },
+      token,
+      run,
+      onStreamEvents,
+    )
     if (!run.isCurrent(token)) {
       // 迟到响应只跳过 UI 回写，但任务账本仍要挂上这次会话（C3 的「查看会话」）
       attachTaskConversation(turnTaskId, r.conversationId)
@@ -756,7 +762,7 @@ async function streamTurn(
     conversationId.value = r.conversationId
     // C3：把这次会话挂到任务的那次运行上（任务页的「查看会话」靠这条链接）
     attachTaskConversation(turnTaskId, r.conversationId)
-    if (!streamEnded) {
+    if (!r.streamEnded) {
       streamConv.value = r.conversationId
       stoppable.value = true
     }
