@@ -99,6 +99,10 @@ const GATED_VUE_MODULES = [
   // C11.3 运行循环：流 → 工具 → 回灌 → 续跑。用 fake deps 钉住 done{tool} 交棒、
   // 无步骤失败结算、origin:auto 不建任务、迟到 resolve；浏览器路径仍由 E2E。
   'src/vue/agentTurn.ts',
+  // 只读旁路（C11.4a）：App 级 lane 宿主 + 一次性只读 runner。结构上不持任务/队列/执行器，
+  // 单测覆盖启动校验、单 lane、停止/取消隔离与无 tools 请求；首版分支 81/94，按实测定地板。
+  'src/vue/agentLane.ts',
+  'src/vue/agentRuntime.ts',
   // 模块库搜索（F-09，2026-10-26）：判定层单独成文件就是为了能被断言 —— 本仓**没有组件测试
   // 设施**（无 @vue/test-utils / jsdom），判定留在组件里就只剩 E2E 一层兜底。
   'src/vue/moduleFilter.ts',
@@ -305,6 +309,9 @@ export default defineConfig({
         // C11.3 运行循环：首版单测覆盖主路径（实测分支 60.43%），地板按实测取 60；
         // 审批 / 轮次用尽 / 停止等边角仍由 chat-dock E2E 兜底，后续补测再抬地板。
         'src/vue/agentTurn.ts': { branches: 60 },
+        // C11.4a 只读旁路：启动/终态/工具越界/停止取消与宿主校验均有用例，按实测定地板。
+        'src/vue/agentLane.ts': { branches: 81 },
+        'src/vue/agentRuntime.ts': { branches: 94 },
         'src/vue/outsideClick.ts': { branches: 100 },
         // 模块库搜索（F-09，2026-10-26）：6/6 分支全满 —— 两个 `??`（缺 blurb / 缺 group 的模块，
         // 用例里刻意留了一个两样都没有的「便签」）+ 空查询早退的两侧。锁 100 的语义同 openUI：
