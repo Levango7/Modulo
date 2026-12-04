@@ -126,6 +126,8 @@ describe('拒绝文案', () => {
 
 describe('组件侧：唯一执行入口 + 审批不可跳过（源码守卫）', () => {
   const DOCK = readFileSync(resolve(__dirname, '../../src/vue/components/ChatDock.vue'), 'utf8')
+  /** C11.3：运行循环（含 ask 回调）已搬到 agentTurn；守卫要跟着走，别只守旧位置 */
+  const TURN = readFileSync(resolve(__dirname, '../../src/vue/agentTurn.ts'), 'utf8')
 
   it('C2.2：执行器**恰好装配一处**（`createToolExecutor(` 只出现一次）', () => {
     const hits = DOCK.match(/createToolExecutor\(/g) ?? []
@@ -150,14 +152,15 @@ describe('组件侧：唯一执行入口 + 审批不可跳过（源码守卫）'
   it('执行只有一条路：`executeToolStep` 内一对一调 `runStep(s, ask)`（绑定形态）', () => {
     expect(DOCK.match(/toolRunner\.runStep\(/g) ?? [], 'runStep 只许在 executeToolStep 里').toHaveLength(1)
     expect(DOCK).toMatch(/toolRunner\.runStep\(s, ask\)/)
-    // 调用点只许把 ask 交给委托层 —— 不许自己拿名字/路由去执行
-    expect(DOCK.match(/executeToolStep\(s, ask\)/g) ?? []).toHaveLength(1)
+    // C11.3：循环在 agentTurn，但执行仍只经组件注入的同一个 runStep 委托
+    expect(TURN.match(/deps\.runStep\(s, ask\)/g) ?? [], '循环里只许一处 runStep 委托').toHaveLength(1)
+    expect(DOCK).toMatch(/runStep: \(step, ask\) => executeToolStep\(step, ask\)/)
   })
 
   it('ask 回调是唯一问法：先落 pending，批准后回 running', () => {
-    expect(DOCK, '等答案之前把这一步落到 pending').toMatch(/setToolStepState\(idx, s\.id, 'pending'\)/)
-    expect(DOCK, '批准之后回到 running 再执行').toMatch(/setToolStepState\(idx, s\.id, 'running'\)/)
-    expect(DOCK.match(/await waitApproval\(/g) ?? [], '等待答案只许有一处调用').toHaveLength(1)
+    expect(TURN, '等答案之前把这一步落到 pending').toMatch(/setToolStepState\(idx, s\.id, 'pending'\)/)
+    expect(TURN, '批准之后回到 running 再执行').toMatch(/setToolStepState\(idx, s\.id, 'running'\)/)
+    expect(TURN.match(/await run\.waitApproval\(/g) ?? [], '等待答案只许有一处调用').toHaveLength(1)
   })
 })
 

@@ -11,6 +11,18 @@
 
 ## 未发布
 
+### C11.3：agent 运行循环搬出 ChatDock（2026-12-05）
+
+- 新增 `src/vue/agentTurn.ts` 的 `createAgentTurn(deps)`：`runTurn` / `streamTurn` /
+  `runToolPhase` / `finishToolPhase` 与「一轮工具清单缓存」搬出组件；ChatDock 保留
+  `turns`、UI 状态与 `runTurn` 名字，任务归属 / 动作解析 / 工具执行 / 清单合并 / 队列
+  通过回调注入。
+- 工具路由索引 `turnIndex` 仍归组件（`toolRunner` 的 `routeToolCall` 要用），与
+  `agentTurn` 的清单缓存由同一个 `endTurnTools()` 回调同边界清空。
+- **行为零变化**：`ai_chat` wire、任务账本 schema、审批语义、F-16 计划归属、F-18 产物来源
+  全不动；E2E chat-dock 63/63 与全量 213 条通过；`toolExec` 源码守卫改指新模块。
+- **不做**：C11.4 的 App 级 runtime 宿主 / 第二只读 lane / 并行执行；不搬 `toolRunner`。
+
 ### F-18：产物来源 provenance（2026-12-04）
 
 - `TaskArtifact` 追加三个**可选**字段：`via: 'act' | 'tool'`（执行通道）、`tool`

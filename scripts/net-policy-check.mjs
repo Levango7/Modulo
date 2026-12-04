@@ -100,14 +100,14 @@ for (const f of ['src/vue/useRemote.ts', 'src/vue/useWeather.ts', 'src/vue/useUp
 // ── 3. Rust 侧 ─────────────────────────────────────────────────────────────
 // 两个键都必须有**真实消费点**，下面这几条断言是防"定义了没人消费"（铁律 4）——
 // 单源里躺着一个谁也不读的数，下一个人照着它改，改完没人受影响，漂移就这么开始了。
-// - limits.mcpMaxRounds 的消费点在前端（F4c-1 的 agent 循环，ChatDock.vue）;
+// - limits.mcpMaxRounds 的消费点在前端（F4c-1 的 agent 循环，C11.3 起在 agentTurn.ts）;
 // - timeouts.mcpCallMs 的消费点：Rust 侧 net_policy.rs 的 mcp_call_timeout() 真读
 //   POLICY.timeouts.mcp_call_ms；wire.rs 的 `spawn` 把它注入 `Session.timeout`，
 //   `recv_matching` 再用 `self.timeout` 包住一次往返（F4c-2 第一笔；超时改可注入后
 //   注入点与判定点分开，所以用两条断言分别钉住，缺任何一环都不算 wired）。
 wired(
-  'ChatDock.vue 读单源的 MCP_MAX_ROUNDS',
-  'src/vue/components/ChatDock.vue',
+  'agentTurn.ts 读单源的 MCP_MAX_ROUNDS',
+  'src/vue/agentTurn.ts',
   'E.MCP_MAX_ROUNDS',
 )
 wired(
