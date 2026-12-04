@@ -805,6 +805,8 @@ async function runToolPhase(
   const steps = (turns.value[idx]?.tools?.steps ?? []).filter((s) => s.step === 'running')
   const results: ToolResult[] = []
   const executed = new Set<string>()
+  // F-18：产物来源的运行坐标要在 await 之前固化（回来时 turns 可能已被整份换掉）
+  const runStartedAt = turns.value[idx]?.runStartedAt
   for (const s of steps) {
     if (!run.isCurrent(token) || run.aborted) break
     if (executed.has(s.id)) continue
@@ -867,10 +869,15 @@ async function runToolPhase(
       // C7：原生工具写成功时同样落产物
       const artifact = r.ok && r.action ? artifactOf(r.action) : null
       if (artifact && tasks) {
-        if (turnTaskId) tasks.recordArtifact(turnTaskId, artifact)
+        const meta = {
+          via: 'tool' as const,
+          tool: s.name,
+          ...(runStartedAt !== undefined ? { runStartedAt } : {}),
+        }
+        if (turnTaskId) tasks.recordArtifact(turnTaskId, artifact, meta)
         else if (convId) {
           const found = tasks.findByConversation(convId)
-          if (found) tasks.recordArtifact(found.id, artifact)
+          if (found) tasks.recordArtifact(found.id, artifact, meta)
         }
       }
     }
@@ -1423,10 +1430,15 @@ function runActs(i: number): void {
         // C7：成功的写入同时落一条产物标签（读 / 计划不算产物）
         const artifact = ok ? artifactOf(a) : null
         if (artifact) {
-          if (turnTaskId) tasks.recordArtifact(turnTaskId, artifact)
+          const meta = {
+            via: 'act' as const,
+            ...(entry?.wireName ? { tool: entry.wireName } : {}),
+            ...(t.runStartedAt !== undefined ? { runStartedAt: t.runStartedAt } : {}),
+          }
+          if (turnTaskId) tasks.recordArtifact(turnTaskId, artifact, meta)
           else if (convId) {
             const found = tasks.findByConversation(convId)
-            if (found) tasks.recordArtifact(found.id, artifact)
+            if (found) tasks.recordArtifact(found.id, artifact, meta)
           }
         }
       }

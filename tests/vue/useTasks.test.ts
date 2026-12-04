@@ -260,6 +260,29 @@ describe('C7：recordArtifact 落盘', () => {
     ])
   })
 
+  it('F-18：来源 meta（via / tool / runStartedAt）随产物落盘并可读回', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('记产物')
+    a.recordArtifact(
+      t.id,
+      { kind: 'todo.add', label: '待办：买牛奶' },
+      { via: 'tool', tool: 'todo_add', runStartedAt: 1234 },
+    )
+    const b = createTasks(storage, at(200))
+    expect(b.tasks.value[0]!.artifacts).toEqual([
+      {
+        id: 'a1',
+        kind: 'todo.add',
+        label: '待办：买牛奶',
+        at: 100,
+        via: 'tool',
+        tool: 'todo_add',
+        runStartedAt: 1234,
+      },
+    ])
+  })
+
   it('任务不存在 / 空标签：不写盘', () => {
     const storage = memoryStorage()
     const a = createTasks(storage, at(1))

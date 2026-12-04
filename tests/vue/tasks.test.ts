@@ -26,6 +26,7 @@ import {
   updatePlan,
   TASK_GOAL_MAX,
   TASK_ARTIFACTS_MAX,
+  TASK_ARTIFACT_TOOL_MAX,
   TASK_RESUME_MAX,
   TASK_RUNS_MAX,
   TASK_RUN_TOOLS_MAX,
@@ -806,6 +807,104 @@ describe('C7：任务产物账本（artifacts）', () => {
     expect(artifacts[0]!.id).toBe('a1')
     expect(artifacts[0]!.label).toBe('产物 5')
     expect(artifacts.at(-1)!.id).toBe(`a${TASK_ARTIFACTS_MAX}`)
+  })
+
+  it('F-18：来源 meta 有才写；不给 meta 时旧形状逐字不变', () => {
+    const list = [T({ id: 'a' })]
+    const withMeta = appendTaskArtifact(
+      list,
+      'a',
+      { kind: 'todo.add', label: '待办：买牛奶' },
+      5,
+      { via: 'tool', tool: 'todo_add', runStartedAt: 1234 },
+    )
+    expect(withMeta[0]!.artifacts).toEqual([
+      {
+        id: 'a1',
+        kind: 'todo.add',
+        label: '待办：买牛奶',
+        at: 5,
+        via: 'tool',
+        tool: 'todo_add',
+        runStartedAt: 1234,
+      },
+    ])
+    const plain = appendTaskArtifact(list, 'a', { kind: 'todo.add', label: '待办：x' }, 5)
+    expect(plain[0]!.artifacts).toEqual([
+      { id: 'a1', kind: 'todo.add', label: '待办：x', at: 5 },
+    ])
+  })
+
+  it('F-18 读档：坏来源字段只丢该字段，不丢整条；工具名折单行 + 截断', () => {
+    const raw = JSON.stringify({
+      tasks: [
+        {
+          id: 'a',
+          goal: '目标',
+          createdAt: 1,
+          updatedAt: 1,
+          status: 'done',
+          conversationId: null,
+          runs: [],
+          artifacts: [
+            {
+              kind: 'todo.add',
+              label: '待办：x',
+              at: 2,
+              via: 'tool',
+              tool: 'todo_add',
+              runStartedAt: 1234,
+            },
+            {
+              kind: 'memory.add',
+              label: '记忆：y',
+              at: 3,
+              via: 'bogus',
+              tool: 42,
+              runStartedAt: 'nope',
+            },
+            {
+              kind: 'skill.add',
+              label: '技能：z',
+              at: 4,
+              via: 'act',
+              tool: ' 换\n行\u202e\u200b ',
+              runStartedAt: -1,
+            },
+            {
+              kind: 'addCard',
+              label: '摆卡：todo',
+              at: 5,
+              tool: 'x'.repeat(TASK_ARTIFACT_TOOL_MAX + 5),
+              runStartedAt: 0,
+            },
+            { kind: 'todo.add', label: '待办：空白来源', at: 6, tool: '   ' },
+          ],
+        },
+      ],
+    })
+    const a = parseTasksDoc(raw)[0]!
+    expect(a.artifacts).toEqual([
+      {
+        id: 'a1',
+        kind: 'todo.add',
+        label: '待办：x',
+        at: 2,
+        via: 'tool',
+        tool: 'todo_add',
+        runStartedAt: 1234,
+      },
+      { id: 'a2', kind: 'memory.add', label: '记忆：y', at: 3 },
+      { id: 'a3', kind: 'skill.add', label: '技能：z', at: 4, via: 'act', tool: '换 行' },
+      {
+        id: 'a4',
+        kind: 'addCard',
+        label: '摆卡：todo',
+        at: 5,
+        tool: 'x'.repeat(TASK_ARTIFACT_TOOL_MAX),
+      },
+      { id: 'a5', kind: 'todo.add', label: '待办：空白来源', at: 6 },
+    ])
   })
 })
 

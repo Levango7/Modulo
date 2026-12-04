@@ -29,6 +29,7 @@ import {
   type TaskEndStatus,
   type TaskStepStatus,
   type ToolTrace,
+  type ArtifactMeta,
 } from './tasks'
 import type { PlanStep, PlanStepStatus } from './plan'
 
@@ -63,8 +64,12 @@ export interface TasksApi {
     errors?: readonly (string | null)[],
     runStartedAt?: number,
   ): void
-  /** C7：给任务追加一条产物（只记 kind/label，不复制正文；找不到任务静默跳过） */
-  recordArtifact(taskId: string, artifact: { kind: string; label: string }): void
+  /** C7 / F-18：给任务追加一条产物（kind/label + 可选来源 meta；不复制正文；找不到任务静默跳过） */
+  recordArtifact(
+    taskId: string,
+    artifact: { kind: string; label: string },
+    meta?: ArtifactMeta,
+  ): void
   /** 两步删除的第二下 */
   remove(id: string): void
 }
@@ -135,8 +140,8 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
       const next = updatePlan(tasks.value, taskId, statuses, errors ?? [], runStartedAt)
       if (next !== tasks.value) commit([...next])
     },
-    recordArtifact(taskId, artifact) {
-      const next = appendTaskArtifact(tasks.value, taskId, artifact, stamp())
+    recordArtifact(taskId, artifact, meta) {
+      const next = appendTaskArtifact(tasks.value, taskId, artifact, stamp(), meta)
       if (next !== tasks.value) commit([...next])
     },
     findByConversation(conversationId) {

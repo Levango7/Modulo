@@ -16,7 +16,7 @@ import { computed, inject, nextTick, ref, type Ref } from 'vue'
 import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { TasksApi } from '../useTasks'
-import type { Task, TaskResumeRequest } from '../tasks'
+import type { Task, TaskArtifact, TaskResumeRequest } from '../tasks'
 import {
   TASK_STATUS_LABEL as STATUS_TEXT,
   TASK_STEP_STATUS_LABEL as STEP_TEXT,
@@ -46,6 +46,21 @@ const openRuns = ref<string | null>(null)
 
 function toggleRuns(id: string): void {
   openRuns.value = openRuns.value === id ? null : id
+}
+
+/** F-18：一条产物的来源人话（通道 · 工具 · 运行时间；缺哪项就不说哪项） */
+function artifactSource(a: TaskArtifact): string {
+  const via = a.via === 'tool' ? '原生工具' : a.via === 'act' ? '批处理' : ''
+  return [via, a.tool].filter(Boolean).join(' · ')
+}
+
+function artifactRun(a: TaskArtifact): string {
+  // 不报「第 N 次」：TASK_RUNS_MAX 会把旧 run 挤出，索引会说谎。只报那次运行的相对时间。
+  return a.runStartedAt === undefined ? '' : `${when(a.runStartedAt)}运行`
+}
+
+function artifactMeta(a: TaskArtifact): string {
+  return [artifactSource(a), artifactRun(a)].filter(Boolean).join(' · ')
 }
 
 function when(at: number): string {
@@ -235,7 +250,15 @@ async function resume(t: Task): Promise<void> {
             <template v-else>产物：{{ t.artifacts.length }} 项</template>
           </span>
           <ul>
-            <li v-for="a in t.artifacts" :key="a.id" :data-artifact-kind="a.kind">{{ a.label }}</li>
+            <li v-for="a in t.artifacts" :key="a.id" :data-artifact-kind="a.kind">
+              {{ a.label }}
+              <span
+                v-if="artifactMeta(a)"
+                class="tp-artifact-src"
+                :data-artifact-via="a.via ?? ''"
+                >{{ artifactMeta(a) }}</span
+              >
+            </li>
           </ul>
         </div>
         <div v-if="t.runs.length" class="tp-runs">
@@ -645,5 +668,9 @@ async function resume(t: Task): Promise<void> {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tp-artifact-src {
+  margin-left: 6px;
+  color: var(--text-3);
 }
 </style>
