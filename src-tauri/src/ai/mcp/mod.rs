@@ -23,6 +23,7 @@
 
 pub mod client;
 pub mod limits;
+pub mod policy;
 pub mod protocol;
 pub mod pure;
 pub mod state;

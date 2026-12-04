@@ -22,7 +22,7 @@
 //!
 //! 本笔不做：`env` / 钥匙串、清单翻页、服务主动请求、并发多请求、确认记录落盘。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -31,6 +31,7 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::limits::{args_too_long, name_too_long, truncate_by_points, MCP_RESULT_MAX};
+use super::policy::{self, Confirmed};
 use super::pure;
 use super::types::{CallToolResult, ContentKind};
 use super::views::{parse_call_tool_result, parse_tools_list};
@@ -47,29 +48,22 @@ pub const MCP_DOC_KEY: &str = "modulo.mcp.v1";
 /// 现在用槽位里的 `AsyncMutex` 把这一整段圈起来，不同服务仍然互不阻塞。
 #[derive(Default)]
 struct Slot {
-    inner: AsyncMutex<Option<Arc<AsyncMutex<Session>>>>,
+    /// (启动参数指纹, 会话)：配置变了就重建，旧进程绝不顶着新配置继续跑。
+    inner: AsyncMutex<Option<(String, Arc<AsyncMutex<Session>>)>>,
 }
 
 /// 进程表 + 确认记录。由 `lib.rs` 的 `.manage()` 挂上，三条命令由 `generate_handler!` 注册。
 #[derive(Default)]
 pub struct McpState {
     table: Mutex<HashMap<String, Arc<Slot>>>,
-    /// J4：按 `server_id` 记，**默认全空 = 全都未确认**。本笔只存内存（重启清零）。
-    confirmed: Mutex<HashSet<String>>,
+    /// F-17：按 `server_id` 记「用户确认的是哪一份启动配置」（id → command+args 指纹）。
+    /// 仍是**内存、重启清零**；配置变了旧确认自动失效。
+    confirmed: Confirmed,
 }
 
-fn is_confirmed(state: &McpState, server_id: &str) -> bool {
-    // 锁中毒按「未确认」处理 —— 失败方向必须是更保守的那一边。
-    state
-        .confirmed
-        .lock()
-        .map(|s| s.contains(server_id))
-        .unwrap_or(false)
-}
-
-/// J4 闸门：**列工具与调工具都要先过**，因为两者的第一步都是「起子进程」。
-fn gate(state: &McpState, server_id: &str, name: &str) -> Result<(), String> {
-    pure::require_confirmed(is_confirmed(state, server_id), name)
+/// J4 闸门：**列工具与调工具都要先过**，而且必须确认过**当前这份配置**。
+fn gate(state: &McpState, cfg: &pure::ServerCfg) -> Result<(), String> {
+    state.confirmed.check(cfg)
 }
 
 /// 取一个可用会话：**phase 没判死、进程还活着、握手也过**才复用，否则重起（J2）。
@@ -95,13 +89,24 @@ async fn session_for(
 
     // ② 槽位锁一直持到「判活 → 重建 → 写回」全部结束：并发调用同一服务时，后来者在这里
     //    等，等到的是前者刚建好的会话，不会再各起一个进程。
+    let want = policy::fingerprint(cfg);
     let mut guard = slot.inner.lock().await;
-    if let Some(sess) = guard.as_ref() {
+    // F-17：只复用**用同一份启动配置**起的会话；配置变了先丢弃旧会话（Drop 收尸），
+    // 否则旧进程会顶着新配置继续跑，`tools/list` 也会把旧进程的工具名标成新配置的。
+    let reuse = match guard.as_ref() {
+        Some((fp, sess)) if fp == &want => Some(sess.clone()),
+        _ => None,
+    };
+    if let Some(sess) = reuse {
         let mut s = sess.lock().await;
         // 重建判据先看 phase、再看进程（见 `wire.rs` 的 `is_failed` 注释）。
         if !s.is_failed() && s.alive() && s.ensure_ready().await.is_ok() {
             return Ok(sess.clone());
         }
+    }
+    // 配置不符 / 会话已坏：丢掉旧槽位，绝不让旧进程继续服务新配置。
+    if guard.is_some() {
+        *guard = None;
     }
 
     // ③ 起新会话。失败就把槽位置空（下次调用还能重试），并把真实理由交给上层 ——
@@ -118,7 +123,7 @@ async fn session_for(
         return Err(e);
     }
     let arc = Arc::new(AsyncMutex::new(fresh));
-    *guard = Some(arc.clone());
+    *guard = Some((want, arc.clone()));
     Ok(arc)
 }
 
@@ -200,7 +205,7 @@ pub async fn mcp_list_tools(app: AppHandle, server_id: String) -> Result<ToolsOu
     pure::require_mcp_enabled(doc.gate)?;
     let cfg = pure::pick(&doc.servers, &server_id)?;
     let state = app.state::<McpState>();
-    gate(&state, &server_id, &cfg.name)?;
+    gate(&state, cfg)?;
     let slot = session_for(&state, cfg).await?;
     let mut s = slot.lock().await;
 
@@ -243,7 +248,7 @@ pub async fn mcp_call(
         return Err("这次调用带的参数太大（上限 64 KiB）".to_string());
     }
     let state = app.state::<McpState>();
-    gate(&state, &server_id, &cfg.name)?;
+    gate(&state, cfg)?;
 
     let slot = session_for(&state, cfg).await?;
     let mut s = slot.lock().await;
@@ -258,29 +263,17 @@ pub async fn mcp_call(
     Ok(shape_call(r))
 }
 
-/// 记确认的纯状态部分：`HashSet::insert` 天然幂等，重复确认不堆积任何东西。
-/// 抽出来是为了让真子进程用例能直接测幂等性 —— `mcp_confirm` 本体要 `AppHandle`，
-/// 测试里没有（也不该为一个 HashSet 起整个 Tauri 应用）。
-fn confirm_in(state: &McpState, server_id: &str) -> Result<(), String> {
-    let mut set = state
-        .confirmed
-        .lock()
-        .map_err(|_| "确认记录锁坏了".to_string())?;
-    set.insert(server_id.to_string());
-    Ok(())
-}
-
-/// 记下「用户确认过这个服务」。第一次真正列工具 / 调工具之前必须先调它一次。
-/// 未知 id 如实报错 —— 不能「确认成功」但什么都没记。
+/// 记下「用户确认过这个服务」——记录的是**当前这份启动配置**（command + args）。
+/// 配置改了旧确认自动失效；未知 id 如实报错。
 #[tauri::command]
 pub fn mcp_confirm(app: AppHandle, server_id: String) -> Result<(), String> {
     // 总开关关着时也不许「确认成功」—— 确认记录本身不是副作用，但放行会让人以为
     // 功能已可用，下一次调用才被拒。拒绝口径与另两条命令保持一致。
     let doc = load_doc(&app)?;
     pure::require_mcp_enabled(doc.gate)?;
-    pure::pick(&doc.servers, &server_id)?;
+    let cfg = pure::pick(&doc.servers, &server_id)?;
     let state = app.state::<McpState>();
-    confirm_in(&state, &server_id)
+    state.confirmed.record(cfg)
 }
 
 /// 真子进程用例在单独文件里：本文件已贴着「≤300 行」的纪律，四条用例塞进来会越线。

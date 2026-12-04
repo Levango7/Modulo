@@ -1,196 +1,223 @@
-# F-17 执行策略层：Rust 侧 MCP 工具 allowlist（设计稿）
+# F-17 执行策略层：确认与会话绑定启动配置（设计稿 v2）
 
-> **状态：设计稿 v1（2026-12-04），第一切片范围已定，待 architect / security 只读复审。**
-> **复审通过前不改产品代码**；若复审认为该边界不值得做，直接转「原生每调确认」方案，不硬做。
+> **状态：v2（2026-12-04），已按 architect / security 复审修订；第一切片改为"确认 + 会话绑定
+> 启动配置指纹"（A'），广告工具 allowlist（A）降为后续。**
 >
-> 立项依据：`docs/PRODUCT.md` §1.2 判据④「Rust 的 `mcp_call` 不校验调的是哪个工具」；
-> `docs/design/AGENT-APP-PIVOT.md` §六 裁决 2（本机文件 / 命令 / 网页工具仍默认不做）。
-> 前置：F4c MCP（真子进程 + JSON-RPC）、C2/C2.1 审批闸门与唯一执行路由、C4 执行链。
+> 复审结论：A 不是安全边界——正常模型路径已被前端 `routeToolCall` 限制，A 只能防前端 bug /
+> 未来新通道；而 `confirmed` 与 `session_for` 仍是 id-only，配置变更后旧确认/旧进程继续用，
+> 这是两条真实缺口。**先做更小更硬的 A'，再做 A，最后才谈原生每调确认 B。**
+>
+> 立项依据：`docs/PRODUCT.md` §1.2 判据④；`docs/design/AGENT-APP-PIVOT.md` §六 裁决 2。
+> 前置：F4c MCP、C2/C2.1 审批闸门与唯一执行路由、C4 执行链。
 
 ---
 
-## 〇、一句话
+## 〇、这一刀做什么
 
-**先做一条能真成立的边界**：Rust 只允许调用「该服务在最近一次 `tools/list` 里广告过」的工具；
-**不做伪造 token 式的"每调确认"** —— 那种东西看起来像安全边界，实际绕过 UI 就能自己铸 token。
+把 Rust 侧两条 id-only 状态改成**配置绑定**：
+
+1. **用户「确认」绑定启动配置**：`Confirmed` 记 `server_id → fingerprint(command, args)`；
+   配置改了旧确认自动失效，必须重新确认。
+2. **会话绑定启动配置**：`session_for` 只复用**同一份 command/args** 起的进程；配置变了
+   先丢弃旧会话（Drop 收尸）再起新进程。
+
+**不做广告工具 allowlist（A，后续切片）**；**不做原生每调确认（B，需产品决策）**；
+**不证明"用户点过这次允许"**——IPC 没有用户手势证明，见 §二。
 
 ---
 
 ## 一、现状（2026-12-04 实读）
 
-`src-tauri/src/ai/mcp/client.rs` 的 `mcp_call` 当前顺序：
+`src-tauri/src/ai/mcp/client.rs`：
 
-```
-load_doc → require_mcp_enabled → pick(server) → name_too_long(tool) → args_too_long(args)
-→ gate(state, server)  // J4：用户点过「确认」
-→ session_for(server) → tools/call
-```
-
-**它没有检查 `tool` 是否属于这个服务。** 只要服务已确认，任何字符串（只要不超长）都会被
-发给子进程；是否真有这个工具由服务端决定，Rust 不设门槛。
-
-前端链路（`src/vue/useMcpExecution.ts`）：
-
-- `gather()` 只对「已确认且 enabled」的服务调 `mcp_list_tools`，把工具清单合并进本轮可调用清单；
-- `callTool(serverId, tool, args)` 直接 `invoke('mcp_call')`；
-- 每调审批（写/外部工具逐次点头）在 `toolExec` / `ChatDock` 的 UI 层，Rust 不知道用户是否点过允许；
-- `mcp_confirm` 是普通 IPC，任何能执行前端代码的调用方都能调——**IPC 没有"用户手势"证明**。
-
-配置 `modulo.mcp.v1` 只有 server 级字段（id/name/command/args/enabled），**没有工具级配置**；
-`McpState.confirmed` 是内存 `HashSet`，重启清零。
+- `McpState.confirmed: Mutex<HashSet<String>>` —— **只按 server id 记**；`mcp_confirm`
+  记录 id，`gate()` 只看 id。配置从 `node A.js` 改成 `node B.js` 后，旧的"已确认"仍放行
+  新命令的 spawn（正常 UI 编辑会靠前端 `forget` 兜底，Rust 侧不变量没有强制）。
+- `session_for` 按 `cfg.id` 取槽位，复用前只判 phase / 进程活 / 握手，**不比较当前 cfg
+  与会话启动时的 command/args**。配置改了仍可能复用旧进程：`mcp_list_tools` 会把旧进程
+  的工具清单标成新配置，`mcp_call` 也会跑旧实现。
+- 三条命令：`mcp_confirm` / `mcp_list_tools` / `mcp_call`；前端 `useMcpExecution.ts` 在
+  command/args 变化时调 `forget`（清本地确认与清单缓存），但撤不掉 Rust 的确认/会话。
 
 ---
 
-## 二、威胁模型（先把边界说清）
+## 二、威胁模型（复审后修订）
 
 ### 本切片覆盖
 
-1. 模型 / 提示注入 / 前端 bug 让 agent 调一个该服务**没有广告过**的工具名；
-2. 绕过 UI 的工具清单，直接凭猜测调 `mcp_call`；
-3. 服务 `command` / `args` 改过之后，旧的工具清单仍被当成有效。
+1. **配置变更后旧确认失效**：第二窗口 / 磁盘改文件 / 恢复备份改了 command/args，Rust 不再
+   拿旧"已确认"放行新命令。
+2. **配置变更后旧进程不冒用**：同一 server id 换配置，旧会话被替换，不会把旧进程的工具
+   清单/行为标成新配置。
+3. **正常 UI 路径的前端簿记与 Rust 不变量对齐**：前端 `forget` 后重新确认；Rust 也要求
+   确认与当前指纹一致。
 
-### 本切片明确不覆盖
+### 本切片明确不覆盖（不得宣称）
 
-1. **完全被攻陷的渲染进程**：它能调 `mcp_confirm`、`mcp_list_tools`，也能对任何**广告过的**
-   工具调 `mcp_call`。本切片只能把"能调什么"收窄到服务自己广告过的工具，
-   **不能证明"用户点过这次允许"**。真正的每调同意要么做原生确认 UI，要么把同意权交给 OS
-   能力（另一刀，见 §三 B）。
-2. **本地 JS 写工具**（卡片 / 记忆 / 资料 / 技能）：它们不经过 Rust，仍只有 UI 闸门；
-   把写路径整体下沉是另一刀，不在本切片里假装已经解决。
-3. 能改 `modulo.mcp.v1` 的本机攻击者：配置就是信任根，能改配置就能改白名单。
+1. **每调用户同意**：`mcp_confirm` 仍是普通 IPC，任何能执行前端代码的调用方都能调；
+   Rust **不能证明**"用户点过这一次允许"。真正的每调同意需要原生确认 UI（B）或 OS 能力。
+2. **广告工具 allowlist / 工具名校验**：`mcp_call` 仍接受任意不超长的工具名；A 是后续切片。
+3. **正常模型路径的工具名**：模型能调哪些 MCP 工具已由前端 `routeToolCall` + 本地闸门
+   限制；本切片不改变这条路径。
+4. **本地 JS 写工具**（卡片/记忆/资料/技能）：不经过 Rust，仍只有 UI 闸门。
+5. **配置本身可被前端改写**：`storage::write_doc` 让渲染进程也能改 `modulo.mcp.v1`；
+   配置是信任根。本切片只保证"配置改了，确认和会话跟着失效"，不防恶意配置。
+6. **进程内容漂移**：指纹只覆盖 command/args 字符串，不覆盖 PATH / 环境变量 / 同路径
+   二进制被替换 / `npx` 拉到新版本；也不做 OS 沙箱。
+7. **服务可撒谎**：工具名/描述/schema/annotations 都是服务自称，不能当审批依据。
 
-> **因此判据④仍只能记"部分成立"**：本切片补的是「Rust 不校验工具名」这一条；
-> 不得对外宣称"绕过 UI 也无效"或"每调审批已成安全边界"。
-
----
-
-## 三、方案比较
-
-| 方案 | 安全强度 | 改动面 | UX | 可测性 | 判断 |
-|---|---|---|---|---|---|
-| **A. 广告工具 allowlist 缓存（推荐第一切片）** | 中：只能调服务广告过的工具；不证明用户同意 | Rust 三处 + 测试；零 IPC / 零配置 schema | 不变 | 纯函数 + 真子进程用例 | **先做** |
-| B. 原生每调确认（Rust 侧弹原生确认框） | 高：同意发生在 Rust/原生层 | 新依赖（dialog 插件或自绘）+ 异步阻塞 + UX 改变 | 每次外部调用多一个原生框 | 需要真机 UI 测试 | 需要先做产品决策；后续 |
-| C. 配置级 per-tool allow/deny | 中：用户可显式禁用危险工具 | 配置 schema + 设置 UI + Rust 解析 | 新增配置界面 | 纯函数 + 配置测试 | 后续，与 C 的"禁止"级别配套 |
-
-**选择 A 的理由**：它是 B/C 的前置（先有"广告工具"这个事实来源），改动最小、风险可控、
-不动产品交互；并且它正好回应 PRODUCT 里点名的那一句"不校验调的是哪个工具"。
-**不选择直接做 B 的理由**：原生确认框会改变所有 MCP 调用的交互，且本机 Rust 不能链接测试，
-需要先有明确 UX 决策与 CI 轮次预算。
+> **因此判据④仍只能记"部分成立"**：本切片补的是"确认/会话绑定启动配置"；
+> 逐次审批仍在 UI 层，本地写路径与工具名 allowlist 仍未下沉。
 
 ---
 
-## 四、第一切片规格（A）
+## 三、方案与顺序（复审后）
 
-### 4.1 数据结构（内存，不落盘）
+| 序 | 切片 | 内容 | 判断 |
+|---|---|---|---|
+| **P0** | **A'：确认 + 会话绑定指纹（本稿第一切片）** | `Confirmed` id→指纹；`session_for` 按指纹复用/重建 | **先做**：小、硬、无 UI 变化 |
+| P1 | A：广告工具 allowlist | `mcp_list_tools` 缓存广告名；`mcp_call` 只允许集合内 | 后续；需测试缝 + 错误码/恢复路径 |
+| P2 | B：原生每调确认 | Rust/原生层弹确认，真正证明同意 | 需产品决策、dialog 依赖、UX 改变 |
+| P3 | 配置级 per-tool deny / 调用预算 / readOnlyHint | 损害限制，不是同意边界 | 视需求 |
+
+**为什么 A' 优先**：复审确认它是当前唯一"正常配置变更就能触发"的实洞；不需要新 IPC /
+配置字段 / UI，测试可用现有真子进程 fixture。A 留到 A' 稳定后再做，避免一次改太多。
+
+---
+
+## 四、第一切片规格（A'）
+
+### 4.1 指纹
 
 ```rust
-struct ToolAllow {
-    /// server 配置指纹：command + args 的稳定拼接（长度前缀，避免歧义）
-    fingerprint: String,
-    /// 最近一次 tools/list 广告过的工具名
-    names: HashSet<String>,
+/// command + 每个 arg 的长度前缀拼接；不含 id / name / enabled。
+pub fn fingerprint(cfg: &ServerCfg) -> String
+```
+
+- 长度前缀防歧义：`["ab","c"]` ≠ `["a","bc"]`（单测钉住）。
+- 只覆盖"进程怎么起"；配置清洗后 `ServerCfg` 必须与 spawn 用的是同一份（`pure::pick` 产物）。
+- **不叫"服务指纹"**：不覆盖 PATH / env / 同路径二进制内容漂移。
+
+### 4.2 确认状态（`policy.rs`）
+
+```rust
+pub struct Confirmed { inner: Mutex<HashMap<String, String>> }
+
+impl Confirmed {
+    /// 记下「用户确认了当前配置」；同一指纹重复写入幂等。
+    pub fn record(&self, cfg: &ServerCfg) -> Result<(), String>;
+    /// 必须确认过当前配置；没有记录 → 原「还没有确认过」文案；
+    /// 指纹不符 → “连接配置变过，旧确认已失效 —— 请重新确认这个服务”。
+    pub fn check(&self, cfg: &ServerCfg) -> Result<(), String>;
 }
-
-pub struct McpState {
-    // …既有 table / confirmed
-    tool_allow: Mutex<HashMap<String, ToolAllow>>,
-}
 ```
 
-- **不落盘**：与 `confirmed` 同生命周期；重启清零，前端重新 gather 时重建。
-- **不加配置字段**：`modulo.mcp.v1` schema 不动。
+- `McpState.confirmed: policy::Confirmed`（替换 `HashSet<String>`）。
+- `mcp_confirm` 先 `pick` 再 `record(cfg)`；未知 id / 总开关关着仍按既有路径拒绝。
+- 锁是**叶子锁**：不跨 `await`，不与进程表/会话锁嵌套；锁中毒按拒绝。
 
-### 4.2 写入（`mcp_list_tools`）
+### 4.3 会话复用（`client.rs`）
 
-成功解析 `tools/list` 之后：
+`Slot.inner` 从 `Option<Arc<AsyncMutex<Session>>>` 改为
+`Option<(String /* fingerprint */, Arc<AsyncMutex<Session>>)>`。
 
-```
-names = tools.map(|t| t.name)
-state.tool_allow[server_id] = { fingerprint(cfg), names }
-```
-
-**失败时清除该服务的条目（fail closed）**：宁可下一次要求重新列清单，也不拿上一次的旧清单
-放行。`mcp_confirm` 成功时也清除该条目（重新确认 = 重新走一遍清单）。
-
-### 4.3 校验（`mcp_call`）
-
-在 J4 `gate` 之后、`session_for` 之前：
+`session_for`：
 
 ```
-match state.tool_allow.get(&server_id):
-  None → Err("这个服务还没有列过工具清单，先刷新工具清单再调用（拒绝盲调）")
-  Some(a) if a.fingerprint != fingerprint(cfg) → Err("服务配置变过，先刷新工具清单")
-  Some(a) if !a.names.contains(&tool) → Err("「name」没有广告工具「tool」；先刷新清单，不要凭猜测调")
-  Some(_) → 继续
+want = fingerprint(cfg)
+槽位锁内：
+  if 已有会话 && 记录指纹 == want && 未 failed && 进程活 && 握手过 → 复用
+  否则：丢弃旧槽位（Drop 收尸）→ spawn → 握手 → 写入 (want, arc)
 ```
 
-- **不惰性自动列清单**：`mcp_call` 不能为了放行而自己起进程列工具——那就把"用户/前端看过清单"
-  这一步绕掉了；明确要求调用方先 `mcp_list_tools`。
-- 错误文案是稳定人话，不带服务内部参数 / 本机路径。
-- 锁纪律：`std::sync::Mutex` 只在取 / 存条目时短暂持有，**持有期间不许 `await`**；
-  取出后复制 `names` 再释放，避免与 per-server 异步锁交叉。
+- 配置不符 / 会话坏 → **一定重建**，绝不让旧进程服务新配置。
+- 重建失败仍按既有语义把槽位置空、返回真实理由。
+- 锁顺序不变：`table` → `slot.inner` → `Session`；指纹是槽位内的普通字段，没有新锁。
 
 ### 4.4 前端影响
 
-- **API 形状不变**：仍是 `mcp_confirm` / `mcp_list_tools` / `mcp_call` 三条命令。
-- `gather()` 已经是"先 list 再暴露工具"，正常路径不受影响。
-- 服务升级/换工具后：前端 `forget(id)` 清本地缓存，下一次 gather 重新 list；否则
-  `mcp_call` 会按旧 allowlist 拒绝新工具（错误文案提示刷新）。
-- **不需要**新增 IPC / 配置字段 / 设置项。
+- **零 API / 零 IPC / 零配置字段改动**。
+- 正常 UI 编辑 command/args 已调 `mcpExec.forget` 清本地确认，用户重新确认时 Rust 记新指纹；
+  路径不变。
+- 非 UI 路径改配置：`mcp_list_tools` / `mcp_call` 的 `gate` 会拒绝并提示重新确认；
+  `mcpConfirm` 记录新配置后恢复。
+- **不在本切片改 `mcp_call` 错误 passthrough**；该问题属于 A（工具 allowlist）/ B 的恢复路径，
+  在本切片里不会新增"配置绑定"之外的拒绝类型。
 
 ### 4.5 判据（实现时逐条落测试）
 
-1. **未列清单直接调** → 拒绝，且**没有向子进程发出 `tools/call`**（假 server 计数器为 0）。
-2. **列清单后调广告过的工具** → 照常成功。
-3. **调未广告的工具名** → 拒绝，且没有发出 `tools/call`。
-4. **配置指纹变化**（command/args 改）→ 旧 allowlist 失效，要求刷新。
-5. **list 失败** → 该服务 allowlist 被清除，下一次 call 拒绝。
-6. **确认后未列清单直接调** → 拒绝（`mcp_confirm` 不放行调用）。
-7. **既有路径不回归**：`gather → callTool` 的成功链路仍绿；`cmd-surface` / `net-policy`
-   零新增命令、零新增网络常量。
+1. `Confirmed` 纯层：无记录拒绝 / 同配置放行 / 换配置拒绝并提示重新确认 / 重复确认幂等 /
+   重新确认新配置后放行。
+2. 指纹纯层：`["ab","c"]` 与 `["a","bc"]` 不同；name/enabled 变化不改变指纹。
+3. 真子进程：同一配置 `session_for` 两次只起一个进程；同 id 改 args 后 `session_for`
+   起第二个进程（counter 2 行），且不复用旧 Arc。
+4. `mcp_confirm` 状态部分：同配置三次确认后 gate 放行；换配置 gate 拒绝。
+5. 既有路径不回归：`gather → list → call` 成功链路不变；`cmd-surface` / `net-policy`
+   零新增命令 / 零新增网络常量。
 
 ### 4.6 风险与回滚
 
 | 风险 | 处置 |
 |---|---|
-| 误拒：调用方没先 list | 前端正常路径必先 gather；错误文案明确要求刷新；CI 覆盖 |
-| 服务热更新工具后旧 allowlist 拒绝新工具 | 错误提示刷新清单；前端 `forget` 触发重列；文档写明 |
-| 缓存条目泄漏 server 工具名 | 只在 Rust 内存；不落盘、不跨进程 |
-| 锁顺序死锁 | allowlist 锁不跨 `await`；与 per-server 槽位锁无嵌套反转 |
-| 需要回滚 | 删校验即可；无持久化数据、无 schema 迁移 |
+| 正常路径误拒 | 前端 `forget` 已覆盖配置变更；错误文案要求重新确认；测试覆盖 |
+| 重建会话导致一次额外 spawn | 只在配置变更/会话坏时发生，符合语义 |
+| 旧会话仍被在飞调用持有 | 旧 Arc 用完自然 Drop；新调用一定拿新会话 |
+| 锁顺序死锁 | 指纹无新锁；槽位锁顺序不变；`Confirmed` 叶子锁不跨 await |
+| 回滚 | 还原 `confirmed` 为 HashSet、Slot 单 Arc；无持久化/schema 迁移 |
 
 ---
 
 ## 五、登记不做（本切片）
 
-- 不做伪造 token / 前端铸"已批准"凭证；
-- 不做 Rust 原生每调确认（方案 B，需产品决策与 dialog 依赖）；
-- 不做配置级 per-tool allow/deny（方案 C）；
-- 不做本地 JS 写路径下沉（卡片 / 记忆 / 资料 / 技能）；
-- 不做工具调用频率 / 预算 / 审计日志（另案）；
-- 不宣称判据④ 成立，不宣称"绕过 UI 无效"。
+- 广告工具 allowlist（A，后续；其设计保留在 §七）。
+- 原生每调确认（B）、配置级 per-tool deny、Rust 调用预算、readOnlyHint。
+- 本地 JS 写路径下沉、工具名/描述渲染净化、MCP 进程沙箱/环境隔离。
+- 不宣称判据④成立，不宣称"绕过 UI 无效"。
 
 ---
 
-## 六、请复审回答的问题
+## 六、复审问题与结论（2026-12-04）
 
-1. **这个边界值不值得做**，还是应直接投入方案 B（原生确认）？如果 A 只是"防手滑"，
-   是否应该把预算留给 B？
-2. `fingerprint` 是否应包含 server id / name / enabled？只含 command+args 是否够？
-3. `mcp_confirm` 清 allowlist 是否会造成"确认后仍不能调"的困惑？前端 gather 会 list，
-   但手动/异常路径是否需要更明确的引导？
-4. `mcp_list_tools` 失败时清 allowlist（fail closed）是否会误伤"已经暴露给模型的工具"？
-   是否应保留上一次成功清单并在错误文案里说明？
-5. 是否需要在 Rust 侧同时限制**单次运行的工具调用次数 / 参数预算**？还是留给 C4/前端？
-6. 这个切片是否应与 C11 App 级 runtime 合并考虑，避免两次改 `McpState`？
+| # | 问题 | 结论 |
+|---|---|---|
+| 1 | A 是否值得做 | 值得，但只是防前端 bug / 未来通道；先做 A' |
+| 2 | 指纹含 id/name/enabled？ | 不。command+args 足够；id 是键，name 展示，enabled 由 pick 守 |
+| 3 | confirm 清 allowlist？ | **不做**（A 里也不做）：A' 不需要；A 清它会造成"已确认却调不动"，且前端 list 有缓存 |
+| 4 | list 失败 fail closed？ | A' 不涉及；A 的设计改为"成功才替换、失败保留旧清单"（复审 I1） |
+| 5 | Rust 调用预算？ | 不在 A'/A；属于 C4/C11 runtime |
+| 6 | 与 C11 合并？ | 不合并；A' 是 Rust MCP 状态，独立模块 |
+
+### 复审提出的后续项（不在本切片）
+
+- A：需抽 `list_impl` / `call_impl`（不吃 `AppHandle`）+ 假 server 可配置工具名 + 调用计数，
+  并给策略拒绝加稳定错误码 + 前端缓存失效/重列路径；否则会假绿或"界面有工具、调用全拒"。
+- B：原生确认需要 dialog 依赖与 UX 决策；真正证明用户同意只能走这条路。
+- `confirmed` 未来可进一步绑 spawn generation；本切片只绑 command+args 指纹。
+- `mcp_list_tools` 错误目前会把 `cfg.command` 带到 UI（`wire.rs:69`），是既有泄露面；
+  建议后续在 IPC 边界换成稳定文案（与 A/B 一起）。
 
 ---
 
-## 七、证据与代码坐标（2026-12-04 实读）
+## 七、附录：广告工具 allowlist（A，后续切片，未实现）
 
-- `src-tauri/src/ai/mcp/client.rs`：`mcp_list_tools`（约 :194-225）、`mcp_call`（约 :227-259）、
-  `mcp_confirm`（约 :273-284）；`McpState`（:69-78）。
+第一版设计曾把 A 当第一切片；复审后降为 P1。保留其要点，实际实现时按复审意见修正：
+
+- `mcp_list_tools` 成功后缓存 `{启动参数指纹, 工具名集合, partial}`；
+- `mcp_call` 在 `gate` 之后只允许集合内工具；未列清单/未广告/配置变更拒绝；
+- **成功才替换**，失败保留旧清单（复审 I1）；
+- 必须抽 `list_impl` / `call_impl` 做真子进程测试（拒绝路径不 spawn）；
+- 被前端过滤的名字仍在 Rust allowlist 内，是已知边界，写入文档；
+- 拒绝要带机器可读前缀，前端 `toolExec` 透传安全人话并让缓存失效（复审 C4）；
+- **A 仍不是安全边界**，不能替代 B。
+
+---
+
+## 八、证据与代码坐标（2026-12-04 实读）
+
+- `src-tauri/src/ai/mcp/client.rs`：`McpState`（:55-62）、`is_confirmed`/`gate`（:64-76）、
+  `session_for`（:78-126）、三条命令（:194-306）。
 - `src-tauri/src/ai/mcp/pure.rs`：`ServerCfg` / `pick` / `require_confirmed` / `require_mcp_enabled`。
-- `src/vue/useMcpExecution.ts`：`gather` / `listTools` / `callTool` / `forget`。
-- `src/vue/toolExec.ts`：`runStep(step, ask)` —— 当前审批只在 UI。
+- `src-tauri/src/ai/mcp/wire.rs`：`Session::spawn`（:52-69）与错误文案。
+- `src/vue/useMcpExecution.ts`：`confirm` / `listTools` / `callTool` / `forget`。
+- `src/vue/components/McpSection.vue`：`forget` 的三个触发点（删 / 改命令 / 停用）。
 - `docs/PRODUCT.md` §1.2 判据④；`docs/design/AGENT-APP-PIVOT.md` §六 裁决 2。
