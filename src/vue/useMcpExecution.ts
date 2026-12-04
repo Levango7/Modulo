@@ -37,6 +37,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { isDesktop } from './useShell'
 import type { McpServer } from './mcp'
 import type { McpCallResult, McpToolEntry } from './mcpTools'
+import { policyReasonOf } from './mcpTools'
 
 /** 非桌面（vite dev / 网页构建 / E2E 的 Chrome）统一的那句话：三条命令一条都不发。 */
 export const MCP_OFFLINE = '网页版没有桌面壳，连不上本机 MCP 服务'
@@ -149,10 +150,21 @@ export function createMcpExecution(): McpExecutionApi {
     // 这里连进程都没起，混进去会让调用方分不清「服务坏了」和「这个工具坏了」。
     if (!isDesktop) throw new Error(MCP_OFFLINE)
     // 省略时也传 `{}`：Rust 是 `Option<Value>`，不给就 unwrap 成 `{}`，但显式给更省一次猜
-    const out = await invoke<CallWire>('mcp_call', { serverId, tool, args: args ?? {} })
-    const r: McpCallResult = { text: out.text, isError: out.isError, truncated: out.truncated }
-    if (out.notice) r.notice = out.notice
-    return r
+    try {
+      const out = await invoke<CallWire>('mcp_call', { serverId, tool, args: args ?? {} })
+      const r: McpCallResult = { text: out.text, isError: out.isError, truncated: out.truncated }
+      if (out.notice) r.notice = out.notice
+      return r
+    } catch (err) {
+      // 策略拒绝（F-17 A）说明这份清单与当前配置/服务不一致：丢掉缓存，下一次 gather 会
+      // 重新列清单（Rust 侧成功才替换 allowlist，前端不主动重试，避免在坏服务上打转）。
+      if (policyReasonOf(err) && Object.hasOwn(cache.value, serverId)) {
+        const next = { ...cache.value }
+        delete next[serverId]
+        cache.value = next
+      }
+      throw err
+    }
   }
 
   async function gather(

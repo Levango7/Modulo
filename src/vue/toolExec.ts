@@ -27,7 +27,7 @@
 import type { ActionContext, AiAction } from './aiActions'
 import { actionFromToolCall, runOneAction } from './aiActions'
 import type { McpCallResult } from './mcpTools'
-import { mcpResultLine } from './mcpTools'
+import { mcpResultLine, policyReasonOf } from './mcpTools'
 import type { ToolRoute } from './mcpTools'
 import type { ToolResult } from './aiChat'
 import { truncateResult } from './aiChat'
@@ -193,9 +193,21 @@ export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
             return { id: step.id, name: step.name, ok: false, result: null, error: line, truncated: false }
           }
           return { id: step.id, name: step.name, ok: true, result: line, error: null, truncated: false }
-        } catch {
-          // 传输失败（spawn / RPC）：只给稳定文案。`String(err)` 可能带本机命令路径 / 用户名，
-          // 而这条 error 会随回喂与历史出机器 —— 细节留在本机，不进对话。
+        } catch (err) {
+          // 策略拒绝（F-17 A）：`MCP_POLICY:` 之后是 Rust 写好的安全人话（服务名 / 工具名，
+          // 不含本机路径），可以进回喂；前缀本身去掉。其余传输错误仍只给稳定文案 ——
+          // `String(err)` 可能带本机命令路径 / 用户名，而这条 error 会随回喂与历史出机器。
+          const reason = policyReasonOf(err)
+          if (reason) {
+            return {
+              id: step.id,
+              name: step.name,
+              ok: false,
+              result: null,
+              error: `${step.name}：${reason}`,
+              truncated: false,
+            }
+          }
           return {
             id: step.id,
             name: step.name,

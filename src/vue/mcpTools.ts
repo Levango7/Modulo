@@ -44,6 +44,25 @@ export interface McpCallResult {
 /** 工具名约束：与 OpenAI `tools[].function.name` 同一条（`aiActions.ts` 的 `TOOL_NAME_OF` 同款口径） */
 export const MCP_TOOL_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/
 
+/**
+ * Rust 侧策略拒绝（F-17 A）的稳定前缀。只有此前缀后的文案是**安全人话**（不带本机路径 /
+ * 服务端原文）；其余 MCP 错误一律收敛为传输失败文案。前缀本身不进回喂。
+ */
+export const MCP_POLICY_PREFIX = 'MCP_POLICY:'
+
+/**
+ * 从一次 invoke 失败里取策略拒绝的安全人话；不是策略拒绝返回 `null`。
+ *
+ * `String(new Error(...))` 会带 `"Error: "` 前缀，Tauri 的 reject 也可能是裸字符串 ——
+ * 两种都认。空理由按"不是策略拒绝"处理（宁可收敛成传输文案，也不回喂半句）。
+ */
+export function policyReasonOf(err: unknown): string | null {
+  const text = err instanceof Error ? err.message : String(err)
+  if (!text.startsWith(MCP_POLICY_PREFIX)) return null
+  const reason = text.slice(MCP_POLICY_PREFIX.length).trim()
+  return reason || null
+}
+
 /** 合并进请求的 MCP 工具总数帽 —— 本地内置工具之外也要防「清单爆炸撑上下文」 */
 export const MCP_TOOLS_MAX = 20
 

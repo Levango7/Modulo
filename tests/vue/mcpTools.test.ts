@@ -12,6 +12,7 @@ import {
   MCP_TOOL_NAME_RE,
   mcpResultLine,
   mergeToolLists,
+  policyReasonOf,
   routeToolCall,
   type McpToolEntry,
 } from '../../src/vue/mcpTools'
@@ -145,5 +146,19 @@ describe('MCP 工具消费：结果回喂行', () => {
     expect(mcpResultLine('g', { text: 'bad', isError: true, truncated: true, notice: '重试一次' })).toBe(
       'g：失败（bad）（服务端已截断；重试一次）',
     )
+  })
+})
+
+describe('policyReasonOf：只认策略前缀，两种失败形态都收', () => {
+  it('裸字符串与 Error 都能取到安全人话；前缀不进回喂', () => {
+    expect(policyReasonOf('MCP_POLICY:没有广告工具「x」')).toBe('没有广告工具「x」')
+    expect(policyReasonOf(new Error('MCP_POLICY:连接配置变过'))).toBe('连接配置变过')
+  })
+
+  it('非策略错误 / 空理由 / 带路径的普通错误一律 null（收敛为传输文案）', () => {
+    expect(policyReasonOf('启动失败（C:\\Users\\alice\\node.exe）')).toBeNull()
+    expect(policyReasonOf(new Error('boom'))).toBeNull()
+    expect(policyReasonOf('MCP_POLICY:   ')).toBeNull()
+    expect(policyReasonOf('NotMCP_POLICY:x')).toBeNull()
   })
 })

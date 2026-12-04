@@ -21,6 +21,7 @@
 //! 2. **必填字段缺失报 `MissingField`、类型或值域不对报 `BadField`**，绝不用缺省值把
 //!    畸形响应当成合法的；展示类字段（`title` / `description` / `instructions`）取不到就当没有。
 
+pub mod allow;
 pub mod client;
 pub mod limits;
 pub mod policy;

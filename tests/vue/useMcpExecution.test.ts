@@ -231,6 +231,24 @@ describe('callTool：args 一律给对象', () => {
     expect(r.isError).toBe(true)
     expect(r.notice).toContain('非文字内容')
   })
+
+  it('策略拒绝后丢掉清单缓存：下一次 listTools 会重新问后端（不钉死旧清单）', async () => {
+    invoke.mockResolvedValueOnce(toolsOut('s1'))
+    const api = await make()
+    await api.listTools(server())
+    expect(calls('mcp_list_tools')).toHaveLength(1)
+
+    invoke.mockRejectedValueOnce(
+      'MCP_POLICY:「文件服务」的连接配置变过，旧工具清单已失效；先刷新工具清单',
+    )
+    await expect(api.callTool('s1', 'read_file')).rejects.toThrow('连接配置变过')
+    expect(calls('mcp_list_tools')).toHaveLength(1)
+
+    // 缓存已丢 ⇒ 下一次 listTools 必须再 invoke（不能拿旧清单继续用）
+    invoke.mockResolvedValueOnce(toolsOut('s1'))
+    await api.listTools(server())
+    expect(calls('mcp_list_tools')).toHaveLength(2)
+  })
 })
 
 describe('forget：服务被删 / 停用 / 改命令时两样都清', () => {

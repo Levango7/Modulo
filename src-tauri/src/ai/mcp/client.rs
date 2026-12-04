@@ -26,15 +26,15 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex as AsyncMutex;
 
-use super::limits::{args_too_long, name_too_long, truncate_by_points, MCP_RESULT_MAX};
+use super::allow::ToolAllowState;
+use super::limits::{truncate_by_points, MCP_RESULT_MAX};
 use super::policy::{self, Confirmed};
 use super::pure;
 use super::types::{CallToolResult, ContentKind};
-use super::views::{parse_call_tool_result, parse_tools_list};
 use super::wire::Session;
 
 /// 与 `src/vue/mcp.ts` 的 `MCP_DOC_KEY` 同值，且已在 `fileStorage.ts` 的 `DATA_KEYS` 登记。
@@ -59,6 +59,9 @@ pub struct McpState {
     /// F-17：按 `server_id` 记「用户确认的是哪一份启动配置」（id → command+args 指纹）。
     /// 仍是**内存、重启清零**；配置变了旧确认自动失效。
     confirmed: Confirmed,
+    /// F-17 A：按 `server_id` 记最近一次成功 `tools/list` 广告过的工具名。
+    /// 与确认记录同为内存态；`mcp_call` 只放行清单内工具（见 `allow.rs`）。
+    tool_allow: ToolAllowState,
 }
 
 /// J4 闸门：**列工具与调工具都要先过**，而且必须确认过**当前这份配置**。
@@ -134,7 +137,7 @@ fn load_doc(app: &AppHandle) -> Result<pure::McpDoc, String> {
     Ok(pure::parse_doc(raw.as_deref().unwrap_or("")))
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolOut {
     pub server_id: String,
@@ -144,7 +147,7 @@ pub struct ToolOut {
     pub input_schema: Value,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolsOut {
     pub tools: Vec<ToolOut>,
@@ -152,7 +155,7 @@ pub struct ToolsOut {
     pub notice: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CallOut {
     pub text: String,
@@ -197,39 +200,18 @@ fn shape_call(r: CallToolResult) -> CallOut {
 }
 
 /// 列一个服务的工具清单。**首次也会起子进程，所以要过 J4 闸门**（同 `mcp_call`）。
+/// 实现见 `client_ops::list_impl`（可离开 `AppHandle` 做真子进程测试）。
 #[tauri::command]
 pub async fn mcp_list_tools(app: AppHandle, server_id: String) -> Result<ToolsOut, String> {
     // 顺序固定：读盘 → 总开关 → pick → 确认闸门 → session_for。总开关关着时连
     // 「盘上配了哪些 server」都不该泄露，所以它必须在 `pick` 之前。
     let doc = load_doc(&app)?;
-    pure::require_mcp_enabled(doc.gate)?;
-    let cfg = pure::pick(&doc.servers, &server_id)?;
     let state = app.state::<McpState>();
-    gate(&state, cfg)?;
-    let slot = session_for(&state, cfg).await?;
-    let mut s = slot.lock().await;
-
-    let v = s
-        .request("tools/list", Some(json!({})))
-        .await
-        .map_err(|e| format!("列工具失败：{e}"))?;
-    let list = parse_tools_list(&v).map_err(|e| format!("工具清单不合法：{e}"))?;
-    let notice = list.notice();
-    let tools = list
-        .tools
-        .into_iter()
-        .map(|t| ToolOut {
-            server_id: cfg.id.clone(),
-            name: t.name,
-            title: t.title,
-            description: t.description,
-            input_schema: t.input_schema,
-        })
-        .collect();
-    Ok(ToolsOut { tools, notice })
+    ops::list_impl(&doc, &state, &server_id).await
 }
 
 /// 调一个工具。**J4：没确认过的服务一律拒，且拒绝发生在起进程之前。**
+/// 实现见 `client_ops::call_impl`（allowlist 拒绝带 `MCP_POLICY:` 前缀）。
 #[tauri::command]
 pub async fn mcp_call(
     app: AppHandle,
@@ -238,29 +220,8 @@ pub async fn mcp_call(
     args: Option<Value>,
 ) -> Result<CallOut, String> {
     let doc = load_doc(&app)?;
-    pure::require_mcp_enabled(doc.gate)?;
-    let cfg = pure::pick(&doc.servers, &server_id)?;
-    if name_too_long(&tool) {
-        return Err("工具名太长，不像是这个服务会有的工具".to_string());
-    }
-    let arguments = args.unwrap_or_else(|| json!({}));
-    if args_too_long(&arguments) {
-        return Err("这次调用带的参数太大（上限 64 KiB）".to_string());
-    }
     let state = app.state::<McpState>();
-    gate(&state, cfg)?;
-
-    let slot = session_for(&state, cfg).await?;
-    let mut s = slot.lock().await;
-    let v = s
-        .request(
-            "tools/call",
-            Some(pure::call_params(&tool, Some(arguments))),
-        )
-        .await
-        .map_err(|e| format!("调用「{tool}」失败：{e}"))?;
-    let r = parse_call_tool_result(&v).map_err(|e| format!("工具返回的数据不合法：{e}"))?;
-    Ok(shape_call(r))
+    ops::call_impl(&doc, &state, &server_id, &tool, args).await
 }
 
 /// 记下「用户确认过这个服务」——记录的是**当前这份启动配置**（command + args）。
@@ -281,3 +242,7 @@ pub fn mcp_confirm(app: AppHandle, server_id: String) -> Result<(), String> {
 #[cfg(test)]
 #[path = "client_tests.rs"]
 mod tests;
+
+/// 列 / 调两条实现单独成文件：命令层只读盘，实现层要能离开 `AppHandle` 做真子进程测试。
+#[path = "client_ops.rs"]
+mod ops;
