@@ -24,20 +24,16 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, watch, type Ref } fro
 import { invoke } from '@tauri-apps/api/core'
 import * as E from '@levango7/engine'
 import { createAgentStream } from '../agentStream'
+import { createAgentTurn, type Turn } from '../agentTurn'
 import type { CardDataApi } from '../cardData'
 import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { LayoutStore, StorageAdapter } from '../store'
 import { AI_DOC_KEY, parseAiDoc } from '../aiSettings'
 import {
-  applyEvent,
-  applyToolEvent,
-  settleToolSteps,
-  toolRows,
   ATTACH_MAX_BYTES,
   addFiles,
   attachmentLine,
-  buildMessages,
   compactHistory,
   contextUsage,
   cardChoices,
@@ -51,16 +47,13 @@ import {
   stripMention,
   summaryText,
   toolArgsHint,
-  toolResultLine,
+  toolRows,
   turnsFromHistory,
   type CardChoice,
-  type AiEvent,
-  type ChatTurn,
-  type ToolResult,
-  type ToolState,
-  type ToolStep,
   type MountedFile,
   type PickedText,
+  type ToolResult,
+  type ToolStep,
 } from '../aiChat'
 import { docChoices, docExcerpt, excerptWithDocs } from '../knowledge'
 import { skillChoices, excerptWithSkills, skillExcerpt } from '../skills'
@@ -83,7 +76,6 @@ import {
   proposalLabels,
   runActions,
   timelineRows,
-  toolResultText,
   toolSpecs,
   type ActionContext,
   type ActStep,
@@ -98,10 +90,9 @@ import { localDay } from '../reminders'
 import { habitOf, stickyOf, todosOf, writeCountdown, writeHabit, writeSticky } from '../instanceData'
 import ChatTimeline from './ChatTimeline.vue'
 import { createToolExecutor, toolElapsedMs, type ToolAsk } from '../toolExec'
-import { MCP_TOOL_META, toolEntryOf, toolEntryOfAction } from '../toolRegistry'
+import { toolEntryOfAction } from '../toolRegistry'
 import type { TasksApi } from '../useTasks'
 import { pickCurrentTask, taskSummary, type TaskResumeRequest, type ToolTrace } from '../tasks'
-import type { TraceDecision } from '../toolTrace'
 import {
   planStatusOf,
   planStepDraft,
@@ -136,34 +127,9 @@ const mcp = inject<McpApi>('mcp')!
 const mcpExec = inject<McpExecutionApi>('mcpExecution')!
 
 /**
- * 一轮对话。比 `ChatTurn` 多一样东西：**逐条执行状态**。
- *
- * 为什么加在本地类型上而不是 `aiChat.ts` 的 `ChatTurn` 里：① 契约 §三.4 划了"P0 不碰
- * aiChat.ts"（P1a 要往那儿加事件类型，同一个文件两人同时改必撞）；② 这是纯内存派生量，
- * 不落盘、不进历史，`turnsFromHistory` 也造不出来。
- *
- * 为什么不从 `actionsNote` 里正则抠"第 N 个没做成"：那是句人话，改一次文案就静默失效。
- * 状态的来源只能是执行那一刻的 `RunResult`（同一次 `runActions` 的返回值）。
+ * C11.3：一轮对话的类型随运行循环搬到 `agentTurn.ts`（`Turn`）。
+ * `actSteps` 来自「照做」的 `RunResult`，`tools` 来自流里的 `toolStart/toolEnd`，两份不合并。
  */
-type Turn = ChatTurn & {
-  actSteps?: ActStep[]
-  /** C5：这一轮所属的 task id —— `@@act` 在任务结算后仍能定位计划归属 */
-  taskId?: string | null
-  /**
-   * F-16：这一轮**产生提议时所属的那一次运行**（`run.startedAt`）。
-   *
-   * 只记 task id 不够：同一会话发下一条消息会 `reopen` 追加新 run，旧提议再点「照做」
-   * 会被写进"最近一次运行"，计划/轨迹归属错位。采纳与写回都按这个坐标定位；
-   * 那次运行已被挤出账本时就不落盘（执行仍照常，用户已点头）。
-   */
-  runStartedAt?: number
-  /**
-   * 结构化工具事件摊成的时间线状态（P1a）。**与 `actSteps` 各存一份**：
-   * 一个来自「照做」的 `RunResult`，一个来自流里的 `toolStart`/`toolEnd`，
-   * 合成一份就会出现"照做之后工具那几行被冲掉"。
-   */
-  tools?: ToolState
-}
 
 const draft = ref('')
 const turns = ref<Turn[]>([])
@@ -183,9 +149,6 @@ const flushApprovals = (): void => run.flushApprovals()
 
 /** 作废旧的这一轮：token 前移 + 清挂起的审批（顺序不能反 —— 先清再前移也行，但不许只前移） */
 const bumpToken = (): number => run.bump()
-
-/** 等用户点「允许 / 拒绝」。resolve 的时机只有两处：用户点了，或者这一轮被作废（`flushApprovals`）。 */
-const waitApproval = (id: string): Promise<boolean> => run.waitApproval(id)
 
 /** 时间线上的「允许 / 拒绝」按钮走这里（`ChatTimeline` 的 `tool-allow` / `tool-deny`） */
 function resolveToolApproval(id: string, ok: boolean): void {
@@ -300,24 +263,11 @@ function settleCurrentTask(status: 'done' | 'failed' | 'cancelled'): void {
 /** C5：`@@act` 同步执行期间的本轮 task id（`runActs` 设置 / 清空；不跨轮存活） */
 let actTaskId: string | null = null
 /**
- * **一轮对话**下发的工具清单与它的路由索引（J1 执行半）。
- *
- * 为什么必须按「一轮」缓存、而不是每次 `streamTurn` 现算：`runToolPhase` 执行完工具后
- * 会带着同一轮继续 `streamTurn(…, round + 1)`。若第 0 轮与第 n 轮各算一次，模型看到的是
- * **工具在消失**（哪怕只是 gather 里某个服务这次慢了一点）—— 它会以为自己没调好。
- * 所以生命周期钉死在一轮上：`runTurn` 开头清空（用户又发了话 = 新的一轮），
- * 这一轮的所有收尾路径（正常结束 / 出错 / 停止 / 轮次用尽）也清空。
- *
- * `turnIndex` 与 `turnTools` **同生同死**：一个是发给模型的清单，一个是"这个工具名归哪个
- * 服务"的路由表。两者不同源的话，模型调一个刚被从清单里拿掉的工具，就会路由到不存在的服务。
+ * C11.3：一轮对话的工具清单缓存搬到 `agentTurn.ts`；这里只留**路由索引** ——
+ * `toolRunner` 的 `routeToolCall` 要用它。`prepareTurnTools` 合并清单时同步更新；
+ * 两者同源，模型不会调到一个已从清单拿掉、却还路由到旧服务的工具。
  */
-let turnTools: ToolSpecLite[] | null = null
 let turnIndex: ReadonlyMap<string, string> = new Map()
-/**
- * 一轮对话里最多几次工具往返。真源是单源 `net-policy.json` 的 `limits.mcpMaxRounds`
- * （生成产物 `packages/engine/src/netPolicy.generated.ts` 带过来），这里不另写数字。
- */
-const MAX_TOOL_ROUNDS = E.MCP_MAX_ROUNDS
 
 const chips = ref<CardChoice[]>([])
 const picker = ref<CardChoice[]>([])
@@ -400,6 +350,43 @@ const permLine = computed(() =>
   permNote(chips.value.length - chipsDocs.value - chipsSkills.value, chipsDocs.value, chipsSkills.value),
 )
 const filesNote = computed(() => filesSummary(files.value))
+
+/**
+ * C11.3：一轮的运行循环（流 → 工具 → 回灌 → 续跑）搬进 `agentTurn.ts`。
+ * 组件仍是业务状态的唯一所有者：任务归属 / 动作解析 / 工具执行 / 清单合并 / 队列
+ * 全通过下面的回调注入；这里只保留 `runTurn` 这个名字给调用点。
+ */
+const { runTurn } = createAgentTurn({
+  run,
+  turns,
+  busy,
+  streamConv,
+  stoppable,
+  notice,
+  conversationId,
+  providers,
+  providerId,
+  thinking,
+  memoryEntries: memory.entries,
+  excerptOf,
+  sessions,
+  tasks,
+  taskQueue,
+  agentStream,
+  currentTaskId: () => currentTaskId,
+  beginTask,
+  settleCurrentTask,
+  attachTaskConversation,
+  attachActions,
+  setToolStepState,
+  runStep: (step, ask) => executeToolStep(step, ask),
+  prepareTools: () => prepareTurnTools(),
+  fallbackTools: () => toolSpecs(),
+  endTurnTools,
+  scrollDown,
+  dispatchQueuedTask,
+  missingProvider,
+})
 
 /** 选中的 provider 掉了（被删）就回落到第一条，避免发出去必失败 */
 watch(
@@ -563,26 +550,6 @@ function missingProvider(): boolean {
 }
 
 /**
- * 用户主动发起一轮（手打的 `send`，以及「照做」之后的自动续轮）。
- * 引用与附件都是**调用方在那一刻的快照**：发出去之后用户再删，不改已发出的请求；
- * 续轮沿用产生那批动作的那一轮的引用快照（`usedChips` 存在助手占位上）。
- */
-async function runTurn(
-  text: string,
-  usedChips: CardChoice[],
-  usedFiles: MountedFile[],
-  origin: 'user' | 'auto' = 'user',
-): Promise<void> {
-  if (!text || busy.value) return
-  // 用户又发了话：上一轮的「停止」不再作数（F4c-1 的工具循环读这个标志）
-  run.clearAbort()
-  // 新的**一轮**：工具清单与路由表重新算（用户可能刚在设置里允许了一个服务）——
-  // 生命周期见 `turnTools` 的注释。这里清、`prepareTurnTools` 里算，一线到底。
-  endTurnTools()
-  await streamTurn(text, usedChips, usedFiles, 1, origin)
-}
-
-/**
  * 这一轮要下发给模型的工具清单（J1 执行半）：本地白名单在前（保序），已确认服务的
  * MCP 工具随后（逐条过闸门的活全在 `mergeToolLists` 里）。
  *
@@ -614,338 +581,9 @@ function skippedNote(lines: readonly string[]): string {
   return lines.length > 3 ? `${head}；等 ${lines.length} 条` : head
 }
 
-/** 一轮对话收尾：清掉这一轮的清单缓存（下一轮由 `runTurn` 重新算，见 `turnTools`） */
+/** 一轮收尾：清掉工具路由索引（与 `agentTurn` 里的清单缓存同生命周期） */
 function endTurnTools(): void {
-  turnTools = null
   turnIndex = new Map()
-}
-
-/**
- * 一轮流式请求本身 —— **不查 `busy`**。
- *
- * 为什么和 `runTurn` 分成两个：`done{reason:'tool'}` 之后，「执行工具 → 回灌 → 续跑」
- * 整个过程要一直占着 `busy`（停止按钮得在、输入框得锁），而续跑又不能再过一遍
- * `busy` 闸门 —— 那道闸门拦的是"用户又发了一条"，不是"循环自己往下走"。
- *
- * `round` 由前端交上去（Rust 只把它回显成 `round` 事件），循环的计数权在这一侧。
- */
-async function streamTurn(
-  text: string,
-  usedChips: CardChoice[],
-  usedFiles: MountedFile[],
-  round: number,
-  origin: 'user' | 'auto' = 'user',
-): Promise<void> {
-  if (missingProvider()) return
-  // C3：**只有用户真正发话的第一轮**才建 / 复用任务（续跑轮与「照做」的自动续轮都不建 ——
-  // 自动续轮的 text 是机器拼的工具结果，建任务会把机器文本当「你那条消息」）。
-  // 放在 provider 闸门之后：没有可用模型服务时这一轮根本没发生，不能留一条「运行中」。
-  if (round === 1 && origin === 'user') beginTask(text)
-  /** 本轮的 task id：`done` 可能先于 `ai_chat` 响应到达，那时全局 id 已被结算清空 */
-  const turnTaskId = currentTaskId
-  /**
-   * F-16：这一轮的**运行坐标**。自动续轮没有 `currentTaskId`（结算后清空），
-   * 但仍属于同一任务的那一次运行 —— 用会话反查任务，把 `startedAt` 固化在 turn 上。
-   * 之后用户再发消息（reopen 追加新 run）时，旧提议的采纳/写回仍落回这一次。
-   */
-  const turnTask =
-    (turnTaskId ? tasks?.tasks.value.find((t) => t.id === turnTaskId) : undefined) ??
-    (streamConv.value && tasks ? tasks.findByConversation(streamConv.value) : undefined)
-  const turnRunStartedAt = turnTask?.runs[turnTask.runs.length - 1]?.startedAt
-  turns.value = [
-    ...turns.value,
-    { role: 'user', content: text, status: 'done', error: null },
-    {
-      role: 'assistant',
-      content: '',
-      status: 'streaming',
-      error: null,
-      usedChips,
-      taskId: turnTaskId ?? turnTask?.id ?? null,
-      ...(turnRunStartedAt !== undefined ? { runStartedAt: turnRunStartedAt } : {}),
-    },
-  ]
-  busy.value = true
-  const token = bumpToken()
-  const idx = turns.value.length - 1
-  scrollDown()
-
-  /**
-   * 流的分发口。**这里只做分发，不做归并**：
-   * 气泡状态交给 `applyEvent`、时间线状态交给 `applyToolEvent`（两个纯函数，各有单测），
-   * 组件这层只剩"哪一帧归哪一半"。
-   *
-   * 收尾**只认 `done`**（契约 §2.2 的不变量）：`error` 只是"这条通道破了"，
-   * 它后面一定还跟着 `done{reason:'error'}` —— 在那儿收尾，停止按钮与忙碌态才不会漏清。
-   *
-   * C11.2：Channel / 归一 / token 过滤已经交给 `agentStream.run`；这里收到的是
-   * **一帧归一后的全部事件**（旧形状一帧可能拆成 error / text / done 多条）。
-   */
-  const onStreamEvents = (events: AiEvent[]): void => {
-    for (const ev of events) {
-      const cur = turns.value[idx]
-      if (ev.t === 'toolStart' || ev.t === 'toolEnd' || ev.t === 'round') {
-        turns.value[idx] = { ...cur, tools: applyToolEvent(cur.tools, ev) }
-        continue
-      }
-      turns.value[idx] = applyEvent(cur, ev)
-      if (ev.t !== 'done') continue
-      const t = turns.value[idx]
-      if (ev.reason === 'tool' && t.status !== 'error') {
-        // 流结束了，活没干完：工具还在排队（契约 §2.2 的 `done{tool}`）。
-        // **这里既不结 running 行、也不清 busy** —— `settleToolSteps` 结的是"没人会去执行"
-        // 的那种情况，而这一轮恰恰有人执行（`runToolPhase` 接棒）。
-        attachActions(idx)
-        streamConv.value = null
-        stoppable.value = true
-        void runToolPhase(idx, usedChips, round, token, turnTaskId)
-        scrollDown()
-        continue
-      }
-      // 顺序不能反：`settleToolSteps` 那一行是**整轮 spread**，先结行再解析；
-      // 反了就会拿着解析前的 `t` 覆盖回去，把刚解出来的动作行静默吃掉。
-      turns.value[idx] = { ...t, tools: settleToolSteps(t.tools) }
-      if (t.status !== 'error') attachActions(idx)
-      // C3：一轮走完 —— 任务按显式事件结算（模型输出改不了状态）
-      // C10：流级失败（401/429/断网等 done{reason:'error'}）也要暂停队列，不能连续烧
-      const failed = t.status === 'error' || ev.reason === 'error'
-      settleCurrentTask(failed ? 'failed' : 'done')
-      busy.value = false
-      streamConv.value = null
-      stoppable.value = false
-      // 这一轮到此为止：清掉本轮的工具清单缓存（下一轮由 `runTurn` 重算）
-      endTurnTools()
-      void sessions.refresh()
-      // C10：只有正常结束才自动跑下一条；真实失败暂停，用户处理后再继续。
-      // `aborted` = 用户停止：stop() 已 pause；取消产生的 error+done 不能再覆盖用户刚点的继续。
-      if (failed && !run.aborted) taskQueue?.pause()
-      else void dispatchQueuedTask()
-    }
-    scrollDown()
-  }
-
-  try {
-    const messages = buildMessages(turns.value, usedChips, excerptOf, memory.entries.value)
-    const supportsTools = providers.value.find((x) => x.id === providerId.value)?.supportsTools ?? false
-    /**
-     * 清单合并（J1 执行半）：**一轮只算一次**，续跑轮复用同一份（见 `turnTools` 的注释）。
-     * 不满足条件时 `turnTools` 保持 null，下面那个三元就落回 `toolSpecs()` —— 与这笔之前逐字一致。
-     */
-    if (supportsTools && !turnTools) {
-      turnTools = await prepareTurnTools()
-      // 等待期间世界可能已经变了（新对话 / 切会话 / 组件卸载）：这一趟请求作废，别再发出去
-      if (!run.isCurrent(token)) return
-    }
-    const r = await agentStream.run(
-      {
-        providerId: providerId.value,
-        conversationId: conversationId.value,
-        messages,
-        thinking: thinking.value,
-        attachments: usedFiles.map((f) => ({ name: f.name, content: f.content })),
-        // F4c-1：工具清单由前端从动作白名单生成（`toolSpecs`），与 `@@act` 文字约定同一份口径。
-        // 契约 §2.3（P1b）：仅在 provider 的 supportsTools 为真时附带 —— 键整条不出现 = 退回 @@act 文字约定
-        // （`request::chat_body` 也把空清单当没传，两处口径一致）。
-        // J1 起这张表多了已确认服务的 MCP 工具（`mergeToolLists` 合出来的那一张）。
-        ...(supportsTools ? { tools: turnTools ?? toolSpecs() } : {}),
-        round,
-      },
-      token,
-      run,
-      onStreamEvents,
-    )
-    if (!run.isCurrent(token)) {
-      // 迟到响应只跳过 UI 回写，但任务账本仍要挂上这次会话（C3 的「查看会话」）
-      attachTaskConversation(turnTaskId, r.conversationId)
-      return
-    }
-    conversationId.value = r.conversationId
-    // C3：把这次会话挂到任务的那次运行上（任务页的「查看会话」靠这条链接）
-    attachTaskConversation(turnTaskId, r.conversationId)
-    if (!r.streamEnded) {
-      streamConv.value = r.conversationId
-      stoppable.value = true
-    }
-  } catch (err) {
-    if (!run.isCurrent(token)) return
-    turns.value[idx] = { ...turns.value[idx], status: 'error', error: String(err) }
-    // C3：发都没发出去 / 通道炸了 —— 任务记失败
-    settleCurrentTask('failed')
-    busy.value = false
-    streamConv.value = null
-    stoppable.value = false
-    // 发都没发出去（多半是 gather / invoke 失败）：这一轮结束，清单缓存跟着清
-    endTurnTools()
-    // C10：失败不自动重试、也不自动跑下一条 —— 队列暂停，用户处理后再继续
-    taskQueue?.pause()
-  }
-}
-
-/**
- * 工具执行阶段（F4c-1 的闭环）。
- *
- * 顺序执行所有还在 `running` 的步骤 —— 一期**不并行**：每条动作都会写用户数据，
- * 并行会让"哪一步先落盘"变成竞态，而时间线上根本看不出来。
- *
- * 四条不变量（契约之外的补充，都落在这里）：
- * 1. **同一 `id` 只执行一次**：`toolStart` 可能因重连/重放来两次，执行前查集合。
- * 2. **失败不终止循环**：失败结果照常回灌，让模型自己决定下一步（它可能换个做法）。
- * 3. **停止立即生效**：每一步之前都查 `aborted` 与 token。已经写下去的不回滚（卡片改动
- *    走撤销栈；记忆 / 资料 / 技能的新增本就不可撤销），但绝不再往下走一步。
- * 4. **收尾只有一条路**：要么续跑（`streamTurn`），要么清掉 `busy` 并说明为什么停 ——
- *    不许出现"界面在转、实际没人干活"。
- */
-async function runToolPhase(
-  idx: number,
-  usedChips: CardChoice[],
-  round: number,
-  token: number,
-  turnTaskId: string | null,
-): Promise<void> {
-  const steps = (turns.value[idx]?.tools?.steps ?? []).filter((s) => s.step === 'running')
-  const results: ToolResult[] = []
-  const executed = new Set<string>()
-  // F-18：产物来源的运行坐标要在 await 之前固化（回来时 turns 可能已被整份换掉）
-  const runStartedAt = turns.value[idx]?.runStartedAt
-  for (const s of steps) {
-    if (!run.isCurrent(token) || run.aborted) break
-    if (executed.has(s.id)) continue
-    executed.add(s.id)
-    /**
-     * C2 / C2.2 审批闸门（2026-11-30 / 12-01）：**写与外部逐次确认**。
-     * 判定与执行都在 `toolExec`：`runStep(step, ask)` 自己按注册表判断要不要点头，
-     * 需要时**必定**先 `await ask`（拒绝 / 撤回一律不执行）。这里只负责「怎么问」：
-     * 落 pending、等用户按钮、批准后回 running。**不能跳过问的环节** —— 执行器不给那条路。
-     *
-     * 只读工具（`context.read`）照旧自动执行 —— 用户不该为看一眼点五次。
-     * 拒绝**不终止**这一批：拒绝结果照常回灌（与工具失败同一条通道），模型可以换个做法。
-     * 这与 `@@act` 批量「首败即停」是两种语义，别混；
-     * `@@act` 那条路（`runActs`）不经这里：用户点过「照做」= 整批批准，不二次弹确认。
-     */
-    let askedAborted = false
-    let askWaitMs = 0
-    /** C4.1：这一步实际走了哪条审批结果 —— 没被问过 = 只读自动；问过 = 允许 / 拒绝 */
-    let askDecision: TraceDecision = 'auto'
-    const ask = async (): Promise<boolean> => {
-      setToolStepState(idx, s.id, 'pending')
-      const waitFrom = Date.now()
-      const ok = await waitApproval(s.id)
-      askWaitMs += Date.now() - waitFrom
-      // 等答案期间被顶掉 / 按了停止：既不执行，也不补 ToolEnd（收尾统一由 stop 路径结算）
-      if (!run.isCurrent(token) || run.aborted) {
-        askedAborted = true
-        return false
-      }
-      askDecision = ok ? 'allowed' : 'denied'
-      if (ok) setToolStepState(idx, s.id, 'running')
-      return ok
-    }
-    const runFrom = Date.now()
-    const r = await executeToolStep(s, ask)
-    // C4：纯执行耗时（扣除等用户确认的时间）；结果正文不复制，只记审计轨迹
-    const elapsedMs = toolElapsedMs(runFrom, Date.now(), askWaitMs)
-    /**
-     * C4（reviewer I-2c）：**这一条已经真的执行了** —— 即使随后发现这一轮被顶掉，
-     * 审计也必须落账（否则副作用在、轨迹却没了）。等待审批期间被顶掉的（未执行）
-     * 不记。归因优先用本轮 task id，`done` 先于会话 id 回来的时序也不丢。
-     */
-    if (!askedAborted) {
-      const convId = streamConv.value ?? sessions.activeId.value
-      // C4.1：来源 / 风险 / 审批策略 / 实际审批结果一起入账（旧档四字段照旧可读）
-      const entry = toolEntryOf(s.name)
-      const trace: ToolTrace = {
-        name: s.name,
-        argsHint: toolArgsHint(s.args) ?? '',
-        ok: r.ok,
-        ms: elapsedMs,
-        source: entry?.source ?? MCP_TOOL_META.source,
-        risk: entry?.risk ?? MCP_TOOL_META.risk,
-        approval: entry?.approval ?? MCP_TOOL_META.approval,
-        decision: askDecision,
-        ...(r.ok || !r.error ? {} : { error: redactTraceError(r.error) }),
-      }
-      if (turnTaskId) tasks?.recordToolForTask(turnTaskId, trace)
-      else if (convId) tasks?.recordTool(convId, trace)
-      // C7：原生工具写成功时同样落产物
-      const artifact = r.ok && r.action ? artifactOf(r.action) : null
-      if (artifact && tasks) {
-        const meta = {
-          via: 'tool' as const,
-          tool: s.name,
-          ...(runStartedAt !== undefined ? { runStartedAt } : {}),
-        }
-        if (turnTaskId) tasks.recordArtifact(turnTaskId, artifact, meta)
-        else if (convId) {
-          const found = tasks.findByConversation(convId)
-          if (found) tasks.recordArtifact(found.id, artifact, meta)
-        }
-      }
-    }
-    if (!run.isCurrent(token)) break
-    if (askedAborted) break
-    /**
-     * `executeToolStep` 现在会 `await`（MCP 调用是一次真 IPC，可能几秒）—— **回来之后
-     * 世界可能已经变了**，两种变化要分开处理，混成一条判据会各自错一半：
-     *
-     * ① **这一轮被顶掉了**（`token` 前移：新对话 / 切会话 / 卸载）：`turns` 已被整份换掉，
-     *    还按 `idx` 写回去就是写进别人的对话里（`turns.value[idx]` 甚至可能是 undefined，
-     *    spread 出一行没有 role 的幽灵气泡）。所以结果**丢弃**，一步都不再走。
-     * ② **用户按了停止**（`token` 没变、`aborted` 为真）：这一步**已经跑完了**，
-     *    副作用就在那儿（写进去的账、发出去的命令都收不回）。此时不记这一行，用户会看到
-     *    「这一步没拿到结果」—— 那是假的。所以如实记下来，然后立刻停手：
-     *    不再执行下一步、也不再回灌续跑（下面的 `if (run.aborted)` 收尾）。
-     */
-    if (!run.isCurrent(token)) break
-    results.push(r)
-    // 回写时间线：这一步的结论。仍走 `applyToolEvent`，不另造一条写状态的路
-    const cur = turns.value[idx]
-    turns.value[idx] = {
-      ...cur,
-      tools: applyToolEvent(cur.tools, { t: 'toolEnd', id: r.id, ok: r.ok, result: r.result, error: r.error }),
-    }
-    if (run.aborted) break
-  }
-
-  // 被新对话顶掉：那一轮已经收过尾，这里什么都不许动
-  if (!run.isCurrent(token)) return
-  if (run.aborted) {
-    finishToolPhase(idx)
-    return
-  }
-  if (!results.length) {
-    // `done{tool}` 却一条可跑的都没有 —— 这种事只会发生在 Rust 侧已经逐条拒收之后
-    // （工具名不在这次提供的清单里，`ToolEnd{ok:false}` 已经到过了）。那些行在时间线上
-    // 就是明摆着的失败，再补一句 notice 只是噪音；**关键是别空转**（不再发请求）。
-    // C3.1：这一轮没有任何可执行步骤 ⇒ 任务记失败（不能留在「运行中」）。
-    finishToolPhase(idx, 'failed')
-    return
-  }
-  if (round >= MAX_TOOL_ROUNDS) {
-    // 用尽：把话说明白，**不再发请求** —— 放开就是模型自己跟自己聊，
-    // 把上下文和账单一起撑爆（这也是单源里那个 4 的来由）
-    notice.value = `工具已经连续用了 ${round} 轮，到上限了（最多 ${MAX_TOOL_ROUNDS} 轮）—— 先停在这儿，做过的都留着了`
-    // C3.1：轮次用尽 = 这次委托没走到收尾答复 ⇒ 任务记失败
-    finishToolPhase(idx, 'failed')
-    return
-  }
-  await streamTurn(toolResultText(results.map(toolResultLine)), usedChips, [], round + 1)
-}
-
-/** 工具阶段的收尾（三条"不再续跑"的路共用）：结掉剩余 running 行、清 busy、刷历史 */
-function finishToolPhase(idx: number, status: 'failed' | null = null): void {
-  // C3.1（reviewer C-1）：工具阶段的两条**正常终止**路径（无可执行步骤 / 轮次用尽）
-  // 也必须结算任务 —— 否则任务永远停在「运行中」。aborted 那条已在 `stop()` 里记过
-  // 「已停止」，这里传 null 不重复结算（settleTask 本身也幂等）。
-  if (status) settleCurrentTask(status)
-  turns.value[idx] = { ...turns.value[idx], tools: settleToolSteps(turns.value[idx].tools) }
-  busy.value = false
-  streamConv.value = null
-  stoppable.value = false
-  // 这一轮到此为止（三条收尾路径都不续跑）：清掉本轮的工具清单缓存
-  endTurnTools()
-  void sessions.refresh()
-  // C10：失败 / 停止都不自动跑下一条；只有正常结束才交回 dispatch（见 done 分支）
-  if (status || run.aborted) taskQueue?.pause()
 }
 
 /**
