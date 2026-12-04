@@ -137,7 +137,7 @@ fn load_doc(app: &AppHandle) -> Result<pure::McpDoc, String> {
     Ok(pure::parse_doc(raw.as_deref().unwrap_or("")))
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolOut {
     pub server_id: String,
@@ -147,7 +147,7 @@ pub struct ToolOut {
     pub input_schema: Value,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolsOut {
     pub tools: Vec<ToolOut>,
@@ -155,7 +155,7 @@ pub struct ToolsOut {
     pub notice: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CallOut {
     pub text: String,

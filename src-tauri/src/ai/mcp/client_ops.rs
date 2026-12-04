@@ -6,10 +6,11 @@
 
 use serde_json::Value;
 
-use super::allow::POLICY_PREFIX;
-use super::limits::{args_too_long, name_too_long};
-use super::pure;
-use super::views::{parse_call_tool_result, parse_tools_list};
+use crate::ai::mcp::allow::POLICY_PREFIX;
+use crate::ai::mcp::limits::{args_too_long, name_too_long};
+use crate::ai::mcp::pure;
+use crate::ai::mcp::views::{parse_call_tool_result, parse_tools_list};
+
 use super::{gate, session_for, shape_call, CallOut, McpState, ToolOut, ToolsOut};
 
 /// 列一个服务的工具清单，**成功才替换 allowlist**（复审 I1：一次瞬时失败不该让已确认的
