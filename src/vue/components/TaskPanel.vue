@@ -48,20 +48,19 @@ function toggleRuns(id: string): void {
   openRuns.value = openRuns.value === id ? null : id
 }
 
-/** F-18：一条产物的来源人话（通道 · 工具 · 第 N 次运行；缺哪项就不说哪项） */
+/** F-18：一条产物的来源人话（通道 · 工具 · 运行时间；缺哪项就不说哪项） */
 function artifactSource(a: TaskArtifact): string {
   const via = a.via === 'tool' ? '原生工具' : a.via === 'act' ? '批处理' : ''
   return [via, a.tool].filter(Boolean).join(' · ')
 }
 
-function artifactRun(t: Task, a: TaskArtifact): string {
-  if (a.runStartedAt === undefined) return ''
-  const i = t.runs.findIndex((r) => r.startedAt === a.runStartedAt)
-  return i >= 0 ? `第 ${i + 1} 次运行` : ''
+function artifactRun(a: TaskArtifact): string {
+  // 不报「第 N 次」：TASK_RUNS_MAX 会把旧 run 挤出，索引会说谎。只报那次运行的相对时间。
+  return a.runStartedAt === undefined ? '' : `${when(a.runStartedAt)}运行`
 }
 
-function artifactMeta(t: Task, a: TaskArtifact): string {
-  return [artifactSource(a), artifactRun(t, a)].filter(Boolean).join(' · ')
+function artifactMeta(a: TaskArtifact): string {
+  return [artifactSource(a), artifactRun(a)].filter(Boolean).join(' · ')
 }
 
 function when(at: number): string {
@@ -254,10 +253,10 @@ async function resume(t: Task): Promise<void> {
             <li v-for="a in t.artifacts" :key="a.id" :data-artifact-kind="a.kind">
               {{ a.label }}
               <span
-                v-if="artifactMeta(t, a)"
+                v-if="artifactMeta(a)"
                 class="tp-artifact-src"
                 :data-artifact-via="a.via ?? ''"
-                >{{ artifactMeta(t, a) }}</span
+                >{{ artifactMeta(a) }}</span
               >
             </li>
           </ul>

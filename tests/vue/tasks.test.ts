@@ -863,7 +863,14 @@ describe('C7：任务产物账本（artifacts）', () => {
               tool: 42,
               runStartedAt: 'nope',
             },
-            { kind: 'skill.add', label: '技能：z', at: 4, via: 'act', tool: ' 换\n行 ', runStartedAt: -1 },
+            {
+              kind: 'skill.add',
+              label: '技能：z',
+              at: 4,
+              via: 'act',
+              tool: ' 换\n行\u202e\u200b ',
+              runStartedAt: -1,
+            },
             {
               kind: 'addCard',
               label: '摆卡：todo',

@@ -372,9 +372,9 @@ function clipArtifact(s: string, max: number): string {
   return chars.length <= max ? chars.join('') : chars.slice(0, max).join('')
 }
 
-/** 产物标签的一行归一：换行 / 制表折成空格，中文冒号两侧不收多余空白 */
+/** 产物标签的一行归一：折空白 + 去控制 / bidi / 零宽；中文冒号两侧不收多余空白 */
 function artifactOneLine(s: string): string {
-  return s.replace(/\s+/g, ' ').replace(/\s*：\s*/g, '：').trim()
+  return resumeOneLine(s.replace(/\s*：\s*/g, '：'))
 }
 
 /** 读档 / 写盘共用的产物清洗：坏条目丢弃、上限、id 按顺序生成 */

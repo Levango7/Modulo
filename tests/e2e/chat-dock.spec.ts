@@ -518,13 +518,31 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(led, '续轮不建第二条任务').toHaveLength(1)
     expect(led[0]!.status).toBe('done')
     // C7.1：原生 tool-calling 成功写入也要在任务页留下产物
+    // F-18：先抽查账本里的来源字段（通道 / 工具 / 运行坐标），再看界面
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as {
+          tasks?: {
+            artifacts?: { label?: string; via?: string; tool?: string; runStartedAt?: number }[]
+          }[]
+        }
+        const a = doc.tasks?.[0]?.artifacts?.find((x) => x.label === '待办：买牛奶') as
+          | { via?: string; tool?: string; runStartedAt?: number }
+          | undefined
+        return a?.via === 'tool' && a.tool === 'todo_add' && typeof a.runStartedAt === 'number'
+      },
+      { timeout: 15000 },
+    )
     await gotoTasks(page)
     await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
     const nativeArtifactText = await text(page, '[data-task-artifacts]')
     expect(nativeArtifactText).toContain('待办：买牛奶')
-    // F-18：来源显示执行通道 + 工具（原生 tool-calling 路径）
+    // F-18：来源显示执行通道 + 工具 + 运行时间（原生 tool-calling 路径）
     expect(nativeArtifactText).toContain('原生工具')
     expect(nativeArtifactText).toContain('todo_add')
+    expect(nativeArtifactText).toContain('运行')
+    expect(nativeArtifactText).not.toContain('第 1 次')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -744,8 +762,20 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     await page.waitForFunction(
       () => {
         const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
-        const doc = JSON.parse(raw) as { tasks?: { artifacts?: { label?: string }[] }[] }
-        return doc.tasks?.[0]?.artifacts?.some((a) => a.label === '待办：买牛奶') === true
+        const doc = JSON.parse(raw) as {
+          tasks?: {
+            artifacts?: { label?: string; via?: string; tool?: string; runStartedAt?: number }[]
+          }[]
+        }
+        const a = doc.tasks?.[0]?.artifacts?.find((x) => x.label === '待办：买牛奶') as
+          | { via?: string; tool?: string; runStartedAt?: number }
+          | undefined
+        return (
+          a?.via === 'act' &&
+          a.tool === 'todo_add' &&
+          typeof a.runStartedAt === 'number' &&
+          a.runStartedAt > 0
+        )
       },
       { timeout: 15000 },
     )
@@ -753,10 +783,11 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
     const artifactText = await text(page, '[data-task-artifacts]')
     expect(artifactText).toContain('待办：买牛奶')
-    // F-18：来源显示执行通道 + 工具 + 运行坐标（@@act 照做路径）
+    // F-18：来源显示执行通道 + 工具 + 运行时间（@@act 照做路径；不报会因截断说谎的绝对序号）
     expect(artifactText).toContain('批处理')
     expect(artifactText).toContain('todo_add')
-    expect(artifactText).toContain('第 1 次运行')
+    expect(artifactText).toContain('运行')
+    expect(artifactText).not.toContain('第 1 次')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 
