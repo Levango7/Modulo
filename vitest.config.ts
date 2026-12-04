@@ -92,6 +92,10 @@ const GATED_VUE_MODULES = [
   // C11.1 执行控制原语（2026-12-04）：token / 审批等待者 / 停止标志的共享闸门 ——
   // bump 顺序与「同一 id 只 resolve 一次」都是可断言语义，锁 100。
   'src/vue/agentRun.ts',
+  // 一轮 ai_chat 的传输层（C11.2）：Channel / 归一 / token 过滤 / done 记账。
+  // 它不碰业务判定，但「token 作废后还回调」「done 没收全」都会直接写错别人的对话 ——
+  // 默认依赖与注入依赖两条路都锁满。
+  'src/vue/agentStream.ts',
   // 模块库搜索（F-09，2026-10-26）：判定层单独成文件就是为了能被断言 —— 本仓**没有组件测试
   // 设施**（无 @vue/test-utils / jsdom），判定留在组件里就只剩 E2E 一层兜底。
   'src/vue/moduleFilter.ts',
@@ -292,6 +296,9 @@ export default defineConfig({
         'src/vue/useTasks.ts': { branches: 100 },
         // C11.1 执行控制原语：重复 id / 无命中 / bump flush / 停止标志两侧全有用例，锁 100。
         'src/vue/agentRun.ts': { branches: 100 },
+        // C11.2 传输层：默认/注入两条依赖、token 有效/作废、tools 带/不带、旧帧拆批全有用例，
+        // 单独跑实测分支 100，锁满。
+        'src/vue/agentStream.ts': { branches: 100 },
         'src/vue/outsideClick.ts': { branches: 100 },
         // 模块库搜索（F-09，2026-10-26）：6/6 分支全满 —— 两个 `??`（缺 blurb / 缺 group 的模块，
         // 用例里刻意留了一个两样都没有的「便签」）+ 空查询早退的两侧。锁 100 的语义同 openUI：

@@ -31,6 +31,17 @@
   init 一次；列清单失败保留旧清单）；前端（策略拒绝透传 + 缓存失效重列）。
   **零新增 IPC / 命令签名 / 配置 schema / 前端 API**。
 
+### C11.2：ai_chat 传输层（2026-12-04）
+
+- 新增 `src/vue/agentStream.ts`：一轮请求的 Channel / 帧归一 / token 过滤 / `done` 记账
+  收进 `createAgentStream()`；ChatDock 只保留事件分发与业务判定。
+- token 作废后的迟到帧一律不回调；`emit` 收到的是**一帧归一后的全部事件**（旧形状一帧会
+  拆成 `error` + `done`），`streamEnded` 由传输层返回。
+- 依赖可注入（Channel / invoke），默认路径才碰 Tauri；`tools` 只在实际出现时透传。
+- **不做**：`streamTurn` / `runToolPhase` / 任务结算 / 动作执行搬移、App 级宿主、并行 lane。
+- **判据**：`agentStream` 单测 5 条（默认/注入依赖、旧帧拆批、token 过滤、tools 两种请求、
+  IPC 失败）；分支覆盖 100%，进受测层与逐文件棘轮。
+
 ### C11.1：agent 执行控制原语（2026-12-04）
 
 - 从 ChatDock 抽出 `createAgentRunControl()`：`busy` / `stoppable` / `streamConv` / `notice`
