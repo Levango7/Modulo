@@ -2969,9 +2969,9 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
   }, 90_000)
 
   /**
-   * C11.4a：只读旁路 —— 独立于主对话/任务账本，切页卸载 ChatDock 后仍活。
+   * C11.4b：只读旁路 —— 只带 context_read 一张工具；不写任务账本，切页卸载 ChatDock 后仍活。
    */
-  it('C11.4a 只读旁路：不带 tools、不建任务；切页回来结果还在', async () => {
+  it('C11.4b 只读旁路：只带 context_read、不建任务；切页回来结果还在', async () => {
     const errs: string[] = []
     const page = await open({ ai: true, reply: '旁路答案' }, errs)
     await expand(page)
@@ -2979,13 +2979,13 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     await click(page, '[data-chat-lane]')
     await page.waitForSelector('[data-agent-lane][data-status="done"]', { timeout: 15000 })
     expect(await text(page, '[data-agent-lane]')).toContain('旁路答案')
-    // 只读旁路不写任务账本；请求也不带 tools
+    // 只读旁路不写任务账本；请求只带 context_read
     expect(await taskLedger(page)).toEqual([])
     expect(
       await page.evaluate(
         () => (window as unknown as { __STUB_AI_LAST_TOOLS__?: unknown }).__STUB_AI_LAST_TOOLS__ ?? null,
       ),
-    ).toBeNull()
+    ).toEqual(['context_read'])
 
     await gotoTasks(page)
     await click(page, '[data-page="chat"]')

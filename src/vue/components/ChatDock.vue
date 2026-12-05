@@ -41,7 +41,6 @@ import {
   excerptFor,
   filesSummary,
   filterChoices,
-  fullContentFor,
   mentionQuery,
   permNote,
   redactTraceError,
@@ -56,16 +55,12 @@ import {
   type ToolResult,
   type ToolStep,
 } from '../aiChat'
-import { docChoices, docExcerpt, excerptWithDocs } from '../knowledge'
-import { skillChoices, excerptWithSkills, skillExcerpt } from '../skills'
+import { docChoices, excerptWithDocs } from '../knowledge'
+import { skillChoices, excerptWithSkills } from '../skills'
 import type { KnowledgeApi } from '../useKnowledge'
 import type { MemoryApi } from '../useMemory'
 import type { SkillsApi } from '../useSkills'
 import {
-  ACTION_READ_FULL_MAX,
-  ACTION_READ_MAX,
-  ACTION_SEARCH_MAX,
-  ACTION_SEARCH_RADIUS,
   actionLabel,
   actionResultLines,
   actionResultText,
@@ -103,6 +98,7 @@ import {
 } from '../plan'
 import type { TaskQueueApi } from '../useTaskQueue'
 import type { AgentRuntimeApi } from '../agentRuntime'
+import type { ContextReaderApi } from '../contextRead'
 import AgentLanePanel from './AgentLanePanel.vue'
 import { queueGate, TASK_QUEUE_MAX } from '../taskQueue'
 import { createAgentRunControl } from '../agentRun'
@@ -182,6 +178,8 @@ const tasks = inject<TasksApi | null>('tasks', null)
 const taskQueue = inject<TaskQueueApi | null>('taskQueue', null)
 /** C11.4a：App 级只读旁路宿主（切页卸载本组件后 lane 仍活） */
 const agentRuntime = inject<AgentRuntimeApi | null>('agentRuntime', null)
+/** C11.4b：只读上下文读取器（App 级；与只读旁路共用） */
+const contextReader = inject<ContextReaderApi>('contextReader')!
 /** C10：设置/模板/命令面板/引导等全屏遮罩打开时暂停队列（chat 坞不会卸载） */
 const overlayOpen = inject<Ref<boolean> | null>('overlayOpen', null)
 watch(
@@ -758,129 +756,6 @@ const instanceLabelOf = (id: string): string => {
   return title ? `${title}（${id}）` : id
 }
 
-/** 找卡片段：关键词前后各留 `ACTION_SEARCH_RADIUS` 字，超出两端画省略号 */
-function snippetAround(text: string, at: number, len: number): string {
-  const from = Math.max(0, at - ACTION_SEARCH_RADIUS)
-  const to = Math.min(text.length, at + len + ACTION_SEARCH_RADIUS)
-  return `${from > 0 ? '…' : ''}${text.slice(from, to).replace(/\s+/g, ' ').trim()}${to < text.length ? '…' : ''}`
-}
-
-/** 一条可搜的东西（v1.7）：来源前缀 + 名字 + 全文 */
-interface Searchable {
-  /** 展示名（资料名 / 技能名 / 卡名） */
-  label: string
-  /** 来源前缀：「资料」/「技能」；卡片留空（卡名本身已经说明了） */
-  source: string
-  /** 全文 —— 匹配用 */
-  text: string
-}
-
-/**
- * 按内容找东西（v1.6 找卡 → v1.7 找我的东西）：**卡片 / 资料 / 技能**三类一起搜，
- * 多个词**全部命中**才算（AND，大小写不敏感）；每条给「来源 + 名字 + 关键词前后一小段」。
- * 最多 `ACTION_SEARCH_MAX` 条，超了明说还有几条没列 —— 找东西是为了定位，不是读完。
- * **只读**：与读类其他分支一样不写任何东西。
- */
-function searchMine(query: string): string[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  const cards = cardChoices(store.doc.value.items, (m) => E.findModule(store.reg, m)?.title ?? m)
-  const all: Searchable[] = [
-    ...knowledge.docs.value.map((d) => ({ label: d.name, source: '资料', text: d.text })),
-    ...skills.skills.value.map((s) => ({ label: s.name, source: '技能', text: s.text })),
-    ...cards.map((c) => ({ label: c.label, source: '', text: fullContentFor(c, cardDataApi.state) })),
-  ]
-  const hits: string[] = []
-  for (const it of all) {
-    const hay = it.text.toLowerCase()
-    const name = it.label.toLowerCase()
-    // 每个词都要出现（内容里或名字里，大小写不敏感）
-    if (!words.every((w) => hay.includes(w) || name.includes(w))) continue
-    // 片段锚点取最早出现的那个词（只在名字里对上时用说明句）
-    let at = -1
-    let len = 0
-    for (const w of words) {
-      const i = hay.indexOf(w)
-      if (i >= 0 && (at < 0 || i < at)) {
-        at = i
-        len = w.length
-      }
-    }
-    const snippet = at >= 0 ? snippetAround(it.text, at, len) : '（名字对得上，里面没有可读正文）'
-    hits.push(`${it.source ? `${it.source}「${it.label}」` : it.label}：「${snippet}」`)
-  }
-  const shown = hits.slice(0, ACTION_SEARCH_MAX)
-  if (hits.length > shown.length) shown.push(`（另有 ${hits.length - shown.length} 条也提到了，没列出来）`)
-  return shown
-}
-
-/**
- * 读类动作的执行体（第十六笔起；第十八笔起可带 instanceId 定点读第二实例；
- * 第十九笔起可带 moduleIds 一次读一组、full 读全卡不截断；第二十笔起可带 query 按内容找东西；
- * 第二十三笔起可带 docId / skillId 单读一份资料 / 一条技能）：
- * **只取不写**，走与 `@卡片` 同一套读路径。
- * query = 按内容找东西（卡片 / 资料 / 技能，多词全部命中才算）；无 query / moduleId /
- * instanceId / moduleIds / docId / skillId = 版面清单（卡 / 资料 / 技能三类，各带 id）；
- * 有 moduleIds = 一组卡（一条结果消息逐张列出）；有 instanceId = 那一张实例的摘录；
- * 有 moduleId 无 instanceId = 那张卡第一实例的摘录；有 docId / skillId = 那份资料 / 那条技能
- * （资料走 `docExcerpt` 同口径、技能走 `skillExcerpt` 全文）。默认走 `excerptFor`（单条封顶
- * `ACTION_READ_MAX`）；`full` 走 `fullContentFor` / `ACTION_READ_FULL_MAX`（超长注明全文字数）。
- * 版面上没有那张卡 / 那份资料 / 那条技能 ⇒ 抛（首败即停会把它写进结果）。
- */
-function readContext(a: {
-  moduleId?: string
-  instanceId?: string
-  moduleIds?: string[]
-  full?: boolean
-  query?: string
-  docId?: string
-  skillId?: string
-}): string {
-  const cards = cardChoices(store.doc.value.items, (m) => E.findModule(store.reg, m)?.title ?? m)
-  // v1.7 按内容找东西：三类来源一起搜，与「读某一张」互斥，回喂一条
-  if (a.query) return searchMine(a.query).join('\n') || `卡片、资料、技能里都没有写到「${a.query}」的`
-  // v1.8 单读资料 / 技能：与读卡互斥（纯层已拦），id 是资料 / 技能自己的 id
-  if (a.docId) {
-    const d = knowledge.docs.value.find((x) => x.id === a.docId)
-    if (!d) throw new Error(`版面上没有「${a.docId}」这份资料（可能刚被删了）`)
-    const text = docExcerpt(d, a.full ? ACTION_READ_FULL_MAX : ACTION_READ_MAX).trim()
-    return text || '这份资料里没有可读的文字内容'
-  }
-  if (a.skillId) {
-    const s = skills.skills.value.find((x) => x.id === a.skillId)
-    if (!s) throw new Error(`版面上没有「${a.skillId}」这条技能（可能刚被删了）`)
-    const text = skillExcerpt(s).trim()
-    if (!text) return '这条技能里没有可读的文字内容'
-    return text.length > ACTION_READ_FULL_MAX ? `${text.slice(0, ACTION_READ_FULL_MAX)}…（全文共 ${text.length} 字）` : text
-  }
-  if (!a.moduleId && !a.instanceId && !a.moduleIds) {
-    // v1.8 版面清单三类一起列：卡 / 资料 / 技能，各带 id（读资料用 docId、读技能用 skillId）
-    const lines: string[] = []
-    if (cards.length) lines.push(`卡：${cards.map((c) => `${c.label}（id ${c.id}）`).join('、')}`)
-    const docs = knowledge.docs.value
-    if (docs.length) lines.push(`资料：${docs.map((d) => `「${d.name}」（id ${d.id}）`).join('、')}`)
-    const sk = skills.skills.value
-    if (sk.length) lines.push(`技能：${sk.map((x) => `「${x.name}」（id ${x.id}）`).join('、')}`)
-    return lines.length ? lines.join('\n') : '版面上没有卡，也没有资料和技能'
-  }
-  const cap = a.full ? ACTION_READ_FULL_MAX : ACTION_READ_MAX
-  const readOne = (c: CardChoice): string => {
-    const text = (a.full ? fullContentFor(c, cardDataApi.state) : excerptFor(c, cardDataApi.state)).trim()
-    if (!text) return `${c.label}：这张卡里没有可读的文字内容`
-    return text.length > cap ? `${text.slice(0, cap)}…（全卡共 ${text.length} 字）` : text
-  }
-  if (a.moduleIds) {
-    return a.moduleIds
-      .map((id) => {
-        const c = cards.find((x) => x.module === id)
-        if (!c) throw new Error(`版面上没有「${titleOf(id) ?? id}」这张卡`)
-        return `${titleOf(id) ?? id}：${readOne(c)}`
-      })
-      .join('\n')
-  }
-  const c = a.instanceId ? cards.find((x) => x.id === a.instanceId) : cards.find((x) => x.module === a.moduleId)
-  if (!c) throw new Error(`版面上没有「${titleOf(a.moduleId ?? a.instanceId ?? '') ?? a.instanceId ?? a.moduleId}」这张卡`)
-  return readOne(c)
-}
 
 /** 流正常收尾时把动作行解析出来；剥掉动作行之后的正文才是给人看的（坏行也留着，界面要说） */
 function attachActions(i: number): void {
@@ -992,7 +867,7 @@ function writeAction(a: AiAction): string | undefined {
     const rejected = skills.add([{ name: a.name, text: a.text }])
     if (rejected.length) throw new Error(rejected.join('；'))
   } else if (a.type === 'context.read') {
-    return readContext(a)
+    return contextReader.read(a)
   } else if (a.type === 'task.current') {
     // A1 只读：**以当前会话为准**解析任务（`@@act` 的「照做」发生在流结束、任务已结算之后，
     // currentTaskId 已被清空；只信临时指针会对这类 provider 一直说「没有任务」）。

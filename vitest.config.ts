@@ -103,6 +103,9 @@ const GATED_VUE_MODULES = [
   // 单测覆盖启动校验、单 lane、停止/取消隔离与无 tools 请求；首版分支 81/94，按实测定地板。
   'src/vue/agentLane.ts',
   'src/vue/agentRuntime.ts',
+  // 只读上下文读取器（C11.4b）：从 ChatDock 抽出的 read/search 纯依赖注入面，
+  // 主对话 context.read 与只读旁路共用；首版分支 69%，按实测定地板。
+  'src/vue/contextRead.ts',
   // 模块库搜索（F-09，2026-10-26）：判定层单独成文件就是为了能被断言 —— 本仓**没有组件测试
   // 设施**（无 @vue/test-utils / jsdom），判定留在组件里就只剩 E2E 一层兜底。
   'src/vue/moduleFilter.ts',
@@ -312,6 +315,8 @@ export default defineConfig({
         // C11.4a 只读旁路：启动/终态/工具越界/停止取消与宿主校验均有用例，按实测定地板。
         'src/vue/agentLane.ts': { branches: 81 },
         'src/vue/agentRuntime.ts': { branches: 94 },
+        // C11.4b 上下文读取器：首版 6 条用例实测 69.23%，按实测定地板（只升不降）。
+        'src/vue/contextRead.ts': { branches: 69 },
         'src/vue/outsideClick.ts': { branches: 100 },
         // 模块库搜索（F-09，2026-10-26）：6/6 分支全满 —— 两个 `??`（缺 blurb / 缺 group 的模块，
         // 用例里刻意留了一个两样都没有的「便签」）+ 空查询早退的两侧。锁 100 的语义同 openUI：

@@ -11,9 +11,19 @@ import { ref, type Ref } from 'vue'
 import {
   applyEvent,
   CONTEXT_MAX,
+  toolResultLine,
   type ChatTurn,
   type OutgoingMsg,
+  type ToolResult,
 } from './aiChat'
+import type { ContextReadArgs } from './contextRead'
+
+/** 只读旁路允许的工具形状（与 ToolSpecLite 同形；只收一张，不 import 动作层） */
+export interface ReadToolSpec {
+  name: string
+  description: string
+  parameters: Record<string, unknown>
+}
 import { createAgentRunControl } from './agentRun'
 import { createAgentStream, type AgentStreamApi } from './agentStream'
 
@@ -34,6 +44,10 @@ export interface AgentLaneDeps {
   /** 测试注入；默认不取消（见 runtime 的 App 注入） */
   cancel?: (conversationId: string) => Promise<void>
   now?: () => number
+  /** C11.4b：唯一允许的只读工具；缺省 = 不向模型提供任何 tools */
+  readTool?: ReadToolSpec
+  /** C11.4b：只读工具执行体（App 注入；缺省时收到工具事件直接失败） */
+  readContext?: (a: ContextReadArgs) => string
 }
 
 export interface AgentLaneApi {
@@ -115,53 +129,153 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
     { role: 'system', content: laneSystemBlock(input.contextBlock) },
     { role: 'user', content: input.prompt },
   ]
+  /** C11.4b：唯一允许的只读工具最多 4 轮（与前台工具环独立的旁路闭环） */
+  const MAX_LANE_TOOL_ROUNDS = 4
+  let round = 1
+  let continuing = false
+  let pending: { id: string; name: string; args: unknown }[] = []
+  const seenTools = new Set<string>()
+  let resolveConv: ((id: string) => void) | null = null
+  const convReady = new Promise<string>((resolve) => {
+    resolveConv = resolve
+  })
 
-  void stream
-    .run(
-      {
-        providerId: input.providerId,
-        conversationId: null,
-        messages,
-        thinking: input.thinking,
-        attachments: [],
-        round: 1,
-      },
-      token,
-      control,
-      (events) => {
-        for (const ev of events) {
-          if (status.value !== 'running') return
-          // 只读旁路不提供 tools；收到工具事件说明上游越界，必须失败而不是执行。
-          if (ev.t === 'toolStart' || ev.t === 'toolEnd' || (ev.t === 'done' && ev.reason === 'tool')) {
-            control.abort()
-            control.bump()
-            finish('failed', '只读旁路不支持工具调用，这一轮已停止')
-            cancelRequested = true
-            void cancelRemote()
-            return
-          }
-          const idx = turns.value.length - 1
-          const cur = turns.value[idx]
-          turns.value[idx] = applyEvent(cur, ev)
-          if (ev.t === 'done') {
-            const t = turns.value[idx]
-            const failed = t.status === 'error' || ev.reason === 'error'
-            finish(failed ? 'failed' : 'done', failed ? t.error : null)
+  const failLane = (message: string): void => {
+    control.abort()
+    control.bump()
+    cancelRequested = true
+    finish('failed', message)
+    void cancelRemote()
+  }
+
+  async function continueWithTools(): Promise<void> {
+    if (continuing || status.value !== 'running') return
+    continuing = true
+    try {
+      if (!deps.readTool || !deps.readContext) {
+        failLane('只读旁路没有可用的上下文读取器')
+        return
+      }
+      if (!pending.length) {
+        failLane('只读旁路收到工具请求，但没有可执行的只读步骤')
+        return
+      }
+      const conv = conversationId.value ?? (await convReady)
+      if (status.value !== 'running') return
+      if (!conv) {
+        failLane('只读旁路没有拿到会话 id')
+        return
+      }
+      const batch = pending
+      pending = []
+      const results: ToolResult[] = batch.map((s) => {
+        if (s.name !== deps.readTool?.name) {
+          return {
+            id: s.id,
+            name: s.name,
+            ok: false,
+            result: null,
+            error: '只读旁路只允许 context_read',
+            truncated: false,
           }
         }
-      },
-    )
-    .then((r) => {
-      conversationId.value = r.conversationId
-      // stop / dispose / 工具越界发生在响应之前：现在拿到 id 了，补一次取消
-      if (cancelRequested && !cancelSent) void cancelRemote()
-    })
-    .catch((err: unknown) => {
-      if (!control.isCurrent(token) || status.value !== 'running') return
-      const idx = turns.value.length - 1
-      turns.value[idx] = { ...turns.value[idx], status: 'error', error: String(err) }
-      finish('failed', String(err))
-    })
+        try {
+          const out = deps.readContext?.(s.args as ContextReadArgs) ?? ''
+          return { id: s.id, name: s.name, ok: true, result: out, error: null, truncated: false }
+        } catch (err) {
+          return { id: s.id, name: s.name, ok: false, result: null, error: String(err), truncated: false }
+        }
+      })
+      if (results.some((r) => r.error === '只读旁路只允许 context_read')) {
+        failLane('只读旁路只允许 context_read，这一轮已停止')
+        return
+      }
+      round += 1
+      if (round > MAX_LANE_TOOL_ROUNDS) {
+        failLane(`只读旁路工具已经连续用了 ${MAX_LANE_TOOL_ROUNDS} 轮，先停在这儿`)
+        return
+      }
+      // 上一轮助手气泡收尾；工具结果回灌后新开一个助手占位
+      const lastIdx = turns.value.length - 1
+      turns.value = turns.value.map((t, i) =>
+        i === lastIdx && t.status === 'streaming' ? { ...t, status: 'done' } : t,
+      )
+      const lastAssistant = turns.value[lastIdx]
+      if (lastAssistant?.content) messages.push({ role: 'assistant', content: lastAssistant.content })
+      messages.push({ role: 'user', content: results.map(toolResultLine).join('\n\n') })
+      turns.value = [...turns.value, { role: 'assistant', content: '', status: 'streaming', error: null }]
+      // 先放开重入锁再发下一轮：测试桩/真实传输都可能在 runRound 内同步推 done{tool}
+      continuing = false
+      runRound(conv, round)
+    } finally {
+      continuing = false
+    }
+  }
+
+  function runRound(conv: string | null, n: number): void {
+    void stream
+      .run(
+        {
+          providerId: input.providerId,
+          conversationId: conv,
+          messages: messages.map((m) => ({ ...m })),
+          thinking: input.thinking,
+          attachments: [],
+          ...(deps.readTool ? { tools: [deps.readTool] } : {}),
+          round: n,
+        },
+        token,
+        control,
+        (events) => {
+          for (const ev of events) {
+            if (status.value !== 'running') return
+            if (ev.t === 'toolStart') {
+              if (!deps.readTool) {
+                failLane('只读旁路不提供工具调用，这一轮已停止')
+                return
+              }
+              if (ev.name !== deps.readTool.name) {
+                failLane('只读旁路只允许 context_read，这一轮已停止')
+                return
+              }
+              if (!seenTools.has(ev.id)) {
+                seenTools.add(ev.id)
+                pending.push({ id: ev.id, name: ev.name, args: ev.args })
+              }
+              continue
+            }
+            if (ev.t === 'toolEnd') continue
+            if (ev.t === 'done' && ev.reason === 'tool') {
+              void continueWithTools()
+              return
+            }
+            const idx = turns.value.length - 1
+            const cur = turns.value[idx]
+            turns.value[idx] = applyEvent(cur, ev)
+            if (ev.t === 'done') {
+              const t = turns.value[idx]
+              const failed = t.status === 'error' || ev.reason === 'error'
+              finish(failed ? 'failed' : 'done', failed ? t.error : null)
+            }
+          }
+        },
+      )
+      .then((r) => {
+        conversationId.value = r.conversationId
+        resolveConv?.(r.conversationId)
+        resolveConv = null
+        // stop / dispose / 工具越界发生在响应之前：现在拿到 id 了，补一次取消
+        if (cancelRequested && !cancelSent) void cancelRemote()
+      })
+      .catch((err: unknown) => {
+        if (!control.isCurrent(token) || status.value !== 'running') return
+        const idx = turns.value.length - 1
+        turns.value[idx] = { ...turns.value[idx], status: 'error', error: String(err) }
+        finish('failed', String(err))
+      })
+  }
+
+  runRound(null, 1)
 
   async function stop(): Promise<void> {
     if (status.value !== 'running') return

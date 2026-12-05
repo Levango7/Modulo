@@ -73,13 +73,15 @@ import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
 import { createTaskQueue } from './vue/useTaskQueue'
 import { createAgentRuntime } from './vue/agentRuntime'
+import { createContextReader } from './vue/contextRead'
+import { toolSpecs } from './vue/aiActions'
 import type { TaskResumeRequest } from './vue/tasks'
 import { createSkills } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
 import { createMcp } from './vue/useMcp'
 import { createMcpExecution } from './vue/useMcpExecution'
 import { AI_DOC_KEY, parseAiDoc } from './vue/aiSettings'
-import { canShowDock, cardChoices, excerptFor } from './vue/aiChat'
+import { canShowDock, cardChoices, excerptFor, fullContentFor } from './vue/aiChat'
 import { briefFromCards } from './vue/aiBrief'
 
 const storage = inject<PersistentStorage>('storage')!
@@ -633,6 +635,9 @@ const agentRuntime = createAgentRuntime({
   canRun: () => isDesktop,
   providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
   cancel: (conversationId) => invoke('ai_chat_cancel', { conversationId }),
+  // C11.4b：lane 只拿 context_read 这一张只读工具；执行体是 App 级 contextReader
+  readTool: toolSpecs().find((t) => t.name === 'context_read'),
+  readContext: (a) => contextReader.read(a),
 })
 provide('agentRuntime', agentRuntime)
 // lane 完成时 Rust 已 upsert 会话历史；刷新会话清单，让「进入历史」在 UI 上可发现
@@ -664,6 +669,19 @@ provide('memory', memory)
  */
 const skills = createSkills(storage)
 provide('skills', skills)
+/**
+ * C11.4b：只读上下文读取器（主对话 context.read 与只读旁路共用）。
+ * 依赖都在 App 级；reader 只取不写，不碰 toolRunner / 审批 / 任务账本。
+ */
+const contextReader = createContextReader({
+  cards: () => cardChoices(store.doc.value.items, (m) => E.findModule(store.reg, m)?.title ?? m),
+  docs: () => knowledge.docs.value,
+  skills: () => skills.skills.value,
+  excerptOf: (c) => excerptFor(c, cardDataApi.state),
+  fullOf: (c) => fullContentFor(c, cardDataApi.state),
+  titleOf: (id) => store.reg.find((m) => m.id === id)?.title,
+})
+provide('contextReader', contextReader)
 /**
  * 「智囊笔」（第三十九笔）：把版面折成只读简报 —— 标签串与坞里 chip 同源
  * （`cardChoices` 的 label），摘要与 `@卡片` 同源（`excerptFor`），模型抄标题 /
