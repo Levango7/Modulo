@@ -2973,7 +2973,7 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
    */
   it('C11.4b 只读旁路：只带 context_read、不建任务；切页回来结果还在', async () => {
     const errs: string[] = []
-    const page = await open({ ai: true, reply: '旁路答案' }, errs)
+    const page = await open({ ai: true, aiTools: true, reply: '旁路答案' }, errs)
     await expand(page)
     await page.type('[data-chat-input]', '旁路问题')
     await click(page, '[data-chat-lane]')

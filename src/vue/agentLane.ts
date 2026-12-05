@@ -1,8 +1,9 @@
 /**
  * C11.4a：一条**只读旁路**（App 级 lane 的实际执行体）。
  *
- * 它自己的执行控制 + `ai_chat` 传输，**请求里没有 `tools` 键**：没有工具、没有审批、
- * 不碰任务账本、不碰串行队列。结果只落在自己的 `turns` 里，由 `AgentLanePanel` 展示。
+ * 它自己的执行控制 + `ai_chat` 传输；C11.4b 起只带 **`context_read` 一张只读工具**，
+ * 没有写工具 / MCP / 审批，不碰任务账本、不碰串行队列。结果只落在自己的 `turns` 里，
+ * 由 `AgentLanePanel` 展示。
  *
  * 与 `agentTurn` 的分工：`agentTurn` 是前台"带工具/任务/动作"的完整循环；旁路不需要
  * 那些业务，所以直接复用更底层的 `agentRun` + `agentStream`，不复用 `AgentTurnDeps`。
@@ -11,12 +12,15 @@ import { ref, type Ref } from 'vue'
 import {
   applyEvent,
   CONTEXT_MAX,
+  TOOL_RESULT_MAX,
   toolResultLine,
+  truncateResult,
   type ChatTurn,
   type OutgoingMsg,
   type ToolResult,
 } from './aiChat'
-import type { ContextReadArgs } from './contextRead'
+import { toolResultText } from './actionResult'
+import { validateContextReadArgs, type ContextReadArgs } from './contextRead'
 
 /** 只读旁路允许的工具形状（与 ToolSpecLite 同形；只收一张，不 import 动作层） */
 export interface ReadToolSpec {
@@ -36,6 +40,8 @@ export interface AgentLaneInput {
   thinking: string
   /** 启动时冻结的引用/版面上下文（由对话坞算好传入；本模块不读 store） */
   contextBlock?: string | null
+  /** provider 是否支持 tool-calling；false 时 lane 一个 tools 键都不带 */
+  supportsTools?: boolean
 }
 
 export interface AgentLaneDeps {
@@ -58,6 +64,8 @@ export interface AgentLaneApi {
   turns: Ref<ChatTurn[]>
   conversationId: Ref<string | null>
   notice: Ref<string | null>
+  /** C11.4b：本 lane 实际执行过的只读读取次数（审计可见） */
+  reads: Ref<number>
   startedAt: number
   endedAt: Ref<number | null>
   /** 用户主动停止；终态后幂等 */
@@ -74,7 +82,8 @@ export function laneSystemBlock(contextBlock?: string | null): string {
   return [
     '【只读旁路边界】你只输出可直接阅读的答案文本；不要修改版面，不要新增 / 勾选 /',
     '删除任何卡片或记录，不要输出 @@act 动作行。需要改动的话，在答案里写明建议，',
-    '留给用户在主对话里确认。这条通道不提供任何工具。',
+    '留给用户在主对话里确认。这条通道只提供 `context_read` 一张只读工具（读版面 /',
+    '资料 / 技能），不能写。',
     ...(context
       ? [
           '',
@@ -94,6 +103,7 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
   const status = ref<AgentLaneStatus>('running')
   const conversationId = ref<string | null>(null)
   const notice = ref<string | null>(null)
+  const reads = ref(0)
   const endedAt = ref<number | null>(null)
   /** stop / dispose / 工具越界时 conversationId 可能还没回来；回来时补取消一次 */
   let cancelRequested = false
@@ -129,6 +139,8 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
     { role: 'system', content: laneSystemBlock(input.contextBlock) },
     { role: 'user', content: input.prompt },
   ]
+  /** provider 不支持 tool-calling 时一个 tools 键都不带（与前台同一条契约） */
+  const toolsEnabled = input.supportsTools === true && !!deps.readTool
   /** C11.4b：唯一允许的只读工具最多 4 轮（与前台工具环独立的旁路闭环） */
   const MAX_LANE_TOOL_ROUNDS = 4
   let round = 1
@@ -145,6 +157,9 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
     control.bump()
     cancelRequested = true
     finish('failed', message)
+    // 唤醒可能正等 conversationId 的工具续跑（它会看到 status 已非 running）
+    resolveConv?.('')
+    resolveConv = null
     void cancelRemote()
   }
 
@@ -179,9 +194,14 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
             truncated: false,
           }
         }
+        const v = validateContextReadArgs(s.args)
+        if (!v.ok) {
+          return { id: s.id, name: s.name, ok: false, result: null, error: `参数不对：${v.error}`, truncated: false }
+        }
         try {
-          const out = deps.readContext?.(s.args as ContextReadArgs) ?? ''
-          return { id: s.id, name: s.name, ok: true, result: out, error: null, truncated: false }
+          const out = deps.readContext?.(v.args) ?? ''
+          const cut = truncateResult(out, TOOL_RESULT_MAX)
+          return { id: s.id, name: s.name, ok: true, result: cut.text, error: null, truncated: cut.truncated }
         } catch (err) {
           return { id: s.id, name: s.name, ok: false, result: null, error: String(err), truncated: false }
         }
@@ -190,6 +210,7 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
         failLane('只读旁路只允许 context_read，这一轮已停止')
         return
       }
+      reads.value += batch.length
       round += 1
       if (round > MAX_LANE_TOOL_ROUNDS) {
         failLane(`只读旁路工具已经连续用了 ${MAX_LANE_TOOL_ROUNDS} 轮，先停在这儿`)
@@ -202,7 +223,7 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
       )
       const lastAssistant = turns.value[lastIdx]
       if (lastAssistant?.content) messages.push({ role: 'assistant', content: lastAssistant.content })
-      messages.push({ role: 'user', content: results.map(toolResultLine).join('\n\n') })
+      messages.push({ role: 'user', content: toolResultText(results.map(toolResultLine)) })
       turns.value = [...turns.value, { role: 'assistant', content: '', status: 'streaming', error: null }]
       // 先放开重入锁再发下一轮：测试桩/真实传输都可能在 runRound 内同步推 done{tool}
       continuing = false
@@ -221,7 +242,7 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
           messages: messages.map((m) => ({ ...m })),
           thinking: input.thinking,
           attachments: [],
-          ...(deps.readTool ? { tools: [deps.readTool] } : {}),
+          ...(toolsEnabled && deps.readTool ? { tools: [deps.readTool] } : {}),
           round: n,
         },
         token,
@@ -230,8 +251,8 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
           for (const ev of events) {
             if (status.value !== 'running') return
             if (ev.t === 'toolStart') {
-              if (!deps.readTool) {
-                failLane('只读旁路不提供工具调用，这一轮已停止')
+              if (!toolsEnabled || !deps.readTool) {
+                failLane('这条 provider / 旁路没有开启工具调用，这一轮已停止')
                 return
               }
               if (ev.name !== deps.readTool.name) {
@@ -272,6 +293,9 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
         const idx = turns.value.length - 1
         turns.value[idx] = { ...turns.value[idx], status: 'error', error: String(err) }
         finish('failed', String(err))
+        // 工具续跑若在等 conversationId，别让它永远挂着
+        resolveConv?.('')
+        resolveConv = null
       })
   }
 
@@ -305,6 +329,7 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
     turns,
     conversationId,
     notice,
+    reads,
     startedAt: now(),
     endedAt,
     stop,

@@ -556,7 +556,7 @@ function missingProvider(): boolean {
   return true
 }
 
-/** C11.4a：把当前草稿 + 引用冻结成只读旁路（不建任务、不进队列、不带工具） */
+/** C11.4a：把当前草稿 + 引用冻结成只读旁路（不建任务、不进队列、仅带 context_read） */
 function startReadOnlyLane(): void {
   const prompt = draft.value.trim()
   if (!prompt || !agentRuntime) return
@@ -572,7 +572,7 @@ function startReadOnlyLane(): void {
   }
   draft.value = ''
   picker.value = []
-  notice.value = '已开只读旁路（不带工具、不改版面）；切页后回来仍能看到结果'
+  notice.value = '已开只读旁路（仅带 context_read 一张只读工具、不改版面）；切页后回来仍能看到结果'
 }
 
 function stopReadOnlyLane(id: string): void {
@@ -1202,7 +1202,7 @@ onBeforeUnmount(() => {
           class="link"
           data-chat-lane
           :disabled="!draft.trim() || laneRunning"
-          title="把当前输入另起一条只读问答：不带工具、不改版面，可在切页后继续"
+          title="把当前输入另起一条只读问答：仅带 context_read 一张只读工具，不改版面，可在切页后继续"
           @click="startReadOnlyLane"
         >
           只读旁路

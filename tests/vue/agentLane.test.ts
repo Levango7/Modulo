@@ -9,6 +9,7 @@ function laneInput(over: Partial<Parameters<typeof createAgentLane>[0]> = {}) {
     providerId: 'p1',
     thinking: 'off',
     contextBlock: null,
+    supportsTools: true,
     ...over,
   }
 }
@@ -29,6 +30,8 @@ describe('C11.4a agentLane：只读旁路', () => {
     expect(seen.req?.tools).toBeUndefined()
     expect(seen.req?.messages[0]?.role).toBe('system')
     expect(seen.req?.messages[0]?.content).toContain('只读旁路边界')
+    expect(seen.req?.messages[0]?.content).toContain('context_read')
+    expect(seen.req?.messages[0]?.content).not.toContain('不提供任何工具')
     expect(seen.req?.messages[0]?.content).toContain('引用资料开始')
     expect(seen.req?.messages[0]?.content).toContain('便签：买牛奶')
     expect(seen.req?.messages[1]).toEqual({ role: 'user', content: '概括一下版面' })
@@ -67,7 +70,7 @@ describe('C11.4a agentLane：只读旁路', () => {
     emitRef.fn?.([{ t: 'toolStart', id: 's1', name: 'todo.add', args: {} }])
     await vi.waitFor(() => expect(lane.status.value).toBe('failed'))
     await vi.waitFor(() => expect(cancel).toHaveBeenCalledWith('c-tool'))
-    expect(lane.notice.value).toContain('不提供工具调用')
+    expect(lane.notice.value).toContain('没有开启工具调用')
   })
 
   it('stop：作废自己的 token、只取消自己的会话；迟到帧不写回', async () => {
@@ -123,6 +126,7 @@ describe('C11.4a agentLane：只读旁路', () => {
     expect(requests[1]?.conversationId).toBe('c1')
     expect(requests[1]?.messages.at(-1)?.content).toContain('交周报')
     expect(lane.turns.value.at(-1)?.content).toContain('答案')
+    expect(lane.reads.value).toBe(1)
   })
 
   it('C11.4b 未允许的工具：判失败，不执行读取', async () => {
@@ -211,6 +215,64 @@ describe('C11.4a agentLane：只读旁路', () => {
     })
     await vi.waitFor(() => expect(lane.status.value).toBe('failed'))
     expect(lane.notice.value).toContain('没有可用的上下文读取器')
+  })
+
+  it('C11.4b 非法参数：不执行读取，错误结果回灌', async () => {
+    const requests: AgentStreamRequest[] = []
+    let call = 0
+    const read = vi.fn(() => '不该读')
+    const stream: AgentStreamApi = {
+      async run(req, _token, _control, emit) {
+        requests.push(req)
+        call += 1
+        if (call === 1) {
+          emit([
+            { t: 'round', n: 1 },
+            { t: 'toolStart', id: 's1', name: 'context_read', args: { title: '待办' } },
+            { t: 'done', reason: 'tool' },
+          ])
+          return { conversationId: 'c1', streamEnded: true }
+        }
+        emit([{ t: 'round', n: 2 }, { t: 'done', reason: 'stop' }])
+        return { conversationId: 'c1', streamEnded: true }
+      },
+    }
+    const lane = createAgentLane(laneInput(), {
+      stream,
+      readTool: { name: 'context_read', description: '读版面', parameters: {} },
+      readContext: read,
+    })
+    await vi.waitFor(() => expect(lane.status.value).toBe('done'))
+    expect(read).not.toHaveBeenCalled()
+    expect(requests[1]?.messages.at(-1)?.content).toContain('参数不对')
+  })
+
+  it('C11.4b 超长读取结果：按 TOOL_RESULT_MAX 截断并标记', async () => {
+    const requests: AgentStreamRequest[] = []
+    let call = 0
+    const stream: AgentStreamApi = {
+      async run(req, _token, _control, emit) {
+        requests.push(req)
+        call += 1
+        if (call === 1) {
+          emit([
+            { t: 'round', n: 1 },
+            { t: 'toolStart', id: 's1', name: 'context_read', args: { moduleId: 'todo' } },
+            { t: 'done', reason: 'tool' },
+          ])
+          return { conversationId: 'c1', streamEnded: true }
+        }
+        emit([{ t: 'round', n: 2 }, { t: 'done', reason: 'stop' }])
+        return { conversationId: 'c1', streamEnded: true }
+      },
+    }
+    const lane = createAgentLane(laneInput(), {
+      stream,
+      readTool: { name: 'context_read', description: '读版面', parameters: {} },
+      readContext: () => 'x'.repeat(9000),
+    })
+    await vi.waitFor(() => expect(lane.status.value).toBe('done'))
+    expect(requests[1]?.messages.at(-1)?.content).toContain('结果过长')
   })
 
   it('C11.4b 工具轮次上限：连续 context_read 到 4 轮后停止', async () => {

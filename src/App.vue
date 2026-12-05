@@ -73,6 +73,7 @@ import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
 import { createTaskQueue } from './vue/useTaskQueue'
 import { createAgentRuntime } from './vue/agentRuntime'
+import type { ReadToolSpec } from './vue/agentLane'
 import { createContextReader } from './vue/contextRead'
 import { toolSpecs } from './vue/aiActions'
 import type { TaskResumeRequest } from './vue/tasks'
@@ -628,6 +629,26 @@ provide('tasks', tasks)
 const taskQueue = createTaskQueue(storage)
 provide('taskQueue', taskQueue)
 /**
+ * C11.4b：lane 专用 spec —— 只保留 context_read，并去掉 `title` 参数。
+ * 主对话由动作层把 title 折成 moduleId；lane 不复用动作层，少一个入口少一条歧义。
+ */
+function laneReadToolSpec(): ReadToolSpec | undefined {
+  const base = toolSpecs().find((t) => t.name === 'context_read')
+  if (!base) return undefined
+  const params = base.parameters as {
+    properties?: Record<string, unknown>
+    [key: string]: unknown
+  }
+  const properties = { ...(params.properties ?? {}) }
+  delete properties.title
+  return {
+    ...base,
+    description: '读取用户版面上的卡片 / 资料 / 技能（只读；不会修改任何内容）',
+    parameters: { ...params, properties },
+  }
+}
+
+/**
  * C11.4a：只读旁路宿主。切页卸载 ChatDock 后 lane 仍活着；它不拿任务账本 / 队列 /
  * 执行器，只持有自己的运行态。网页版没有 ai_chat，canRun 直接拒绝启动。
  */
@@ -636,7 +657,7 @@ const agentRuntime = createAgentRuntime({
   providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
   cancel: (conversationId) => invoke('ai_chat_cancel', { conversationId }),
   // C11.4b：lane 只拿 context_read 这一张只读工具；执行体是 App 级 contextReader
-  readTool: toolSpecs().find((t) => t.name === 'context_read'),
+  readTool: laneReadToolSpec(),
   readContext: (a) => contextReader.read(a),
 })
 provide('agentRuntime', agentRuntime)

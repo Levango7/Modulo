@@ -68,7 +68,8 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentRuntimeApi {
     if (prompt.length > LANE_PROMPT_MAX) {
       return { ok: false, reason: `旁路问题最多 ${LANE_PROMPT_MAX} 字，先缩短一点` }
     }
-    if (!deps.providers().some((p) => p.id === input.providerId)) {
+    const provider = deps.providers().find((p) => p.id === input.providerId)
+    if (!provider) {
       return { ok: false, reason: '当前模型服务不可用：先在「设置 → 实验室」确认一个' }
     }
     if (lanes.value.filter((l) => l.status.value === 'running').length >= MAX_ACTIVE_LANES) {
@@ -83,6 +84,7 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentRuntimeApi {
         providerId: input.providerId,
         thinking: input.thinking,
         contextBlock: input.contextBlock ?? null,
+        supportsTools: provider.supportsTools === true,
       },
       { stream: deps.stream, cancel: deps.cancel, now: deps.now, readTool: deps.readTool, readContext: deps.readContext },
     )
