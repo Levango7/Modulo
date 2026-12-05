@@ -13,8 +13,10 @@ import {
   createAgentLane,
   LANE_PROMPT_MAX,
   type AgentLaneApi,
+  type ReadToolSpec,
 } from './agentLane'
 import type { AgentStreamApi } from './agentStream'
+import type { ContextReadArgs } from './contextRead'
 
 /** 同时最多一条**在跑**的只读旁路；终态卡片可累积，需手动 dismiss 关闭 */
 export const MAX_ACTIVE_LANES = 1
@@ -39,6 +41,10 @@ export interface AgentRuntimeDeps {
   stream?: AgentStreamApi
   /** 停止时取消 lane 自己的 conversation；App 注入真实 IPC */
   cancel?: (conversationId: string) => Promise<void>
+  /** C11.4b：只允许一张只读工具（context_read）；缺省 = lane 无工具 */
+  readTool?: ReadToolSpec
+  /** C11.4b：只读工具执行体；缺省时 lane 收到工具事件直接失败 */
+  readContext?: (a: ContextReadArgs) => string
   now?: () => number
 }
 
@@ -62,7 +68,8 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentRuntimeApi {
     if (prompt.length > LANE_PROMPT_MAX) {
       return { ok: false, reason: `旁路问题最多 ${LANE_PROMPT_MAX} 字，先缩短一点` }
     }
-    if (!deps.providers().some((p) => p.id === input.providerId)) {
+    const provider = deps.providers().find((p) => p.id === input.providerId)
+    if (!provider) {
       return { ok: false, reason: '当前模型服务不可用：先在「设置 → 实验室」确认一个' }
     }
     if (lanes.value.filter((l) => l.status.value === 'running').length >= MAX_ACTIVE_LANES) {
@@ -77,8 +84,9 @@ export function createAgentRuntime(deps: AgentRuntimeDeps): AgentRuntimeApi {
         providerId: input.providerId,
         thinking: input.thinking,
         contextBlock: input.contextBlock ?? null,
+        supportsTools: provider.supportsTools === true,
       },
-      { stream: deps.stream, cancel: deps.cancel, now: deps.now },
+      { stream: deps.stream, cancel: deps.cancel, now: deps.now, readTool: deps.readTool, readContext: deps.readContext },
     )
     lanes.value = [...lanes.value, lane]
     return { ok: true, id }

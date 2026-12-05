@@ -11,6 +11,15 @@
 
 ## 未发布
 
+### C11.4b：只读旁路接 context.read（2026-12-05）
+
+- 新增 `src/vue/contextRead.ts`：把 ChatDock 的 `readContext` / `searchMine` 抽成 App 级
+  只读 reader；主对话的 `context.read` 与只读旁路共用同一份，不各写一套。
+- 只读旁路只附带 `context_read` 一张工具；`agentLane` 最多 4 轮工具环，执行体是 App
+  注入的 `contextReader.read`，不 import `toolExec` / `mcpExec` / `writeAction`，不走审批。
+- 未授权工具 / 无可执行步骤 / 轮次用尽 / 读取抛错都有明确收尾；读取失败作为结果回灌。
+- **边界**：不给 lane `task.current` / MCP / 写工具；不建 Task、不进队列。B 方案仍不做。
+
 ### C11.4a：App 级只读旁路（2026-12-05）
 
 - 新增 `src/vue/agentLane.ts` + `src/vue/agentRuntime.ts`：App 持有 lane 注册表；每条 lane

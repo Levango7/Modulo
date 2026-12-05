@@ -32,6 +32,10 @@ import {
 } from './tasks'
 import { builtinToolSpecs, TOOL_ENTRIES, type ToolSpecLite } from './toolRegistry'
 import { PLAN_MAX_STEPS, PLAN_TITLE_MAX, planStepDraft, type PlanStepDraft } from './plan'
+import { ACTION_RESULT_MARK } from './actionResult'
+
+/** 结果标记与回灌格式挪到叶子模块；旧调用方继续从本文件 import */
+export { ACTION_RESULT_MARK, isActionResult, toolResultText } from './actionResult'
 
 /** 下发形状的真身在注册表；老调用方继续从本文件 import（类型只此一处定义） */
 export type { ToolSpecLite } from './toolRegistry'
@@ -973,8 +977,6 @@ export interface RunResult {
  * （用户没说过这句话）；② 它会被 Rust 单点落盘进历史（role=user 照存）——
  * 回填时同一条标记规则让它的样子保持一致。
  */
-export const ACTION_RESULT_MARK = '（工具结果）'
-
 /** 逐条执行结果的人话行（成功 / 失败 / 因前一步失败而没执行） */
 export function actionResultLines(
   actions: readonly AiAction[],
@@ -1001,25 +1003,6 @@ export function actionResultText(lines: readonly string[]): string {
   ].join('\n')
 }
 
-/** 这条 user 消息是不是工具结果（界面渲染与回填都用它） */
-export function isActionResult(content: string): boolean {
-  return content.trimStart().startsWith(ACTION_RESULT_MARK)
-}
-
-/**
- * 一批**原生工具调用**的执行结果 → 回喂给模型的一条 user 消息正文。
- *
- * 与 `actionResultText` 同族、同一套标记：界面按标记渲染成小条，Rust 单点落盘后
- * 回填也走同一条规则。为什么不走 `role:"tool"` —— OpenAI 兼容端要求前一条 assistant
- * 消息带 `tool_calls` 才认 tool 角色，我们回放历史时没送，会 400。
- */
-export function toolResultText(lines: readonly string[]): string {
-  return [
-    `${ACTION_RESULT_MARK}已处理完，结果如下：`,
-    ...lines.map((l) => `- ${l}`),
-    '如果还要继续调用工具，照常调用（不要重复已经做过的）；都完成了就用一两句话收尾。',
-  ].join('\n')
-}
 
 /**
  * 单步执行的结果（判别联合，2026-11-30 C2.1）：失败**必有** `error`、成功**不背** `error`。

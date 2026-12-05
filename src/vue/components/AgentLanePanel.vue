@@ -23,6 +23,9 @@ const STATUS_LABEL: Record<AgentLaneStatus, string> = {
   <section class="lane" data-agent-lane :data-status="props.lane.status.value">
     <header class="lane-head">
       <span class="lane-title">{{ STATUS_LABEL[props.lane.status.value] }}</span>
+      <span v-if="props.lane.reads.value" class="lane-reads" data-agent-lane-reads>
+        读取 {{ props.lane.reads.value }} 次
+      </span>
       <button
         v-if="props.lane.status.value === 'running'"
         class="link"
@@ -55,7 +58,7 @@ const STATUS_LABEL: Record<AgentLaneStatus, string> = {
         <span v-else-if="t.status === 'streaming'" class="muted">…</span>
       </p>
     </div>
-    <p class="lane-hint">只读：不带工具，不改版面；这次问答会作为一条普通会话进入历史。</p>
+    <p class="lane-hint">只读：仅带 context_read 一张工具，不改版面；这次问答会作为一条普通会话进入历史。</p>
   </section>
 </template>
 
@@ -82,6 +85,11 @@ const STATUS_LABEL: Record<AgentLaneStatus, string> = {
   margin: 6px 0 0;
   font-size: 12px;
   color: var(--warn, #8a5a20);
+}
+.lane-reads {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-3, #9a9286);
 }
 .lane-thread {
   display: flex;

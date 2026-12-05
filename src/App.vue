@@ -73,13 +73,16 @@ import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
 import { createTaskQueue } from './vue/useTaskQueue'
 import { createAgentRuntime } from './vue/agentRuntime'
+import type { ReadToolSpec } from './vue/agentLane'
+import { createContextReader } from './vue/contextRead'
+import { toolSpecs } from './vue/aiActions'
 import type { TaskResumeRequest } from './vue/tasks'
 import { createSkills } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
 import { createMcp } from './vue/useMcp'
 import { createMcpExecution } from './vue/useMcpExecution'
 import { AI_DOC_KEY, parseAiDoc } from './vue/aiSettings'
-import { canShowDock, cardChoices, excerptFor } from './vue/aiChat'
+import { canShowDock, cardChoices, excerptFor, fullContentFor } from './vue/aiChat'
 import { briefFromCards } from './vue/aiBrief'
 
 const storage = inject<PersistentStorage>('storage')!
@@ -626,6 +629,26 @@ provide('tasks', tasks)
 const taskQueue = createTaskQueue(storage)
 provide('taskQueue', taskQueue)
 /**
+ * C11.4b：lane 专用 spec —— 只保留 context_read，并去掉 `title` 参数。
+ * 主对话由动作层把 title 折成 moduleId；lane 不复用动作层，少一个入口少一条歧义。
+ */
+function laneReadToolSpec(): ReadToolSpec | undefined {
+  const base = toolSpecs().find((t) => t.name === 'context_read')
+  if (!base) return undefined
+  const params = base.parameters as {
+    properties?: Record<string, unknown>
+    [key: string]: unknown
+  }
+  const properties = { ...(params.properties ?? {}) }
+  delete properties.title
+  return {
+    ...base,
+    description: '读取用户版面上的卡片 / 资料 / 技能（只读；不会修改任何内容）',
+    parameters: { ...params, properties },
+  }
+}
+
+/**
  * C11.4a：只读旁路宿主。切页卸载 ChatDock 后 lane 仍活着；它不拿任务账本 / 队列 /
  * 执行器，只持有自己的运行态。网页版没有 ai_chat，canRun 直接拒绝启动。
  */
@@ -633,6 +656,9 @@ const agentRuntime = createAgentRuntime({
   canRun: () => isDesktop,
   providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
   cancel: (conversationId) => invoke('ai_chat_cancel', { conversationId }),
+  // C11.4b：lane 只拿 context_read 这一张只读工具；执行体是 App 级 contextReader
+  readTool: laneReadToolSpec(),
+  readContext: (a) => contextReader.read(a),
 })
 provide('agentRuntime', agentRuntime)
 // lane 完成时 Rust 已 upsert 会话历史；刷新会话清单，让「进入历史」在 UI 上可发现
@@ -664,6 +690,19 @@ provide('memory', memory)
  */
 const skills = createSkills(storage)
 provide('skills', skills)
+/**
+ * C11.4b：只读上下文读取器（主对话 context.read 与只读旁路共用）。
+ * 依赖都在 App 级；reader 只取不写，不碰 toolRunner / 审批 / 任务账本。
+ */
+const contextReader = createContextReader({
+  cards: () => cardChoices(store.doc.value.items, (m) => E.findModule(store.reg, m)?.title ?? m),
+  docs: () => knowledge.docs.value,
+  skills: () => skills.skills.value,
+  excerptOf: (c) => excerptFor(c, cardDataApi.state),
+  fullOf: (c) => fullContentFor(c, cardDataApi.state),
+  titleOf: (id) => store.reg.find((m) => m.id === id)?.title,
+})
+provide('contextReader', contextReader)
 /**
  * 「智囊笔」（第三十九笔）：把版面折成只读简报 —— 标签串与坞里 chip 同源
  * （`cardChoices` 的 label），摘要与 `@卡片` 同源（`excerptFor`），模型抄标题 /
