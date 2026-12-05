@@ -275,6 +275,31 @@ describe('C11.4a agentLane：只读旁路', () => {
     expect(requests[1]?.messages.at(-1)?.content).toContain('结果过长')
   })
 
+  it('C11.4b 单轮调用数上限：超过 5 条 toolStart 判失败', async () => {
+    const stream: AgentStreamApi = {
+      async run(_req, _token, _control, emit) {
+        emit([
+          { t: 'round', n: 1 },
+          ...Array.from({ length: 6 }, (_, i) => ({
+            t: 'toolStart' as const,
+            id: `s${i}`,
+            name: 'context_read',
+            args: {},
+          })),
+          { t: 'done', reason: 'tool' },
+        ])
+        return { conversationId: 'c1', streamEnded: true }
+      },
+    }
+    const lane = createAgentLane(laneInput(), {
+      stream,
+      readTool: { name: 'context_read', description: '读版面', parameters: {} },
+      readContext: () => 'x',
+    })
+    await vi.waitFor(() => expect(lane.status.value).toBe('failed'))
+    expect(lane.notice.value).toContain('最多执行 5 次')
+  })
+
   it('C11.4b 工具轮次上限：连续 context_read 到 4 轮后停止', async () => {
     let call = 0
     const stream: AgentStreamApi = {

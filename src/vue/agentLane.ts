@@ -143,6 +143,8 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
   const toolsEnabled = input.supportsTools === true && !!deps.readTool
   /** C11.4b：唯一允许的只读工具最多 4 轮（与前台工具环独立的旁路闭环） */
   const MAX_LANE_TOOL_ROUNDS = 4
+  /** 单轮最多执行 5 次读取（与主对话 moduleIds 上限同量级，挡住一轮灌爆） */
+  const MAX_LANE_TOOL_CALLS = 5
   let round = 1
   let continuing = false
   let pending: { id: string; name: string; args: unknown }[] = []
@@ -257,6 +259,10 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
               }
               if (ev.name !== deps.readTool.name) {
                 failLane('只读旁路只允许 context_read，这一轮已停止')
+                return
+              }
+              if (pending.length >= MAX_LANE_TOOL_CALLS) {
+                failLane(`一轮最多执行 ${MAX_LANE_TOOL_CALLS} 次只读调用，这一轮已停止`)
                 return
               }
               if (!seenTools.has(ev.id)) {
