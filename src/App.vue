@@ -75,6 +75,7 @@ import { createTaskQueue } from './vue/useTaskQueue'
 import { createAgentRuntime } from './vue/agentRuntime'
 import type { ReadToolSpec } from './vue/agentLane'
 import { createContextReader } from './vue/contextRead'
+import { createActionExec } from './vue/actionExec'
 import { toolSpecs } from './vue/aiActions'
 import type { TaskResumeRequest } from './vue/tasks'
 import { createSkills } from './vue/useSkills'
@@ -752,6 +753,25 @@ const mcp = createMcp(storage)
 provide('mcp', mcp)
 const mcpExecution = createMcpExecution()
 provide('mcpExecution', mcpExecution)
+/**
+ * B1：动作执行服务（唯一写入口 + 工具路由装配）。
+ *
+ * 为什么放 App 级：`writeAction` / `toolRunner` 原来长在 `ChatDock.vue` 里，UI 持有
+ * 执行通道；B 方案要把前台 turns / 任务 / 工具循环搬到 App 时，这层必须先不在组件里。
+ * 这里只注入 store 与各清单 API，不依赖任何组件；会话 / task id 由调用方按本轮 scope
+ * 现传（见 `actionExec.ts` 的 `ActionScope`）。
+ */
+const actionExec = createActionExec({
+  store,
+  cardData: cardDataApi,
+  memory,
+  knowledge,
+  skills,
+  contextReader,
+  tasks,
+  mcpCall: mcpExecution.callTool,
+})
+provide('actionExec', actionExec)
 /**
  * 左栏显隐（PR-D；视觉刀 2·一 起**按画布容器宽**自适应，裁决=方案 A 容器宽口径）：
  * 栏常驻的条件是「扣掉侧栏、栏宽与壳开销后，画布容器仍够引擎 12 列档」。

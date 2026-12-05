@@ -108,6 +108,9 @@ const GATED_VUE_MODULES = [
   'src/vue/contextRead.ts',
   // 工具/动作结果回灌格式（C11.4b 下沉的中性叶子）：原有 aiActions 用例覆盖满，锁 100。
   'src/vue/actionResult.ts',
+  // 动作执行服务（B1，2026-12-05）：从 ChatDock 抽出的校验上下文 / 唯一写入口 / 工具路由装配。
+  // 它不依赖组件，单测用假 store/API 驱动各写路径与 scope 隔离；组件那半（turns / 记账）留给 E2E。
+  'src/vue/actionExec.ts',
   // 模块库搜索（F-09，2026-10-26）：判定层单独成文件就是为了能被断言 —— 本仓**没有组件测试
   // 设施**（无 @vue/test-utils / jsdom），判定留在组件里就只剩 E2E 一层兜底。
   'src/vue/moduleFilter.ts',
@@ -320,6 +323,10 @@ export default defineConfig({
         // C11.4b 上下文读取器：9 条用例实测 82.05%，按实测定地板（只升不降）。
         'src/vue/contextRead.ts': { branches: 82 },
         'src/vue/actionResult.ts': { branches: 100 },
+        // B1 动作执行服务：隔离跑实测 86.17%（13 条用例覆盖 actionCtx / 各写路径 / scope 隔离 /
+        // MCP / 未知路由；未覆盖的是 tasks 为 null 与 task.plan 的 conversationId=null 兜底），
+        // 地板取 85 —— 比实测低 1 点，留 V8 / 平台分支计数方差；只升不降。
+        'src/vue/actionExec.ts': { branches: 85 },
         'src/vue/outsideClick.ts': { branches: 100 },
         // 模块库搜索（F-09，2026-10-26）：6/6 分支全满 —— 两个 `??`（缺 blurb / 缺 group 的模块，
         // 用例里刻意留了一个两样都没有的「便签」）+ 空查询早退的两侧。锁 100 的语义同 openUI：
