@@ -73,22 +73,19 @@ import {
   runActions,
   timelineRows,
   toolSpecs,
-  type ActionContext,
   type ActStep,
   type AiAction,
   type ToolSpecLite,
 } from '../aiActions'
 import type { McpApi } from '../useMcp'
 import type { McpExecutionApi } from '../useMcpExecution'
-import { mergeToolLists, routeToolCall } from '../mcpTools'
+import { mergeToolLists } from '../mcpTools'
 import { isDesktop } from '../useShell'
-import { localDay } from '../reminders'
-import { habitOf, stickyOf, todosOf, writeCountdown, writeHabit, writeSticky } from '../instanceData'
 import ChatTimeline from './ChatTimeline.vue'
-import { createToolExecutor, toolElapsedMs, type ToolAsk } from '../toolExec'
+import { toolElapsedMs, type ToolAsk } from '../toolExec'
 import { toolEntryOfAction } from '../toolRegistry'
 import type { TasksApi } from '../useTasks'
-import { pickCurrentTask, taskSummary, type TaskResumeRequest, type ToolTrace } from '../tasks'
+import type { TaskResumeRequest, ToolTrace } from '../tasks'
 import {
   planStatusOf,
   planStepDraft,
@@ -98,7 +95,7 @@ import {
 } from '../plan'
 import type { TaskQueueApi } from '../useTaskQueue'
 import type { AgentRuntimeApi } from '../agentRuntime'
-import type { ContextReaderApi } from '../contextRead'
+import type { ActionExecApi, ActionScope } from '../actionExec'
 import AgentLanePanel from './AgentLanePanel.vue'
 import { queueGate, TASK_QUEUE_MAX } from '../taskQueue'
 import { createAgentRunControl } from '../agentRun'
@@ -178,8 +175,8 @@ const tasks = inject<TasksApi | null>('tasks', null)
 const taskQueue = inject<TaskQueueApi | null>('taskQueue', null)
 /** C11.4a：App 级只读旁路宿主（切页卸载本组件后 lane 仍活） */
 const agentRuntime = inject<AgentRuntimeApi | null>('agentRuntime', null)
-/** C11.4b：只读上下文读取器（App 级；与只读旁路共用） */
-const contextReader = inject<ContextReaderApi>('contextReader')!
+/** B1：动作执行服务（App 级；唯一写入口 + 工具路由装配，组件不再持执行器） */
+const actionExec = inject<ActionExecApi>('actionExec')!
 /** C10：设置/模板/命令面板/引导等全屏遮罩打开时暂停队列（chat 坞不会卸载） */
 const overlayOpen = inject<Ref<boolean> | null>('overlayOpen', null)
 watch(
@@ -191,6 +188,18 @@ watch(
   { immediate: true },
 )
 let currentTaskId: string | null = null
+
+/**
+ * B1：本轮动作执行的归属。会话 / task id 在动作发生的那一刻现读（与旧写入口同口径），
+ * `actTaskId` 只在 `@@act` 批处理里显式传入；工具路径固定 null。
+ */
+function actionScope(actTaskId: string | null = null): ActionScope {
+  return {
+    conversationId: streamConv.value ?? sessions.activeId.value,
+    taskId: currentTaskId,
+    actTaskId,
+  }
+}
 
 /** 这一轮开始：老对话挂已有任务（没有就补建一条），新对话建一条 */
 function beginTask(goal: string): void {
@@ -263,11 +272,10 @@ function settleCurrentTask(status: 'done' | 'failed' | 'cancelled'): void {
  * 已经没有在跑的请求可取消 —— 光靠它拦不住执行与续跑，所以单独记一个标志。
  * 每次用户主动发新消息时清掉（`run.clearAbort()`）。
  */
-/** C5：`@@act` 同步执行期间的本轮 task id（`runActs` 设置 / 清空；不跨轮存活） */
-let actTaskId: string | null = null
+/** C5：`@@act` 批处理的 task id 现在随 `actionScope` 传给执行服务，不在组件里存可变指针 */
 /**
  * C11.3：一轮对话的工具清单缓存搬到 `agentTurn.ts`；这里只留**路由索引** ——
- * `toolRunner` 的 `routeToolCall` 要用它。`prepareTurnTools` 合并清单时同步更新；
+ * `actionExec.runStep` 用它做本地 / MCP 路由。`prepareTurnTools` 合并清单时同步更新；
  * 两者同源，模型不会调到一个已从清单拿掉、却还路由到旧服务的工具。
  */
 let turnIndex: ReadonlyMap<string, string> = new Map()
@@ -624,11 +632,12 @@ function endTurnTools(): void {
  * 执行一步工具调用 → 一步的结算。**不抛**（异常一律折成 `ok:false`）。
  *
  * C2.1 起这里只是**委托**：分流（MCP / 本地 / 未知名）、校验闸门、参数快照、截断与人话
- * 失败全在 `toolExec.createToolExecutor` 的唯一路由里 —— 组件不再直调写入口或 MCP 通道。
- * C2.2 起审批也在这条路由里：`runStep(step, ask)` 需要点头时必定先 `await ask`。
+ * 失败全在 `actionExec.runStep` → `toolExec` 的唯一路由里 ——
+ * 组件不再直调写入口或 MCP 通道。C2.2 起审批也在这条路由里：需要点头时必定先 `await ask`。
  */
 async function executeToolStep(s: ToolStep, ask: ToolAsk): Promise<ToolResult> {
-  return toolRunner.runStep(s, ask)
+  // B1：执行器已下沉到 App 级 `actionExec`；组件只交本轮 scope 与工具路由表
+  return actionExec.runStep(s, ask, { ...actionScope(), turnIndex })
 }
 
 async function send(): Promise<void> {
@@ -761,7 +770,7 @@ const instanceLabelOf = (id: string): string => {
 function attachActions(i: number): void {
   const t = turns.value[i]
   if (!t || t.role !== 'assistant' || !t.content) return
-  const r = parseActions(t.content, actionCtx())
+  const r = parseActions(t.content, actionExec.actionCtx())
   if (!r.actions.length && !r.bad.length) return
   // 动作计划（F-16）：步骤已内联在 `r.actions` 里，这里只带上"哪一段是计划"的位置
   turns.value[i] = {
@@ -775,135 +784,10 @@ function attachActions(i: number): void {
 }
 
 /**
- * 动作校验的上下文（纯层要的那几个量）。提议解析与工具调用**共用这一份** ——
- * 两处各建一份，迟早出现"文字约定能过、工具调用过不了"这种只有模型才碰得到的偏差。
+ * B1：动作校验上下文、唯一写入口与工具执行器都已搬到 App 级 `actionExec.ts`。
+ * 组件不再持有写路径或执行通道；`attachActions` 用 `actionExec.actionCtx()`，
+ * 「照做」与工具阶段只把本轮 scope 传过去。
  */
-function actionCtx(): ActionContext {
-  return {
-    moduleIds: store.reg.map((m) => m.id),
-    today: localDay(new Date()),
-    instances: store.doc.value.items.map((it) => ({ id: it.id, module: it.module ?? it.id })),
-    docIds: knowledge.docs.value.map((d) => d.id),
-    skillIds: skills.skills.value.map((x) => x.id),
-    // v1.9：标题清单与 context.read 回喂同一份 cardChoices（标签串同源，模型抄标题不会抄错）
-    titles: cardChoices(store.doc.value.items, (m) => E.findModule(store.reg, m)?.title ?? m).map((c) => ({
-      title: c.label,
-      moduleId: c.module,
-      ...(c.id !== c.module ? { instanceId: c.id } : {}),
-    })),
-  }
-}
-
-/**
- * 执行一条**已校验**的动作，返回它的产出（读类动作才有）。
- *
- * **唯一的写入口**：提议「照做」与工具调用两条路都走它。两条路各写一份，
- * 就会出现"照着做能撤销、工具做的撤不掉"这种最难查的分叉 —— 底下的**卡片类**
- * `write*` 都进内容历史，撤销栈才认得。记忆 / 资料 / 技能走各自清单的存储
- * （v1.3 起 memory 如此，v1.10 起资料 / 技能同款：不进撤销栈，删除走清单里的两步）——
- * 这是既有取舍，别在这里替它们另造一层，也别让两条路各写各的。
- *
- * 失败一律 `throw`（不返回错误值）：调用方是 `runActions` / `runOneAction`，
- * 它俩把异常转成 `ok:false` 并继续/中止，那是它们的事。
- */
-function writeAction(a: AiAction): string | undefined {
-  // 多实例定点：instanceId 先解析成板上那个 item 的 (module, instance)，找不到就如实报错
-  const instId = 'instanceId' in a ? a.instanceId : undefined
-  const inst = instId ? store.doc.value.items.find((it) => it.id === instId) : undefined
-  if (instId && !inst) throw new Error(`它想定点写到「${instId}」，但版面上没有这张卡（可能刚被删了）`)
-  const mId = inst ? inst.module ?? inst.id : undefined
-  if (a.type === 'addCard') store.add(a.moduleId, 0, 0, a.variant)
-  else if (a.type === 'todo.add') cardDataApi.addTodo(a.text, mId, instId)
-  else if (a.type === 'ledger.add') cardDataApi.addLedger(a.date, a.cents, a.category, a.note ?? '', mId, instId)
-  else if (a.type === 'sticky.append') {
-    // 追加不覆盖：便签是用户的原文，AI 只往上添
-    const cur = stickyOf(cardDataApi.state, mId, instId)
-    writeSticky(cardDataApi.state, mId, instId, cur ? `${cur}\n${a.text}` : a.text)
-  } else if (a.type === 'countdown.set') {
-    writeCountdown(cardDataApi.state, mId, instId, { label: a.label, date: a.date })
-  } else if (a.type === 'habit.check') {
-    // 幂等：今天已打过就不重复加
-    const h = habitOf(cardDataApi.state, mId, instId)
-    writeHabit(cardDataApi.state, mId, instId, {
-      name: h.name,
-      days: [...new Set([...h.days, localDay(new Date())])].sort(),
-    })
-  } else if (a.type === 'todo.done') {
-    // 第四十一笔「跨卡批处理」：勾掉这张卡**第一条没做完**的待办。
-    // 幂等语义：全都做完了 = 用户的目标已经达成，安静成功（不报「没有待办」的错）
-    const open = todosOf(cardDataApi.state, mId, instId).find((t) => !t.done)
-    if (open) cardDataApi.toggleTodo(open.id, mId, instId)
-  } else if (a.type === 'todo.done_many' || a.type === 'habit.check_many') {
-    // 批量：titles 已在纯层折成 instanceIds（标题对不上的整条都被拒了，到这里每条都有效）。
-    // id 可能是实例 id 也可能是模块 id（单实例折叠的产物）—— 逐条解，与写入口头部同口径。
-    const today = localDay(new Date())
-    for (const cardId of a.instanceIds) {
-      const it = store.doc.value.items.find((x) => x.id === cardId)
-      const oneId = it?.id
-      const oneM = it ? it.module ?? it.id : cardId
-      if (a.type === 'todo.done_many') {
-        const open = todosOf(cardDataApi.state, oneM, oneId).find((t) => !t.done)
-        if (open) cardDataApi.toggleTodo(open.id, oneM, oneId)
-      } else {
-        const h = habitOf(cardDataApi.state, oneM, oneId)
-        if (!h.days.includes(today)) {
-          writeHabit(cardDataApi.state, oneM, oneId, {
-            name: h.name,
-            days: [...h.days, today].sort(),
-          })
-        }
-      }
-    }
-  } else if (a.type === 'memory.add') {
-    const rejected = memory.add(a.text)
-    if (rejected.length) throw new Error(rejected.join('；'))
-  } else if (a.type === 'knowledge.add') {
-    // v1.10：走资料自己的入库闸门（同名 / 份数 / 空 / 二进制都在 addDocs 里）——
-    // 拒收理由逐条回给回喂那条消息，不在这里另写第二套判据
-    const rejected = knowledge.add([{ name: a.name, text: a.text }])
-    if (rejected.length) throw new Error(rejected.join('；'))
-  } else if (a.type === 'skill.add') {
-    // v1.10：同款 —— 技能闸门（同名 / 名字帽 / 正文帽 / 二进制）在 addSkills 里
-    const rejected = skills.add([{ name: a.name, text: a.text }])
-    if (rejected.length) throw new Error(rejected.join('；'))
-  } else if (a.type === 'context.read') {
-    return contextReader.read(a)
-  } else if (a.type === 'task.current') {
-    // A1 只读：**以当前会话为准**解析任务（`@@act` 的「照做」发生在流结束、任务已结算之后，
-    // currentTaskId 已被清空；只信临时指针会对这类 provider 一直说「没有任务」）。
-    // 会话 id 兜底：本轮流 → 坞当前会话 → 最后才回落到本轮临时指针；找不到就如实说。
-    const convId = streamConv.value ?? sessions.activeId.value
-    const list = tasks?.tasks.value ?? []
-    const found =
-      (convId && tasks ? tasks.findByConversation(convId) : undefined) ??
-      pickCurrentTask(actTaskId ?? currentTaskId, list)
-    return taskSummary(found)
-  } else if (a.type === 'task.plan') {
-    // C5：计划写的是任务账本，不写用户卡片内容。按当前会话找任务；
-    // `done{tool}` 可能先于 `ai_chat` 响应（会话 id 未挂），回落到本轮临时 task id / @@act 轮次 id。
-    const convId = streamConv.value ?? sessions.activeId.value
-    const found =
-      (convId && tasks ? tasks.findByConversation(convId) : undefined) ??
-      (tasks ? pickCurrentTask(actTaskId ?? currentTaskId, tasks.tasks.value) : undefined)
-    if (!found || !tasks) throw new Error('这条会话还没有任务，计划无处可放')
-    tasks.setPlan(found.id, a.steps)
-    return `计划已更新（${a.steps.length} 步）`
-  }
-  return undefined
-}
-
-/**
- * **唯一执行路由**（C2.1，reviewer I-2；C2.2 审批成为入口前置条件）：组件只在这里把
- * 「写入口」与「MCP 通道」交给执行层一次 —— 之后不再有写入口 / MCP 通道的直调。
- * 判定、审批、执行、结算都在 `toolExec` 里，组件只剩 `await` 与界面。
- */
-const localToolNames = toolSpecs().map((t) => t.name)
-const toolRunner = createToolExecutor({
-  route: (name) => routeToolCall(name, localToolNames, turnIndex),
-  actionCtx,
-  apply: writeAction,
-  mcpCall: mcpExec.callTool,
-})
 
 /** 提议块顶上一句话（按状态变；只有坏行时单独一句 —— 别写成"等你点头"） */
 function actsHead(t: Turn): string {
@@ -946,12 +830,14 @@ function runActs(i: number): void {
     (convId && tasks ? tasks.findByConversation(convId)?.id : undefined) ??
     currentTaskId
   if (t.plan && planTaskId && tasks) tasks.adoptPlan(planTaskId, planStepsOf(t), t.runStartedAt)
+  // 整批「照做」属于同一条任务；actTaskId 固定为本轮 task id，逐条动作共用
+  const writeScope = actionScope(turnTaskId)
   const tracedApply = (a: AiAction): string | void | undefined => {
     const from = Date.now()
     let ok = false
     let failure: string | null = null
     try {
-      const out = toolRunner.apply(a)
+      const out = actionExec.apply(a, writeScope)
       ok = true
       return out
     } catch (err) {
@@ -993,14 +879,7 @@ function runActs(i: number): void {
       }
     }
   }
-  actTaskId = turnTaskId
-  const r = (() => {
-    try {
-      return runActions(t.actions, tracedApply)
-    } finally {
-      actTaskId = null
-    }
-  })()
+  const r = runActions(t.actions, tracedApply)
   const note = actionsNote(t.actions, r)
   const actSteps = actStepStatuses(t.actions, r)
   // 计划逐步写回：**状态来自同一份 `actSteps`**（不另算一遍），计划的一段对应批次的一段

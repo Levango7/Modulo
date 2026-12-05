@@ -128,10 +128,43 @@ describe('组件侧：唯一执行入口 + 审批不可跳过（源码守卫）'
   const DOCK = readFileSync(resolve(__dirname, '../../src/vue/components/ChatDock.vue'), 'utf8')
   /** C11.3：运行循环（含 ask 回调）已搬到 agentTurn；守卫要跟着走，别只守旧位置 */
   const TURN = readFileSync(resolve(__dirname, '../../src/vue/agentTurn.ts'), 'utf8')
+  /** B1：写入口 + 执行器装配搬到 App 级 actionExec；守卫跟着走 */
+  const EXEC = readFileSync(resolve(__dirname, '../../src/vue/actionExec.ts'), 'utf8')
+  /** 全仓源码快照：不只守 ChatDock，别把第二个装配点/注入点漏在别的文件里 */
+  const SRC = resolve(__dirname, '../../src')
+  const walk = (dir: string): string[] => {
+    const out: string[] = []
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const p = resolve(dir, ent.name)
+      if (ent.isDirectory()) out.push(...walk(p))
+      else if (/\.(?:ts|vue)$/.test(ent.name)) out.push(p)
+    }
+    return out
+  }
+  const SRC_FILES = walk(SRC).map((p) => ({
+    rel: p.slice(SRC.length + 1).replace(/\\/g, '/'),
+    src: readFileSync(p, 'utf8'),
+  }))
 
-  it('C2.2：执行器**恰好装配一处**（`createToolExecutor(` 只出现一次）', () => {
-    const hits = DOCK.match(/createToolExecutor\(/g) ?? []
-    expect(hits).toHaveLength(1)
+  it('B1：执行器**恰好装配一处**，且只在非 UI 服务里（`createToolExecutor(` 只出现一次）', () => {
+    expect(EXEC.match(/createToolExecutor\(/g) ?? [], 'actionExec 是唯一装配点').toHaveLength(1)
+    expect(DOCK, '对话坞不再装配执行器').not.toContain('createToolExecutor(')
+    const elsewhere = SRC_FILES.filter(
+      ({ rel, src }) =>
+        rel !== 'vue/toolExec.ts' && rel !== 'vue/actionExec.ts' && src.includes('createToolExecutor'),
+    ).map(({ rel }) => rel)
+    expect(elsewhere, '装配点只许在 actionExec.ts（toolExec.ts 只是定义）').toEqual([])
+  })
+
+  it('B1：除 App 装配 / 对话坞调用外，没有第二个 actionExec 注入点', () => {
+    const callers = SRC_FILES.filter(({ src }) => /actionExec\.(?:apply|runStep)\(/.test(src)).map(
+      ({ rel }) => rel,
+    )
+    expect(callers).toEqual(['vue/components/ChatDock.vue'])
+    const injectors = SRC_FILES.filter(({ src }) => /inject[^\n]*['"]actionExec['"]/.test(src)).map(
+      ({ rel }) => rel,
+    )
+    expect(injectors).toEqual(['vue/components/ChatDock.vue'])
   })
 
   it('组件里不再直调写入口 / MCP 通道 / 校验器 / 判定（都收在 toolExec）', () => {
@@ -151,12 +184,20 @@ describe('组件侧：唯一执行入口 + 审批不可跳过（源码守卫）'
     }
   })
 
-  it('执行只有一条路：`executeToolStep` 内一对一调 `runStep(s, ask)`（绑定形态）', () => {
-    expect(DOCK.match(/toolRunner\.runStep\(/g) ?? [], 'runStep 只许在 executeToolStep 里').toHaveLength(1)
-    expect(DOCK).toMatch(/toolRunner\.runStep\(s, ask\)/)
+  it('执行只有一条路：`executeToolStep` 内一对一调 `actionExec.runStep`（绑定形态）', () => {
+    expect(DOCK.match(/actionExec\.runStep\(/g) ?? [], 'runStep 只许在 executeToolStep 里').toHaveLength(1)
+    expect(DOCK).toMatch(/actionExec\.runStep\(s, ask, \{ \.\.\.actionScope\(\), turnIndex \}\)/)
     // C11.3：循环在 agentTurn，但执行仍只经组件注入的同一个 runStep 委托
     expect(TURN.match(/deps\.runStep\(s, ask\)/g) ?? [], '循环里只许一处 runStep 委托').toHaveLength(1)
     expect(DOCK).toMatch(/runStep: \(step, ask\) => executeToolStep\(step, ask\)/)
+  })
+
+  it('B1：UI 不再持有写入口 / 执行器 / MCP 直调；`@@act` 只经 actionExec.apply', () => {
+    for (const gone of ['toolRunner', 'writeAction(', 'createToolExecutor(', 'routeToolCall(', 'mcpExec.callTool(']) {
+      expect(DOCK, `对话框不该再出现 ${gone}`).not.toContain(gone)
+    }
+    expect(DOCK.match(/actionExec\.apply\(/g) ?? [], '照做只许经 App 级执行服务').toHaveLength(1)
+    expect(DOCK).toMatch(/actionExec\.apply\(a, writeScope\)/)
   })
 
   it('ask 回调是唯一问法：先落 pending，批准后回 running', () => {

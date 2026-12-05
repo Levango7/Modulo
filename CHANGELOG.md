@@ -11,6 +11,21 @@
 
 ## 未发布
 
+### B1：动作执行服务出 UI（2026-12-05）
+
+- 新增 `src/vue/actionExec.ts`：把 ChatDock 里的 `actionCtx` / 唯一写入口 `apply` /
+  工具执行器装配 `runStep` 移到 App 级非 UI 服务；`App.vue` 创建并 `provide('actionExec')`。
+- 执行服务不存可变会话 / task 状态：`ChatDock` 按本轮现传 `{ conversationId, taskId,
+  actTaskId }` 与当轮 `turnIndex`；两个宿主同时跑也不会串账。
+- **行为零变化**：`@@act`「照做」与原生 tool-calling 仍走同一个写入口；审批、MCP 参数快照、
+  本地校验闸门仍在 `toolExec`，没有放宽安全边界。任务轨迹 / 产物 / 计划状态仍由组件记账。
+- **结构变化**：ChatDock 不再出现 `writeAction` / `toolRunner` / `createToolExecutor` /
+  `routeToolCall` / MCP 直调；`actionExec.ts` 是唯一执行器装配点。ChatDock 1530 → **1409 行**。
+- 判据：新增 `tests/vue/actionExec.test.ts` 13 条；`toolExec.test.ts` 源码守卫改指非 UI 服务，并补全仓装配点 / 注入点扫描与并发 scope 交错用例。
+  全量 **3084 单测 / 168 文件**、E2E **214 条**、受测层分支 **94.83%**、JS **779.96 kB**。
+- **不做**：B2 前台 turns / 任务 / 工具循环搬 App；F-17 B 原生每调确认（暂缓）；lane 扩权；
+  history 自适应预算（另立切片）。
+
 ### C11.4b：只读旁路接 context.read（2026-12-05）
 
 - 新增 `src/vue/contextRead.ts`：把 ChatDock 的 `readContext` / `searchMine` 抽成 App 级
