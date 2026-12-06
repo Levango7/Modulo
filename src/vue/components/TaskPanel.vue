@@ -35,6 +35,8 @@ import { isDesktop } from '../useShell'
 const api = inject<TasksApi | null>('tasks', null)
 const sessions = inject<AiSessionsApi | null>('aiSessions', null)
 const bus = inject<CommandBus | null>('commandBus', null)
+/** B2b：只读窄口 —— 判断「查看会话」是不是正在跑的同一条（不拿宿主控件面） */
+const liveConversation = inject<{ current(): string | null } | null>('agentLiveConversation', null)
 /** C9：任务页 → 对话坞的一次性草稿（App 级共享；坞取走即清空） */
 const taskResume = inject<Ref<TaskResumeRequest | null> | null>('taskResume', null)
 /** C9：迟到交付判据 —— 载入完成后用户是否仍停在对话页 */
@@ -141,6 +143,12 @@ async function openConversation(t: Task): Promise<void> {
   if (!convId || !bus || !sessions) return
   const r = bus.dispatch('view.chat')
   if (!r.ok) return
+  /**
+   * B2b：正在跑的同一条会话 —— 宿主已有 live turns，**不要 load**。
+   * 首轮任务此时 Rust 还没 upsert 历史（流结束才写），load 会直接报「找不到会话」，
+   * 也会把 live 气泡换成空历史。只切页，ChatDock 挂载后直接看这一轮。
+   */
+  if (liveConversation?.current() === convId) return
   await nextTick()
   try {
     await sessions.load(convId)

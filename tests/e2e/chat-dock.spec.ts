@@ -3061,7 +3061,8 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     )
     await page.click('[data-task-open]')
     await page.waitForSelector('[data-chat-panel]', { timeout: 15000 })
-    // 同一条会话：历史载入不能把 live 轮取消或清掉
+    // 同一条会话：历史载入不能把 live 轮取消或清掉；首轮流还没落盘也不许报「找不到会话」
+    expect(await exists(page, '[data-chat-load-error]')).toBe(false)
     expect(await text(page, '[data-chat-thread]')).toContain('写到一半')
     expect(await exists(page, '[data-chat-stop]')).toBe(true)
     expect((await taskLedger(page))[0]?.status).toBe('running')

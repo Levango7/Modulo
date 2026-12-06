@@ -21,6 +21,8 @@ import { type PageId } from '../pages'
  */
 const props = defineProps<{
   page: PageId
+  /** B2b：窄屏侧栏藏起时，挂起审批也要有一个可见信号 */
+  taskBadge?: number
 }>()
 const emit = defineEmits<{
   (e: 'select', p: PageId): void
@@ -166,6 +168,14 @@ onBeforeUnmount(() => {
     >
       <span class="tip">{{ it.label }}</span>
       <component :is="it.icon" :size="19" />
+      <span
+        v-if="it.id === 'tasks' && (taskBadge ?? 0) > 0"
+        class="badge"
+        data-agent-badge-dock
+        :title="`${taskBadge} 项工具等待审批；回到对话坞处理`"
+        :aria-label="`${taskBadge} 项工具等待审批`"
+        >{{ (taskBadge ?? 0) > 9 ? '9+' : taskBadge }}</span
+      >
     </button>
     <!-- 第 5 枚「更多」：开全目的地抽屉（窄屏够不着其余八个目的地） -->
     <button class="dockitem more" data-appdock-more title="全部目的地" @click="emit('more')">
@@ -220,6 +230,22 @@ onBeforeUnmount(() => {
 .dockitem svg {
   width: 19px;
   height: 19px;
+}
+.dockitem .badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9px;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 .dockitem:hover {
   background: var(--brand-50);

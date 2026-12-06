@@ -232,6 +232,8 @@ function make(
     script?: (call: number) => AiEvent[]
     overlayOpen?: boolean
     mcpGate?: boolean
+    /** 只推正文、不推 done，且 ai_chat 返回 streamEnded=false：模拟 live 轮仍在跑 */
+    openEnded?: boolean
   } = {},
 ): Harness {
   const sessions = makeSessions()
@@ -266,6 +268,10 @@ function make(
         { t: 'text', delta: over.reply ?? 'hi' },
         { t: 'done', reason: 'stop' },
       ]
+      if (over.openEnded) {
+        _emit([{ t: 'text', delta: '写到一半' }])
+        return { conversationId: 'c1', streamEnded: false }
+      }
       _emit(events)
       return { conversationId: 'c1', streamEnded: true }
     },
@@ -687,6 +693,32 @@ describe('B2b agentForeground：任务归属与工具委托', () => {
     expect(h.actionExec.apply).not.toHaveBeenCalled()
   })
 
+  it('工具执行中途切到别会话：trace 仍记在 await 前的会话，不写进 B', async () => {
+    const h = make({
+      providers: [{ ...provider(), supportsTools: true }],
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'todo_add', args: { text: '买牛奶' } },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'text', delta: '加好了' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    h.sessions.activeId.value = 'c1'
+    h.actionExec.runStep.mockImplementationOnce(async (s: { id: string; name: string }) => {
+      // 模拟审批 / MCP 在途时用户切到 B
+      h.sessions.activeId.value = 'c2'
+      return { id: s.id, name: s.name, ok: true, result: 'ok', error: null, truncated: false }
+    })
+    await h.fg.runTurn('自动续轮', [], [], 'auto')
+    const record = h.tasks.api.recordTool as unknown as ReturnType<typeof vi.fn>
+    expect(record).toHaveBeenCalledWith('c1', expect.objectContaining({ name: 'todo_add' }))
+    expect(record).not.toHaveBeenCalledWith('c2', expect.anything())
+  })
+
   it('审批：ask 挂起时 runStep 不返回，批准后才放行（宿主不得绕过）', async () => {
     const h = make({
       providers: [{ ...provider(), supportsTools: true }],
@@ -800,6 +832,36 @@ describe('B2b agentForeground：卸载边界', () => {
     h.finishHang()
     await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('done'))
     expect(h.tasks.settle).toHaveBeenCalledWith('t1', 'done')
+  })
+
+  it('B2b：live 轮在 c1 时载入 c2 —— 必须取消并换成 c2 历史', async () => {
+    const h = make({ hang: true })
+    h.sessions.activeId.value = 'c1'
+    expect(await h.fg.send('c1 在跑', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('streaming'))
+    h.sessions.lastLoaded.value = {
+      id: 'c2',
+      messages: [{ role: 'user', content: '另一个会话', ts: 1 }],
+    }
+    await nextTick()
+    expect(h.fg.turns.value.map((t) => t.content)).toEqual(['另一个会话'])
+    expect(h.fg.busy.value).toBe(false)
+    expect(h.tasks.settle).toHaveBeenCalledWith('t1', 'cancelled')
+  })
+
+  it('B2b：新会话由 ai_chat 响应落 runConversationId 后，同会话 load 也不覆盖', async () => {
+    const h = make({ openEnded: true })
+    expect(await h.fg.send('新会话在跑', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.fg.currentConversationId()).toBe('c1'))
+    expect(h.fg.busy.value).toBe(true)
+    h.sessions.lastLoaded.value = {
+      id: 'c1',
+      messages: [{ role: 'user', content: '磁盘历史', ts: 1 }],
+    }
+    await nextTick()
+    expect(h.fg.turns.value.some((t) => t.content.includes('写到一半'))).toBe(true)
+    expect(h.fg.busy.value).toBe(true)
+    expect(h.tasks.settle).not.toHaveBeenCalled()
   })
 
   it('B2b：隐藏时新对话 epoch 仍收口', async () => {

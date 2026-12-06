@@ -1,5 +1,5 @@
 /**
- * B2a：App 级前台运行宿主（2026-12-06）。
+ * B2a / B2b：App 级前台运行宿主（2026-12-06 / 12-07）。
  *
  * 把 ChatDock 里的 `turns` / 执行控制 / `ai_chat` 传输 / `agentTurn` 循环 /
  * 任务账本胶水 / 工具清单与工具执行委托 / 队列调度搬到这里；组件只留输入、气泡
@@ -10,8 +10,9 @@
  * - `@@act` 的写入口（`actionExec.apply`）仍只由 ChatDock 调用；本宿主只替工具通道
  *   调 `runStep`（审批/校验/执行都在 toolExec）。这保持 B1 的「UI 不持执行器」结构，
  *   同时不把用户点击批量写入搬到后台。
- * - 任务账本 schema、`ai_chat` wire、审批语义不改；B2a 的卸载行为与旧 ChatDock
- *   逐字一致（detachDock = bump + 任务 cancelled + 按条件暂停队列）。
+ * - 任务账本 schema、`ai_chat` wire、审批语义不改；**B2b 起页面隐藏不取消在飞轮**：
+ *   `detachDock` 只暂停「开始下一条」，不 bump / 不结算 / 不清 turns；显式切会话、
+ *   新对话、停止与 App 退出仍按旧语义收口。
  */
 import { computed, nextTick, ref, watch, type Ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
@@ -81,6 +82,8 @@ export interface AgentForegroundApi {
   resumeArmed(): boolean
   /** UI 的「照做」用它做任务归属记录；写仍由 UI 自己 actionExec.apply */
   currentTaskId(): string | null
+  /** B2b：本轮实际所在会话（页面隐藏/任务页查看时用它判断是不是同一条在飞会话） */
+  currentConversationId(): string | null
   actionScope(actTaskId: string | null): ActionScope
   resolveApproval(id: string, ok: boolean): void
   /** 时间线单步状态（审批前 pending / 批准后 running） */
@@ -161,8 +164,6 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
   }
 
   function attachTaskConversation(turnTaskId: string | null, convId: string): void {
-    // 新会话在 ai_chat 返回前没有 activeId；记下本轮会话，供「查看会话」判断同一条
-    if (busy.value && !runConversationId) runConversationId = convId
     if (!deps.tasks || !turnTaskId) return
     deps.tasks.attachRun(turnTaskId, convId)
   }
@@ -270,12 +271,26 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
         deps.taskQueue.pause()
         return
       }
-      deps.taskQueue.takeNext()
-      providerId.value = provider.id
-      thinking.value = item.thinking
+      // 取到哪一条就执行哪一条：不要用 peek 的旧快照冒充 takeNext 的结果
+      const taken = deps.taskQueue.takeNext()
+      if (!taken) return
+      const picked = providers.value.find((p) => p.id === taken.providerId)
+      if (!picked) {
+        // 极小窗口：入队后 provider 被删。放回队列（顺序可能变）并暂停，不静默换家。
+        deps.taskQueue.enqueue({
+          goal: taken.goal,
+          providerId: taken.providerId,
+          thinking: taken.thinking,
+        })
+        deps.taskQueue.pause()
+        notice.value = '队列已暂停：这条任务的模型服务不存在了；请在队列条删除后重新发送'
+        return
+      }
+      providerId.value = picked.id
+      thinking.value = taken.thinking
       const left = deps.taskQueue.items.value.length
       notice.value = left ? `队列执行中，还有 ${left} 条` : null
-      await runTurn(item.goal, [], [], 'user')
+      await runTurn(taken.goal, [], [], 'user')
     } finally {
       // 旧 continuation 只复位自己那一闩；隐藏时绝不替新坞补调度
       if (seq === dispatchSeq) queueDispatching = false
@@ -313,6 +328,9 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
       beginTask,
       settleCurrentTask,
       attachTaskConversation,
+      noteConversation: (convId, token) => {
+        if (run.isCurrent(token) && busy.value) runConversationId = convId
+      },
       attachActions,
       setToolStepState,
       runStep: (s, ask) => executeToolStep(s, ask),
@@ -469,6 +487,9 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     },
     currentTaskId() {
       return currentTaskId
+    },
+    currentConversationId() {
+      return runConversationId
     },
     actionScope,
     resolveApproval(id, ok) {

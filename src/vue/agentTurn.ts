@@ -84,6 +84,11 @@ export interface AgentTurnDeps {
   beginTask(goal: string): void
   settleCurrentTask(status: 'done' | 'failed' | 'cancelled'): void
   attachTaskConversation(turnTaskId: string | null, convId: string): void
+  /**
+   * B2b：当前 token 的这一轮实际落在哪个会话。只在 token 仍有效时回调；
+   * 旧轮迟到响应不许改写宿主「正在跑的会话」（任务页查看/换会话判定依赖它）。
+   */
+  noteConversation?(convId: string, token: number): void
   attachActions(idx: number): void
   setToolStepState(idx: number, id: string, step: ActStep): void
   runStep(step: ToolStep, ask: ToolAsk): Promise<ToolResult>
@@ -279,6 +284,7 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
         return
       }
       conversationId.value = r.conversationId
+      deps.noteConversation?.(r.conversationId, token)
       deps.attachTaskConversation(turnTaskId, r.conversationId)
       if (!r.streamEnded) {
         streamConv.value = r.conversationId
@@ -339,6 +345,9 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
         return ok
       }
       const runFrom = Date.now()
+      // B2b/security：审批或 MCP 调用在途时用户可能切走；归属必须在 await 前固化，
+      // 否则工具名/参数摘要/产物会按「完成时的 activeId」记到另一条会话账本上。
+      const runConvId = streamConv.value ?? sessions.activeId.value
       const r = await deps.runStep(s, ask)
       const elapsedMs = toolElapsedMs(runFrom, Date.now(), askWaitMs)
       /**
@@ -346,7 +355,7 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
        * 审计也必须落账；等待审批期间被顶掉的（未执行）不记。归因优先本轮 task id。
        */
       if (!askedAborted) {
-        const convId = streamConv.value ?? sessions.activeId.value
+        const convId = runConvId
         const entry = toolEntryOf(s.name)
         const trace = {
           name: s.name,
