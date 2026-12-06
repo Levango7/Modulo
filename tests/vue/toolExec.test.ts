@@ -130,6 +130,8 @@ describe('组件侧：唯一执行入口 + 审批不可跳过（源码守卫）'
   const TURN = readFileSync(resolve(__dirname, '../../src/vue/agentTurn.ts'), 'utf8')
   /** B1：写入口 + 执行器装配搬到 App 级 actionExec；守卫跟着走 */
   const EXEC = readFileSync(resolve(__dirname, '../../src/vue/actionExec.ts'), 'utf8')
+  /** B2a：工具清单 / 工具执行委托 / 后台循环搬进 App 级 agentForeground；守卫跟过去 */
+  const FG = readFileSync(resolve(__dirname, '../../src/vue/agentForeground.ts'), 'utf8')
   /** 全仓源码快照：不只守 ChatDock，别把第二个装配点/注入点漏在别的文件里 */
   const SRC = resolve(__dirname, '../../src')
   const walk = (dir: string): string[] => {
@@ -156,15 +158,25 @@ describe('组件侧：唯一执行入口 + 审批不可跳过（源码守卫）'
     expect(elsewhere, '装配点只许在 actionExec.ts（toolExec.ts 只是定义）').toEqual([])
   })
 
-  it('B1：除 App 装配 / 对话坞调用外，没有第二个 actionExec 注入点', () => {
-    const callers = SRC_FILES.filter(({ src }) => /actionExec\.(?:apply|runStep)\(/.test(src)).map(
-      ({ rel }) => rel,
-    )
-    expect(callers).toEqual(['vue/components/ChatDock.vue'])
+  it('B1：动作执行只有两类调用点 —— 写入口只在对话坞（用户点击），runStep 只在宿主', () => {
+    const callers = (re: RegExp): string[] =>
+      SRC_FILES.filter(({ src }) => re.test(src)).map(({ rel }) => rel)
+    expect(callers(/actionExec\.apply\(/), '照做仍由 UI 发起').toEqual([
+      'vue/components/ChatDock.vue',
+    ])
+    expect(callers(/actionExec\.runStep\(/), '工具执行委托在宿主').toEqual([
+      'vue/agentForeground.ts',
+    ])
     const injectors = SRC_FILES.filter(({ src }) => /inject[^\n]*['"]actionExec['"]/.test(src)).map(
       ({ rel }) => rel,
     )
     expect(injectors).toEqual(['vue/components/ChatDock.vue'])
+    // B2a：控件面（runTurn / resolveApproval / detachDock）只能在对话坞里注入；
+    // 别的组件拿到它就能绕过「用户点按钮」直接驱动一轮或批准工具
+    const fgInjectors = SRC_FILES.filter(
+      ({ src }) => /inject[^\n]*['"]agentForeground['"]/.test(src),
+    ).map(({ rel }) => rel)
+    expect(fgInjectors).toEqual(['vue/components/ChatDock.vue'])
   })
 
   it('组件里不再直调写入口 / MCP 通道 / 校验器 / 判定（都收在 toolExec）', () => {
@@ -185,11 +197,12 @@ describe('组件侧：唯一执行入口 + 审批不可跳过（源码守卫）'
   })
 
   it('执行只有一条路：`executeToolStep` 内一对一调 `actionExec.runStep`（绑定形态）', () => {
-    expect(DOCK.match(/actionExec\.runStep\(/g) ?? [], 'runStep 只许在 executeToolStep 里').toHaveLength(1)
-    expect(DOCK).toMatch(/actionExec\.runStep\(s, ask, \{ \.\.\.actionScope\(\), turnIndex \}\)/)
-    // C11.3：循环在 agentTurn，但执行仍只经组件注入的同一个 runStep 委托
+    expect(FG.match(/actionExec\.runStep\(/g) ?? [], 'runStep 只许在宿主的 executeToolStep 里').toHaveLength(1)
+    expect(FG).toMatch(/actionExec\.runStep\(s, ask, \{ \.\.\.actionScope\(null\), turnIndex \}\)/)
+    expect(DOCK, '对话坞不再直调 runStep').not.toContain('actionExec.runStep(')
+    // C11.3：循环在 agentTurn，但执行仍只经宿主注入的同一个 runStep 委托
     expect(TURN.match(/deps\.runStep\(s, ask\)/g) ?? [], '循环里只许一处 runStep 委托').toHaveLength(1)
-    expect(DOCK).toMatch(/runStep: \(step, ask\) => executeToolStep\(step, ask\)/)
+    expect(FG).toMatch(/runStep: \(s, ask\) => executeToolStep\(s, ask\)/)
   })
 
   it('B1：UI 不再持有写入口 / 执行器 / MCP 直调；`@@act` 只经 actionExec.apply', () => {

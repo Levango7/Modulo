@@ -1,0 +1,751 @@
+/**
+ * B2a：App 级前台宿主（2026-12-06）。
+ *
+ * 这一层不挂组件：用 fake sessions / tasks / queue / stream 直接钉住
+ * 「发送与排队」「任务归属」「切会话 / 新对话 / 卸载的作废语义」「队列调度」。
+ * 真正的 `ai_chat` wire 与浏览器路径仍由 agentTurn / chat-dock E2E 覆盖。
+ */
+import { nextTick, ref, type Ref } from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+
+// 宿主只在桌面壳里拉 MCP 清单；单测用真 isDesktop 会永远走 early-return，钉不住 gather 后的守卫
+vi.mock('../../src/vue/useShell', () => ({ isDesktop: true }))
+
+import { createAgentForeground, type AgentForegroundDeps } from '../../src/vue/agentForeground'
+import type { AgentStreamApi, AgentStreamRequest } from '../../src/vue/agentStream'
+import type { AiEvent, HistoryMsg } from '../../src/vue/aiChat'
+import type { AiProvider } from '../../src/vue/aiSettings'
+import type { AiSessionsApi } from '../../src/vue/useAiSessions'
+import type { TasksApi } from '../../src/vue/useTasks'
+import type { TaskQueueApi } from '../../src/vue/useTaskQueue'
+import type { Task, TaskResumeRequest } from '../../src/vue/tasks'
+import type { ActionExecApi } from '../../src/vue/actionExec'
+import type { McpApi } from '../../src/vue/useMcp'
+import type { McpExecutionApi } from '../../src/vue/useMcpExecution'
+import type { EnqueueInput, QueuedTask } from '../../src/vue/taskQueue'
+import type { CardChoice } from '../../src/vue/aiChat'
+
+const provider = (id = 'p1'): AiProvider => ({
+  id,
+  kind: 'openai-compatible',
+  baseUrl: 'http://127.0.0.1:1234',
+  model: `m-${id}`,
+  supportsTools: false,
+})
+
+const chip = (): CardChoice => ({ id: 'c', module: 'knowledge', title: '资料', label: '资料' })
+
+interface SessionsHarness {
+  api: AiSessionsApi
+  activeId: Ref<string | null>
+  lastLoaded: Ref<{ id: string; messages: HistoryMsg[] } | null>
+  loadingConversation: Ref<boolean>
+  newChatEpoch: Ref<number>
+}
+
+function makeSessions(): SessionsHarness {
+  const activeId = ref<string | null>(null)
+  const lastLoaded = ref<{ id: string; messages: HistoryMsg[] } | null>(null)
+  const error = ref<string | null>(null)
+  const loading = ref(false)
+  const loadingConversation = ref(false)
+  const newChatEpoch = ref(0)
+  const loadEpoch = ref(0)
+  const items = ref([])
+  const startNew = vi.fn(() => {
+    activeId.value = null
+    newChatEpoch.value += 1
+  })
+  return {
+    api: {
+      items,
+      lastLoaded,
+      activeId,
+      error,
+      loading,
+      loadingConversation,
+      newChatEpoch,
+      loadEpoch,
+      refresh: vi.fn(async () => {}),
+      load: vi.fn(async () => ({ id: 'c1', messages: [] })),
+      remove: vi.fn(async () => {}),
+      clearAll: vi.fn(async () => {}),
+      startNew,
+    } as unknown as AiSessionsApi,
+    activeId,
+    lastLoaded,
+    loadingConversation,
+    newChatEpoch,
+  }
+}
+
+interface TasksHarness {
+  api: TasksApi
+  list: ReturnType<typeof ref<Task[]>>
+  start: ReturnType<typeof vi.fn>
+  attachRun: ReturnType<typeof vi.fn>
+  settle: ReturnType<typeof vi.fn>
+  reopen: ReturnType<typeof vi.fn>
+  findByConversation: ReturnType<typeof vi.fn>
+}
+
+function makeTasks(): TasksHarness {
+  const list = ref<Task[]>([])
+  let seq = 0
+  const start = vi.fn((goal: string): Task => {
+    const t: Task = {
+      id: `t${++seq}`,
+      goal,
+      createdAt: 0,
+      updatedAt: 0,
+      status: 'running',
+      conversationId: null,
+      runs: [],
+    }
+    list.value = [...list.value, t]
+    return t
+  })
+  const findByConversation = vi.fn(
+    (conv: string) => list.value.find((t) => t.conversationId === conv) as Task | undefined,
+  )
+  const settle = vi.fn((id: string, status: Task['status']) => {
+    const t = list.value.find((x) => x.id === id)
+    if (t) t.status = status
+  })
+  const reopen = vi.fn((id: string, conversationId?: string | null) => {
+    const t = list.value.find((x) => x.id === id)
+    if (t && conversationId !== undefined) t.conversationId = conversationId
+  })
+  const attachRun = vi.fn((id: string, conversationId: string) => {
+    const t = list.value.find((x) => x.id === id)
+    if (t) t.conversationId = conversationId
+  })
+  const api = {
+    tasks: list,
+    start,
+    attachRun,
+    settle,
+    findByConversation,
+    reopen,
+    recordTool: vi.fn(),
+    recordToolForTask: vi.fn(),
+    setPlan: vi.fn(),
+    adoptPlan: vi.fn(),
+    updatePlan: vi.fn(),
+    recordArtifact: vi.fn(),
+    remove: vi.fn(),
+    clear: vi.fn(),
+  } as unknown as TasksApi
+  return { api, list, start, attachRun, settle, reopen, findByConversation }
+}
+
+interface QueueHarness {
+  api: TaskQueueApi
+  items: ReturnType<typeof ref<QueuedTask[]>>
+  paused: ReturnType<typeof ref<boolean>>
+  manualPaused: ReturnType<typeof ref<boolean>>
+  enqueue: ReturnType<typeof vi.fn>
+  pause: ReturnType<typeof vi.fn>
+  resume: ReturnType<typeof vi.fn>
+  takeNext: ReturnType<typeof vi.fn>
+  full: { value: boolean }
+}
+
+function makeQueue(): QueueHarness {
+  const items = ref<QueuedTask[]>([])
+  const paused = ref(false)
+  const manualPaused = ref(false)
+  const full = { value: false }
+  let seq = 0
+  const enqueue = vi.fn((input: EnqueueInput) => {
+    if (full.value) return false
+    const q: QueuedTask = {
+      id: `q${++seq}`,
+      goal: input.goal,
+      providerId: input.providerId,
+      thinking: input.thinking,
+      createdAt: 0,
+    }
+    items.value = [...items.value, q]
+    return true
+  })
+  const pause = vi.fn((user = true) => {
+    paused.value = true
+    if (user) manualPaused.value = true
+  })
+  const resume = vi.fn(() => {
+    paused.value = false
+    manualPaused.value = false
+  })
+  const takeNext = vi.fn(() => {
+    const q = items.value[0]
+    if (q) items.value = items.value.slice(1)
+    return q
+  })
+  return {
+    api: {
+      items,
+      paused,
+      manualPaused,
+      enqueue,
+      remove: vi.fn(),
+      peek: vi.fn(() => items.value[0]),
+      takeNext,
+      pause,
+      resume,
+    } as unknown as TaskQueueApi,
+    items,
+    paused,
+    manualPaused,
+    enqueue,
+    pause,
+    resume,
+    takeNext,
+    full,
+  }
+}
+
+interface Harness {
+  fg: ReturnType<typeof createAgentForeground>
+  sessions: SessionsHarness
+  tasks: TasksHarness
+  queue: QueueHarness
+  providers: ReturnType<typeof ref<AiProvider[]>>
+  overlay: ReturnType<typeof ref<boolean>>
+  resume: ReturnType<typeof ref<TaskResumeRequest | null>>
+  requests: AgentStreamRequest[]
+  cancel: ReturnType<typeof vi.fn>
+  startNew: ReturnType<typeof vi.fn>
+  actionExec: { apply: ReturnType<typeof vi.fn>; runStep: ReturnType<typeof vi.fn> }
+  mcpGate: Ref<boolean>
+  gather: ReturnType<typeof vi.fn>
+}
+
+function make(
+  over: {
+    providers?: AiProvider[]
+    hang?: boolean
+    hangFirst?: boolean
+    reply?: string
+    script?: (call: number) => AiEvent[]
+    overlayOpen?: boolean
+    mcpGate?: boolean
+  } = {},
+): Harness {
+  const sessions = makeSessions()
+  const tasks = makeTasks()
+  const queue = makeQueue()
+  const providers = ref<AiProvider[]>(over.providers ?? [provider()])
+  const overlay = ref(over.overlayOpen ?? false)
+  const resume = ref<TaskResumeRequest | null>(null)
+  const requests: AgentStreamRequest[] = []
+  const cancel = vi.fn(async () => {})
+  const startNew = sessions.api.startNew as unknown as ReturnType<typeof vi.fn>
+  let call = 0
+  const stream: AgentStreamApi = {
+    async run(req, _token, _control, _emit) {
+      requests.push(req)
+      const hang = over.hang || (over.hangFirst && call === 0)
+      const n = call++
+      if (hang) return new Promise(() => {})
+      const events: AiEvent[] = over.script?.(n) ?? [
+        { t: 'text', delta: over.reply ?? 'hi' },
+        { t: 'done', reason: 'stop' },
+      ]
+      _emit(events)
+      return { conversationId: 'c1', streamEnded: true }
+    },
+  }
+  const apply = vi.fn()
+  const runStep = vi.fn(async (s: { id: string; name: string }) => ({
+    id: s.id,
+    name: s.name,
+    ok: true,
+    result: 'ok',
+    error: null,
+    truncated: false,
+  }))
+  const actionExec = { actionCtx: vi.fn(() => ({})), apply, runStep } as unknown as ActionExecApi
+  const mcpGate = ref(over.mcpGate ?? false)
+  const gather = vi.fn(async () => ({ entries: [], skipped: [] }))
+  const mcp = {
+    servers: ref([]),
+    gate: mcpGate,
+  } as unknown as McpApi
+  const mcpExec = { gather } as unknown as McpExecutionApi
+  const deps: AgentForegroundDeps = {
+    sessions: sessions.api,
+    tasks: tasks.api,
+    taskQueue: queue.api,
+    overlayOpen: overlay,
+    providers: () => providers.value,
+    memoryEntries: ref([]),
+    excerptOf: () => '',
+    actionExec,
+    mcp,
+    mcpExec,
+    taskResume: resume,
+    cancel,
+    stream,
+  }
+  const fg = createAgentForeground(deps)
+  // 单测代表「坞已挂载」的那一半世界；未挂载语义由 detachDock 用例单独钉
+  fg.attachDock()
+  return {
+    fg,
+    sessions,
+    tasks,
+    queue,
+    providers,
+    overlay,
+    resume,
+    requests,
+    cancel,
+    startNew,
+    actionExec: { apply, runStep },
+    mcpGate,
+    gather,
+  }
+}
+
+describe('B2a agentForeground：发送与排队', () => {
+  it('空文本 / 载入中：不建任务、不发请求', async () => {
+    const h = make()
+    expect(await h.fg.send('   ', [], [])).toBe('ignored')
+    h.sessions.loadingConversation.value = true
+    expect(await h.fg.send('你好', [], [])).toBe('ignored')
+    expect(h.requests).toHaveLength(0)
+    expect(h.tasks.start).not.toHaveBeenCalled()
+  })
+
+  it('正常发送：建任务、走同一传输层、完成后结算 done', async () => {
+    const h = make()
+    expect(await h.fg.send('你好', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('done'))
+    expect(h.requests).toHaveLength(1)
+    expect(h.requests[0]?.messages.at(-1)?.content).toContain('你好')
+    expect(h.tasks.start).toHaveBeenCalledWith('你好')
+    expect(h.tasks.settle).toHaveBeenCalledWith('t1', 'done')
+    expect(h.queue.enqueue).not.toHaveBeenCalled()
+  })
+
+  it('忙且可停：入队；引用 / 附件不进队列；满员保留草稿语义（返回 ignored）', async () => {
+    const h = make()
+    h.fg.run.busy.value = true
+    h.fg.run.stoppable.value = true
+    expect(await h.fg.send('带引用', [chip()], [])).toBe('ignored')
+    expect(h.fg.notice.value).toContain('排队暂不支持引用')
+    expect(await h.fg.send('先排着', [], [])).toBe('queued')
+    expect(h.queue.items.value).toHaveLength(1)
+    expect(h.fg.notice.value).toContain('已排队')
+    h.queue.full.value = true
+    expect(await h.fg.send('再排', [], [])).toBe('ignored')
+    expect(h.fg.notice.value).toContain('队列已满')
+  })
+
+  it('没有可用服务：不建任务也不发请求，notice 指向设置页', async () => {
+    const h = make({ providers: [] })
+    expect(await h.fg.send('你好', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.fg.notice.value).toContain('设置 → 实验室'))
+    expect(h.requests).toHaveLength(0)
+    expect(h.tasks.start).not.toHaveBeenCalled()
+  })
+
+  it('C9 交接：没有会话 id 时接回指定任务，而不是新建', async () => {
+    const h = make()
+    h.tasks.list.value = [
+      {
+        id: 't9',
+        goal: '旧任务',
+        createdAt: 0,
+        updatedAt: 0,
+        status: 'cancelled',
+        conversationId: null,
+        runs: [],
+      },
+    ]
+    h.fg.armResume('t9', null)
+    expect(h.fg.resumeArmed()).toBe(true)
+    expect(await h.fg.send('接着做', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.tasks.reopen).toHaveBeenCalledWith('t9', null))
+    expect(h.tasks.start).not.toHaveBeenCalled()
+  })
+})
+
+describe('B2a agentForeground：停止 / 卸载 / 新对话', () => {
+  it('停止：暂停队列、作废本轮、按 reject 收审批、取消远端当前会话', async () => {
+    const h = make()
+    h.fg.run.busy.value = true
+    h.fg.streamConv.value = 'c9'
+    await h.fg.stop()
+    expect(h.queue.pause).toHaveBeenCalled()
+    expect(h.fg.run.aborted).toBe(true)
+    expect(h.cancel).toHaveBeenCalledWith('c9')
+    expect(h.fg.streamConv.value).toBe('c9')
+  })
+
+  it('detachDock（B2a）：复刻卸载语义，但不取消远端；attach 恢复首条 provider', async () => {
+    const h = make({ hang: true })
+    expect(await h.fg.send('跑到一半', [], [])).toBe('started')
+    expect(h.tasks.start).toHaveBeenCalled()
+    h.fg.detachDock()
+    expect(h.fg.turns.value).toEqual([])
+    expect(h.fg.busy.value).toBe(false)
+    expect(h.fg.providerId.value).toBe('')
+    expect(h.fg.thinking.value).toBe('off')
+    expect(h.queue.pause).toHaveBeenCalled()
+    expect(h.tasks.settle).toHaveBeenCalledWith('t1', 'cancelled')
+    expect(h.cancel).not.toHaveBeenCalled()
+    h.fg.attachDock()
+    expect(h.fg.providerId.value).toBe('p1')
+  })
+
+  it('newConversation：暂停队列、清空运行态、走共享 startNew', () => {
+    const h = make()
+    h.fg.turns.value = [{ role: 'assistant', content: '旧', status: 'done', error: null }]
+    h.fg.newConversation()
+    expect(h.queue.pause).toHaveBeenCalled()
+    expect(h.fg.turns.value).toEqual([])
+    expect(h.startNew).toHaveBeenCalledTimes(1)
+  })
+
+  it('provider 被删：回落到第一条，避免发出必失败的请求', async () => {
+    const h = make()
+    h.providers.value = [provider('p2')]
+    await nextTick()
+    expect(h.fg.providerId.value).toBe('p2')
+  })
+
+  it('切会话：宿主换气泡 / 结算旧任务 / 暂停队列', async () => {
+    const h = make()
+    h.sessions.lastLoaded.value = {
+      id: 'c1',
+      messages: [{ role: 'user', content: '历史问题', ts: 1 }],
+    }
+    await nextTick()
+    expect(h.fg.turns.value.map((t) => t.content)).toEqual(['历史问题'])
+    expect(h.queue.pause).toHaveBeenCalled()
+  })
+
+  it('新对话 epoch：运行态收口（会话栏入口不必知道坞的局部变量）', async () => {
+    const h = make()
+    h.fg.turns.value = [{ role: 'assistant', content: '旧', status: 'done', error: null }]
+    h.sessions.newChatEpoch.value += 1
+    await nextTick()
+    expect(h.fg.turns.value).toEqual([])
+    expect(h.fg.busy.value).toBe(false)
+  })
+
+  it('全屏遮罩：level-trigger 暂停队列且不记为手动暂停', async () => {
+    const h = make()
+    h.overlay.value = true
+    await nextTick()
+    expect(h.queue.pause).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('B2a agentForeground：队列调度', () => {
+  it('成功取队首：新会话 + 用入队时的 provider / thinking 跑', async () => {
+    const h = make()
+    h.queue.items.value = [
+      { id: 'q1', goal: '排队任务', providerId: 'p1', thinking: 'high', createdAt: 0 },
+    ]
+    await h.fg.dispatchQueuedTask()
+    await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('done'))
+    expect(h.startNew).toHaveBeenCalledTimes(1)
+    expect(h.queue.takeNext).toHaveBeenCalledTimes(1)
+    expect(h.queue.items.value).toEqual([])
+    expect(h.fg.thinking.value).toBe('high')
+    expect(h.requests[0]?.messages.at(-1)?.content).toContain('排队任务')
+  })
+
+  it('会话载入中：暂停队列并说清原因，不取项', async () => {
+    const h = make()
+    h.queue.items.value = [
+      { id: 'q1', goal: '排队任务', providerId: 'p1', thinking: 'off', createdAt: 0 },
+    ]
+    h.sessions.loadingConversation.value = true
+    await h.fg.dispatchQueuedTask()
+    expect(h.queue.pause).toHaveBeenCalled()
+    expect(h.queue.takeNext).not.toHaveBeenCalled()
+    expect(h.fg.notice.value).toContain('会话载入中')
+  })
+
+  it('provider 已不存在：暂停并让用户删掉这条队列项', async () => {
+    const h = make()
+    h.queue.items.value = [
+      { id: 'q1', goal: '排队任务', providerId: 'gone', thinking: 'off', createdAt: 0 },
+    ]
+    await h.fg.dispatchQueuedTask()
+    expect(h.queue.pause).toHaveBeenCalled()
+    expect(h.queue.takeNext).not.toHaveBeenCalled()
+    expect(h.fg.notice.value).toContain('模型服务不存在')
+  })
+
+  it('C9 交接未消费：队列暂停，先让用户发接续消息', async () => {
+    const h = make()
+    h.queue.items.value = [
+      { id: 'q1', goal: '排队任务', providerId: 'p1', thinking: 'off', createdAt: 0 },
+    ]
+    h.resume.value = { text: '继续', taskId: 't1', conversationId: 'c1' }
+    await h.fg.dispatchQueuedTask()
+    expect(h.queue.pause).toHaveBeenCalled()
+    expect(h.queue.takeNext).not.toHaveBeenCalled()
+    expect(h.fg.notice.value).toContain('先发送接续任务')
+  })
+
+  it('连续两条：finally 再调度一次，串行跑完而不是只跑队首', async () => {
+    const h = make()
+    h.queue.items.value = [
+      { id: 'q1', goal: '第一条', providerId: 'p1', thinking: 'off', createdAt: 0 },
+      { id: 'q2', goal: '第二条', providerId: 'p1', thinking: 'off', createdAt: 0 },
+    ]
+    await h.fg.dispatchQueuedTask()
+    await vi.waitFor(() => expect(h.queue.items.value).toEqual([]))
+    await vi.waitFor(() => expect(h.requests).toHaveLength(2))
+    expect(h.queue.takeNext).toHaveBeenCalledTimes(2)
+    expect(h.startNew).toHaveBeenCalledTimes(2)
+  })
+
+  it('MCP gather 在途卸载：返回后不把上一轮的 skipped 提示写回新坞', async () => {
+    const h = make({ providers: [{ ...provider(), supportsTools: true }], mcpGate: true })
+    let release!: (v: { entries: []; skipped: string[] }) => void
+    h.gather.mockImplementationOnce(
+      () => new Promise<{ entries: []; skipped: string[] }>((r) => (release = r)),
+    )
+    expect(await h.fg.send('查工具', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.gather).toHaveBeenCalledTimes(1))
+    h.fg.detachDock()
+    release({ entries: [], skipped: ['服务 A 的清单没拉全'] })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(h.fg.notice.value).toBeNull()
+    expect(h.requests).toHaveLength(0)
+  })
+
+  it('dispatch 在途卸载：旧 continuation 不挡住重挂后的队列', async () => {
+    const h = make({ hangFirst: true })
+    h.queue.items.value = [
+      { id: 'q1', goal: '旧队列项', providerId: 'p1', thinking: 'off', createdAt: 0 },
+    ]
+    const old = h.fg.dispatchQueuedTask()
+    await vi.waitFor(() => expect(h.requests).toHaveLength(1))
+    h.fg.detachDock()
+    h.queue.api.resume()
+    h.queue.items.value = [
+      { id: 'q2', goal: '新队列项', providerId: 'p1', thinking: 'off', createdAt: 0 },
+    ]
+    h.fg.attachDock()
+    await h.fg.dispatchQueuedTask()
+    await vi.waitFor(() => expect(h.queue.items.value).toEqual([]))
+    expect(h.queue.takeNext).toHaveBeenCalledTimes(2)
+    expect(h.requests).toHaveLength(2)
+    void old
+  })
+})
+
+describe('B2a agentForeground：任务归属与工具委托', () => {
+  it('已在会话里：续聊挂既有任务（reopen）而不是再建一条，并回填会话', async () => {
+    const h = make()
+    h.sessions.activeId.value = 'c1'
+    h.tasks.list.value = [
+      {
+        id: 't7',
+        goal: '旧任务',
+        createdAt: 0,
+        updatedAt: 0,
+        status: 'running',
+        conversationId: 'c1',
+        runs: [],
+      },
+    ]
+    expect(await h.fg.send('继续聊', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.tasks.settle).toHaveBeenCalledWith('t7', 'done'))
+    expect(h.tasks.reopen).toHaveBeenCalledWith('t7')
+    expect(h.tasks.start).not.toHaveBeenCalled()
+    expect(h.tasks.attachRun).toHaveBeenCalledWith('t7', 'c1')
+  })
+
+  it('动作行解析在宿主：剥掉 @@act 正文、生成提议，但不调用写入口', async () => {
+    const h = make({ reply: '好的\n@@act {"type":"todo.add","text":"买牛奶"}' })
+    expect(await h.fg.send('加一条', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('done'))
+    const t = h.fg.turns.value.at(-1)
+    expect(t?.actions).toHaveLength(1)
+    expect(t?.content).toBe('好的')
+    expect(h.actionExec.apply).not.toHaveBeenCalled()
+  })
+
+  it('工具步：宿主只调 actionExec.runStep，scope 带本轮 task id 且 actTaskId=null', async () => {
+    const h = make({
+      providers: [{ ...provider(), supportsTools: true }],
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'todo_add', args: { text: '买牛奶' } },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'text', delta: '加好了' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    expect(await h.fg.send('加一条', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.actionExec.runStep).toHaveBeenCalledTimes(1))
+    const scope = h.actionExec.runStep.mock.calls[0]?.[2] as {
+      taskId: string | null
+      actTaskId: string | null
+    }
+    expect(scope.taskId).toBe('t1')
+    expect(scope.actTaskId).toBeNull()
+    expect(h.actionExec.apply).not.toHaveBeenCalled()
+  })
+
+  it('审批：ask 挂起时 runStep 不返回，批准后才放行（宿主不得绕过）', async () => {
+    const h = make({
+      providers: [{ ...provider(), supportsTools: true }],
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'todo_add', args: { text: '买牛奶' } },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'text', delta: '加好了' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    let resolved = false
+    h.actionExec.runStep.mockImplementationOnce(async (s: { id: string; name: string }, ask: () => Promise<boolean>) => {
+      await ask()
+      resolved = true
+      return {
+        id: s.id,
+        name: s.name,
+        ok: true,
+        result: 'ok',
+        error: null,
+        truncated: false,
+      }
+    })
+    expect(await h.fg.send('加一条', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.fg.run.pendingApprovals()).toBe(1))
+    expect(resolved).toBe(false)
+    expect(h.actionExec.apply).not.toHaveBeenCalled()
+    h.fg.resolveApproval('x1', true)
+    await vi.waitFor(() => expect(resolved).toBe(true))
+    await vi.waitFor(() => expect(h.requests).toHaveLength(2))
+  })
+})
+
+describe('B2a agentForeground：卸载边界', () => {
+  it('冷挂载后立即卸载（无任务无队列）不留下手动暂停', () => {
+    const h = make()
+    h.fg.detachDock()
+    expect(h.queue.pause).not.toHaveBeenCalled()
+  })
+
+  it('队列有落盘项但当前空闲：卸载仍按旧条件暂停（不把跑过东西当必要条件）', () => {
+    const h = make()
+    h.queue.items.value = [
+      { id: 'q1', goal: '排队任务', providerId: 'p1', thinking: 'off', createdAt: 0 },
+    ]
+    h.fg.detachDock()
+    expect(h.queue.pause).toHaveBeenCalled()
+  })
+
+  it('挂载时遮罩已开：attachDock 等价旧组件 immediate watch，当场 pause(false)', () => {
+    const h = make({ overlayOpen: true })
+    expect(h.queue.pause).toHaveBeenCalledWith(false)
+  })
+
+  it('C9 交接期间切到别的会话：不接回旧任务并如实提示', async () => {
+    const h = make()
+    h.sessions.activeId.value = 'c2'
+    h.tasks.list.value = [
+      {
+        id: 't9',
+        goal: '旧任务',
+        createdAt: 0,
+        updatedAt: 0,
+        status: 'cancelled',
+        conversationId: null,
+        runs: [],
+      },
+    ]
+    h.fg.armResume('t9', 'c1')
+    expect(await h.fg.send('普通消息', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.fg.notice.value).toContain('已切换到其他会话'))
+    expect(h.tasks.reopen).not.toHaveBeenCalledWith('t9', null)
+    expect(h.tasks.start).toHaveBeenCalledWith('普通消息')
+  })
+
+  it('未挂载：lastLoaded / newChatEpoch / overlay / dispatch 都不动宿主状态', async () => {
+    const h = make()
+    h.fg.detachDock()
+    h.queue.pause.mockClear()
+    const sentinel = [{ role: 'assistant' as const, content: '哨兵', status: 'done' as const, error: null }]
+    h.fg.turns.value = sentinel
+    h.sessions.lastLoaded.value = {
+      id: 'c1',
+      messages: [{ role: 'user', content: '不该进来', ts: 1 }],
+    }
+    h.sessions.newChatEpoch.value += 1
+    h.overlay.value = true
+    await nextTick()
+    expect(h.fg.turns.value).toEqual(sentinel)
+    expect(h.queue.pause).not.toHaveBeenCalled()
+    h.queue.items.value = [
+      { id: 'q1', goal: '不该跑', providerId: 'p1', thinking: 'off', createdAt: 0 },
+    ]
+    await h.fg.dispatchQueuedTask()
+    expect(h.queue.takeNext).not.toHaveBeenCalled()
+  })
+
+  it('App 卸载：结算当前任务、暂停队列、不取消远端', async () => {
+    const h = make({ hang: true })
+    expect(await h.fg.send('跑到一半', [], [])).toBe('started')
+    h.fg.dispose()
+    expect(h.tasks.settle).toHaveBeenCalledWith('t1', 'cancelled')
+    expect(h.queue.pause).toHaveBeenCalled()
+    expect(h.cancel).not.toHaveBeenCalled()
+  })
+
+  it('App 卸载：挂起的审批按拒绝收尾，工具不执行、也不再续轮', async () => {
+    const h = make({
+      providers: [{ ...provider(), supportsTools: true }],
+      script: () => [
+        { t: 'toolStart', id: 'x1', name: 'todo_add', args: { text: '买牛奶' } },
+        { t: 'done', reason: 'tool' },
+      ],
+    })
+    h.actionExec.runStep.mockImplementationOnce(async (s: { id: string; name: string }, ask: () => Promise<boolean>) => {
+      await ask()
+      return { id: s.id, name: s.name, ok: false, result: '', error: '拒绝', truncated: false }
+    })
+    expect(await h.fg.send('加一条', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.fg.run.pendingApprovals()).toBe(1))
+    h.fg.dispose()
+    expect(h.fg.run.pendingApprovals()).toBe(0)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(h.requests).toHaveLength(1)
+    expect(h.actionExec.apply).not.toHaveBeenCalled()
+  })
+
+  it('停止时取消失败：只有当前 token 仍有效才写 notice', async () => {
+    const h = make()
+    h.cancel.mockRejectedValueOnce(new Error('IPC 断了'))
+    h.fg.run.busy.value = true
+    h.fg.streamConv.value = 'c9'
+    await h.fg.stop()
+    expect(h.fg.notice.value).toContain('IPC 断了')
+  })
+
+  it('新对话：清运行态并走 startNew（队列暂停一次以上不算错）', async () => {
+    const h = make()
+    h.fg.turns.value = [{ role: 'assistant', content: '旧', status: 'done', error: null }]
+    h.fg.newConversation()
+    expect(h.fg.turns.value).toEqual([])
+    expect(h.startNew).toHaveBeenCalledTimes(1)
+    expect(h.queue.pause).toHaveBeenCalled()
+  })
+})

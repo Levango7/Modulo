@@ -9,27 +9,26 @@
  *
  * 四条纪律：
  * 1. **判定全在 `aiChat.ts` / `aiActions.ts`**：流式三态、`@` 解析、引用块预算、历史气泡
- *    过滤、提议状态随时间线的映射 —— 这里只做 Channel / invoke / 焦点 / 滚动这些
- *    "必须活在组件里"的事。
+ *    过滤、提议状态随时间线的映射；B2a 起 `ai_chat` 传输与运行循环在 `agentForeground`，
+ *    这里只做摘要 invoke / 焦点 / 滚动 / 渲染这些"必须活在组件里"的事。
  * 2. **不探测、不预加载**：provider 列表读的是启动时 hydrate 的 `ai-settings.v1` 镜像；
  *    发一条消息 = 一次 `ai_chat`。没配就当场提示并把入口指到「设置 → 实验室」。
  * 3. **历史由 Rust 单点落盘**：本组件只在流结束时刷新列表，不自己存一份。
  * 4. **附件不落历史**：文件正文只随这一轮请求发出去，历史里只留问答本身。
  *
  * 拆件（F-15 P0 §三.2）：时间线 / composer / 空态各自成组件（`ChatTimeline` /
- * `ChatComposer` / `ChatEmpty`）。这一层留的是**状态机本身** —— 发送、流式、token 作废、
- * 提议执行 —— 它仨互相咬合，拆成 composable 会在四份 ref 之间来回传，风险大于收益。
+ * `ChatComposer` / `ChatEmpty`）。B2a 起**运行态**（turns / `ai_chat` 传输 / agentTurn 循环 /
+ * 任务账本胶水 / 工具委托 / 队列调度）已搬进 App 级 `agentForeground`；这一层只留
+ * UI 状态机 —— 草稿 / 引用 / 附件、输入与 `@`、滚动、渲染、「照做·算了」与摘要入口。
+ * `@@act` 的用户点击仍由这里发起并直调 `actionExec.apply`（B1 安全边界）。
  */
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch, type Ref } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import * as E from '@levango7/engine'
-import { createAgentStream } from '../agentStream'
-import { createAgentTurn, type Turn } from '../agentTurn'
-import type { CardDataApi } from '../cardData'
+import type { Turn } from '../agentTurn'
 import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
-import type { LayoutStore, StorageAdapter } from '../store'
-import { AI_DOC_KEY, parseAiDoc } from '../aiSettings'
+import type { LayoutStore } from '../store'
 import {
   ATTACH_MAX_BYTES,
   addFiles,
@@ -38,7 +37,6 @@ import {
   contextBlock,
   contextUsage,
   cardChoices,
-  excerptFor,
   filesSummary,
   filterChoices,
   mentionQuery,
@@ -48,17 +46,13 @@ import {
   summaryText,
   toolArgsHint,
   toolRows,
-  turnsFromHistory,
   type CardChoice,
   type MountedFile,
   type PickedText,
-  type ToolResult,
-  type ToolStep,
 } from '../aiChat'
-import { docChoices, excerptWithDocs } from '../knowledge'
-import { skillChoices, excerptWithSkills } from '../skills'
+import { docChoices } from '../knowledge'
+import { skillChoices } from '../skills'
 import type { KnowledgeApi } from '../useKnowledge'
-import type { MemoryApi } from '../useMemory'
 import type { SkillsApi } from '../useSkills'
 import {
   actionLabel,
@@ -68,21 +62,13 @@ import {
   actStepStatuses,
   artifactOf,
   isActionResult,
-  parseActions,
   proposalLabels,
   runActions,
   timelineRows,
-  toolSpecs,
-  type ActStep,
   type AiAction,
-  type ToolSpecLite,
 } from '../aiActions'
-import type { McpApi } from '../useMcp'
-import type { McpExecutionApi } from '../useMcpExecution'
-import { mergeToolLists } from '../mcpTools'
-import { isDesktop } from '../useShell'
 import ChatTimeline from './ChatTimeline.vue'
-import { toolElapsedMs, type ToolAsk } from '../toolExec'
+import { toolElapsedMs } from '../toolExec'
 import { toolEntryOfAction } from '../toolRegistry'
 import type { TasksApi } from '../useTasks'
 import type { TaskResumeRequest, ToolTrace } from '../tasks'
@@ -95,10 +81,9 @@ import {
 } from '../plan'
 import type { TaskQueueApi } from '../useTaskQueue'
 import type { AgentRuntimeApi } from '../agentRuntime'
-import type { ActionExecApi, ActionScope } from '../actionExec'
+import type { ActionExecApi } from '../actionExec'
+import type { AgentForegroundApi } from '../agentForeground'
 import AgentLanePanel from './AgentLanePanel.vue'
-import { queueGate, TASK_QUEUE_MAX } from '../taskQueue'
-import { createAgentRunControl } from '../agentRun'
 import { historyCharsOf, historyMaxFor, historyNoteText } from '../historyPolicy'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
@@ -106,24 +91,13 @@ import ChatEmpty from './ChatEmpty.vue'
 const props = defineProps<{ expanded: boolean; full?: boolean }>()
 const emit = defineEmits<{ (e: 'update:expanded', v: boolean): void }>()
 
-const storage = inject<StorageAdapter>('storage')!
 const store = inject<LayoutStore>('store')!
-const cardDataApi = inject<CardDataApi>('cardData')!
-/** C12 / I1：设置页保存 provider 后递增；chat 视图的坞不会因关设置而卸载，靠它触发重读 */
-const aiSettingsVersion = inject<Ref<number> | null>('aiSettingsVersion', null)
 const commandBus = inject<CommandBus>('commandBus')!
 const sessions = inject<AiSessionsApi>('aiSessions')!
 const knowledge = inject<KnowledgeApi>('knowledge')!
-const memory = inject<MemoryApi>('memory')!
 const skills = inject<SkillsApi>('skills')!
-/**
- * MCP 的两份应用级单例（J1 执行半）。**必须是 App 那一份**（`App.vue` 的
- * `provide('mcp')` / `provide('mcpExecution')`）：设置页与坞各 new 一份的话，
- * 用户在设置里刚「允许本会话使用」的服务，坞这边看不见（两份 ref），
- * 而确认态更严重 —— Rust `McpState.confirmed` 只认那一次 `mcp_confirm`，两端会永久分叉。
- */
-const mcp = inject<McpApi>('mcp')!
-const mcpExec = inject<McpExecutionApi>('mcpExecution')!
+/** B2a：台前运行宿主（App 级）；坞只读它的状态、调它的动作 */
+const foreground = inject<AgentForegroundApi>('agentForeground')!
 
 /**
  * C11.3：一轮对话的类型随运行循环搬到 `agentTurn.ts`（`Turn`）。
@@ -131,47 +105,29 @@ const mcpExec = inject<McpExecutionApi>('mcpExecution')!
  */
 
 const draft = ref('')
-const turns = ref<Turn[]>([])
-const conversationId = sessions.activeId
-/** C11.1：执行控制（token / busy / stoppable / 停止 / 审批等待者）抽到可复用原语 */
-const run = createAgentRunControl()
-/** C11.2：一轮 ai_chat 的传输层（Channel / 归一 / token 过滤 / done 记账） */
-const agentStream = createAgentStream()
-/** 正在流式输出的那个会话 id —— 「停止」按的就是它 */
-const streamConv = run.streamConv
-const busy = run.busy
-const stoppable = run.stoppable
-const notice = run.notice
-
-/** 挂着的审批一律按「拒绝」收尾（token 前移 / 停止 / 卸载共用） */
-const flushApprovals = (): void => run.flushApprovals()
+const turns = foreground.turns
+const run = foreground.run
+const streamConv = foreground.streamConv
+const busy = foreground.busy
+const stoppable = foreground.stoppable
+const notice = foreground.notice
+const providers = foreground.providers
+const providerId = foreground.providerId
+const thinking = foreground.thinking
+const excerptOf = foreground.excerptOf
 
 /** 作废旧的这一轮：token 前移 + 清挂起的审批（顺序不能反 —— 先清再前移也行，但不许只前移） */
 const bumpToken = (): number => run.bump()
 
 /** 时间线上的「允许 / 拒绝」按钮走这里（`ChatTimeline` 的 `tool-allow` / `tool-deny`） */
 function resolveToolApproval(id: string, ok: boolean): void {
-  run.resolveApproval(id, ok)
-}
-
-/** 把某一步的时间线状态改掉（审批前先落 `pending`，批准后回 `running`） */
-function setToolStepState(idx: number, id: string, step: ActStep): void {
-  const cur = turns.value[idx]
-  if (!cur?.tools) return
-  turns.value[idx] = {
-    ...cur,
-    tools: { ...cur.tools, steps: cur.tools.steps.map((x) => (x.id === id ? { ...x, step } : x)) },
-  }
+  foreground.resolveApproval(id, ok)
 }
 
 /**
- * 任务账本（C3，2026-11-30）：对话坞是**任务的唯一创建者**。
- *
- * 一条委托 = 一段对话的第一条消息；这里只记目标（那一句）与状态，
- * 不复制消息正文 —— 全文在那次对话自己的历史里。
- *
- * `currentTaskId` 是"这一轮记在哪条任务上"：由 `runTurn` 立、由结算清。
- * 迟到的帧不会误结算 —— 那几条路都在前面有 token 守卫。
+ * 任务账本（C3）/ 串行队列（C10）/ 只读旁路（C11.4a）/ 执行服务（B1）都是 App 级单例。
+ * B2a 起任务的创建与结算随运行循环进 `agentForeground`；坞只读任务页要用的列表，
+ * 以及在「照做」时把本轮 task id 交给执行服务做归属。
  */
 const tasks = inject<TasksApi | null>('tasks', null)
 /** C10：串行任务队列（App 一份） */
@@ -180,114 +136,10 @@ const taskQueue = inject<TaskQueueApi | null>('taskQueue', null)
 const agentRuntime = inject<AgentRuntimeApi | null>('agentRuntime', null)
 /** B1：动作执行服务（App 级；唯一写入口 + 工具路由装配，组件不再持执行器） */
 const actionExec = inject<ActionExecApi>('actionExec')!
-/** C10：设置/模板/命令面板/引导等全屏遮罩打开时暂停队列（chat 坞不会卸载） */
-const overlayOpen = inject<Ref<boolean> | null>('overlayOpen', null)
-watch(
-  () => overlayOpen?.value ?? false,
-  (v) => {
-    // 遮罩暂停不算「用户手动暂停」：关闭后入队/继续仍可恢复自动执行
-    if (v) taskQueue?.pause(false)
-  },
-  { immediate: true },
-)
-let currentTaskId: string | null = null
-
-/**
- * B1：本轮动作执行的归属。会话 / task id 在动作发生的那一刻现读（与旧写入口同口径），
- * `actTaskId` 只在 `@@act` 批处理里显式传入；工具路径固定 null。
- */
-function actionScope(actTaskId: string | null = null): ActionScope {
-  return {
-    conversationId: streamConv.value ?? sessions.activeId.value,
-    taskId: currentTaskId,
-    actTaskId,
-  }
-}
-
-/** 这一轮开始：老对话挂已有任务（没有就补建一条），新对话建一条 */
-function beginTask(goal: string): void {
-  if (!tasks) return
-  const conv = conversationId.value
-  if (conv) {
-    // C9：交接要求的是别的会话 = 用户在载入期间切走了 —— 这次发送按当前会话的普通消息
-    // 处理，并如实说一句，免得用户以为还在接着原任务。
-    if (resumeTaskId !== null && conv !== resumeConvId) {
-      notice.value = '已切换到其他会话，这次不再接回原任务'
-    }
-    // 会话已给出权威归属：C9 的临时指针无论用没用上都必须作废。
-    resumeTaskId = null
-    resumeConvId = null
-    const found = tasks.findByConversation(conv)
-    if (found) {
-      // 同一会话的后续消息：追加一次 run、状态回 running（C3.1，reviewer I-3）——
-      // 不这样的话任务一旦终态，后续的 stop / error 全是 no-op。
-      tasks.reopen(found.id)
-      currentTaskId = found.id
-    } else {
-      currentTaskId = tasks.start(goal).id
-    }
-    return
-  }
-  /**
-   * C9：任务页「继续」一条**首轮就失败、没有会话 id** 的任务。
-   * 只认交接时那条任务（可能已被删）；找不到就照常新建，绝不把消息挂到别的任务上。
-   */
-  if (resumeTaskId) {
-    const target = tasks.tasks.value.find((t) => t.id === resumeTaskId)
-    const resumedConv = resumeConvId
-    resumeTaskId = null
-    resumeConvId = null
-    resumeText = ''
-    if (target) {
-      // 原会话没打开（已删 / 瞬时失败）：如实说一句，别让它看起来像无声换会话
-      if (resumedConv !== null) notice.value = '原会话未能打开，将在新会话继续'
-      // 新 run 从 null 起跑：目标会话可能已被删，不能把旧 id 复制进来；
-      // `ai_chat` 返回后 attachConversation 会把任务与新 run 一起接到新会话。
-      tasks.reopen(target.id, null)
-      currentTaskId = target.id
-      return
-    }
-  }
-  currentTaskId = tasks.start(goal).id
-}
-
-/**
- * `ai_chat` 返回会话 id 后，把它挂到**本轮**任务的这次运行上。
- *
- * 用本轮捕获的 `turnTaskId` 而不是可变的 `currentTaskId`：`done` 可能先于响应到达
- * （桩的 `__STUB_AI_DONE_BEFORE_RESOLVE__` 与 Rust spawn 后立刻返回都允许这种时序），
- * 那时 `settleCurrentTask` 已经把 `currentTaskId` 清空 —— 再读它就永远挂不上会话
- * （reviewer I-2：任务页没有「查看会话」、下次还会建出第二条任务）。
- */
-function attachTaskConversation(turnTaskId: string | null, convId: string): void {
-  if (!tasks || !turnTaskId) return
-  tasks.attachRun(turnTaskId, convId)
-}
-
-/** 结算这一轮的任务（幂等：已终态的任务在 `settleTask` 里原样返回） */
-function settleCurrentTask(status: 'done' | 'failed' | 'cancelled'): void {
-  if (!tasks || !currentTaskId) return
-  tasks.settle(currentTaskId, status)
-  currentTaskId = null
-}
-/**
- * 用户按了「停止」。F4c-1 起工具是在**流结束之后**才执行的，那时 `ai_chat_cancel`
- * 已经没有在跑的请求可取消 —— 光靠它拦不住执行与续跑，所以单独记一个标志。
- * 每次用户主动发新消息时清掉（`run.clearAbort()`）。
- */
-/** C5：`@@act` 批处理的 task id 现在随 `actionScope` 传给执行服务，不在组件里存可变指针 */
-/**
- * C11.3：一轮对话的工具清单缓存搬到 `agentTurn.ts`；这里只留**路由索引** ——
- * `actionExec.runStep` 用它做本地 / MCP 路由。`prepareTurnTools` 合并清单时同步更新；
- * 两者同源，模型不会调到一个已从清单拿掉、却还路由到旧服务的工具。
- */
-let turnIndex: ReadonlyMap<string, string> = new Map()
 
 const chips = ref<CardChoice[]>([])
 const picker = ref<CardChoice[]>([])
 const pickerIndex = ref(0)
-/** 思考档位是**偏好**：换会话也留着（用户的说话习惯不该每条对话重设一遍） */
-const thinking = ref('off')
 /** 附件属于**这次对话**：新对话 / 切会话就清空（文件正文不进历史） */
 const files = ref<MountedFile[]>([])
 
@@ -303,10 +155,6 @@ const threadEl = ref<HTMLElement | null>(null)
  * `immediate` 覆盖「交接先写好、坞后挂载」；TaskPanel 也可能在挂载后才写，watch 同样收得到。
  */
 const taskResume = inject<Ref<TaskResumeRequest | null> | null>('taskResume', null)
-/** 本次草稿要接回的任务（只在「没有会话 id」的首轮失败任务上用到，见 beginTask） */
-let resumeTaskId: string | null = null
-/** 交接里那次的会话 id：发送时若已切到别的会话，就不接回（C9 安全回执 N-2） */
-let resumeConvId: string | null = null
 /** 交接原文：新对话时只在草稿仍是这段原文的情况下清掉（不误删用户改过的字） */
 let resumeText = ''
 watch(
@@ -318,8 +166,7 @@ watch(
     // 由会话归属决定（M-2 的既有取舍：改写草稿仍算接续）。
     const keep = draft.value.trim() !== ''
     if (!keep) draft.value = v.text
-    resumeTaskId = v.taskId
-    resumeConvId = v.conversationId
+    foreground.armResume(v.taskId, v.conversationId)
     resumeText = v.text
     if (keep) return
     expand()
@@ -337,25 +184,13 @@ watch(sessions.newChatEpoch, () => {
   resetConversationState()
 })
 
-/** provider 列表**每次发送时现读**（用户可能刚在设置里加了服务；读的是镜像，零 IO） */
-const providers = computed(() => {
-  // 设置页保存后 bump 版本号：chat 视图的坞不卸载，不读这一下会一直拿旧镜像
-  void aiSettingsVersion?.value
-  return parseAiDoc(storage.get(AI_DOC_KEY))
-})
-const providerId = ref('')
+/** provider 列表在宿主里每次发送时现读；这里只做模型名兜底 */
 const providerModel = computed<string>(() => {
   const p = providers.value.find((x) => x.id === providerId.value) ?? providers.value[0]
   /* model 与 id 都可能为空（用户新建了服务但没填模型名）——兜到一句人话，界面不出现空白控件 */
   return p?.model || p?.id || '未配置模型'
 })
 
-/** 引用摘录的**唯一入口**：技能 → 资料 → 卡片三层薄壳叠成一个函数，四处的口径因此同源 */
-const excerptOf = (c: CardChoice): string =>
-  excerptWithSkills(
-    skills.skills.value,
-    excerptWithDocs(knowledge.docs.value, (x) => excerptFor(x, cardDataApi.state)),
-  )(c)
 const chipsDocs = computed(() => chips.value.filter((c) => c.module === 'knowledge').length)
 const chipsSkills = computed(() => chips.value.filter((c) => c.module === 'skills').length)
 const usage = computed(() => contextUsage(chips.value, excerptOf))
@@ -376,52 +211,6 @@ const permLine = computed(() =>
   permNote(chips.value.length - chipsDocs.value - chipsSkills.value, chipsDocs.value, chipsSkills.value),
 )
 const filesNote = computed(() => filesSummary(files.value))
-
-/**
- * C11.3：一轮的运行循环（流 → 工具 → 回灌 → 续跑）搬进 `agentTurn.ts`。
- * 组件仍是业务状态的唯一所有者：任务归属 / 动作解析 / 工具执行 / 清单合并 / 队列
- * 全通过下面的回调注入；这里只保留 `runTurn` 这个名字给调用点。
- */
-const { runTurn } = createAgentTurn({
-  run,
-  turns,
-  busy,
-  streamConv,
-  stoppable,
-  notice,
-  conversationId,
-  providers,
-  providerId,
-  thinking,
-  memoryEntries: memory.entries,
-  excerptOf,
-  sessions,
-  tasks,
-  taskQueue,
-  agentStream,
-  currentTaskId: () => currentTaskId,
-  beginTask,
-  settleCurrentTask,
-  attachTaskConversation,
-  attachActions,
-  setToolStepState,
-  runStep: (step, ask) => executeToolStep(step, ask),
-  prepareTools: () => prepareTurnTools(),
-  fallbackTools: () => toolSpecs(),
-  endTurnTools,
-  scrollDown,
-  dispatchQueuedTask,
-  missingProvider,
-})
-
-/** 选中的 provider 掉了（被删）就回落到第一条，避免发出去必失败 */
-watch(
-  providers,
-  (list) => {
-    if (!list.some((p) => p.id === providerId.value)) providerId.value = list[0]?.id ?? ''
-  },
-  { immediate: true },
-)
 
 /** `@` 能引用的东西：资料 / 技能在前、版面卡片在后（三者同一形状，选择/删除/预算一条路） */
 const choices = computed(() => [
@@ -445,20 +234,11 @@ watch(
     miniEl.value?.blur()
   },
 )
-/** 栏里点了一条会话 ⇒ 把气泡换成那条的消息（system 不进界面），顺手展开 */
+/** 栏里点了一条会话 ⇒ 气泡由宿主换；这里只清这次会话的输入态并展开 */
 watch(sessions.lastLoaded, (v) => {
   if (!v) return
-  turns.value = turnsFromHistory(v.messages)
   chips.value = []
   files.value = []
-  // C3：切会话 = 上一轮对前端作废 —— 任务如实记「已停止」，不能永远挂着「运行中」
-  settleCurrentTask('cancelled')
-  // C10：手动切会话 = 队列暂停，不能把下一条自动开进用户刚点开的会话
-  taskQueue?.pause()
-  bumpToken()
-  busy.value = false
-  streamConv.value = null
-  stoppable.value = false
   expand()
   scrollDown()
 })
@@ -568,13 +348,6 @@ function openSettings(): void {
   commandBus.dispatch('app.settings')
 }
 
-/** 发送前的最后一道：没配 provider 就当场说清去哪配，并给一个能点的入口 */
-function missingProvider(): boolean {
-  if (providerId.value) return false
-  notice.value = '还没有可用的模型服务：先去「设置 → 实验室」添加一个并点「测试连接」'
-  return true
-}
-
 /** C11.4a：把当前草稿 + 引用冻结成只读旁路（不建任务、不进队列、仅带 context_read） */
 function startReadOnlyLane(): void {
   const prompt = draft.value.trim()
@@ -603,155 +376,31 @@ function dismissReadOnlyLane(id: string): void {
 }
 
 /**
- * 这一轮要下发给模型的工具清单（J1 执行半）：本地白名单在前（保序），已确认服务的
- * MCP 工具随后（逐条过闸门的活全在 `mergeToolLists` 里）。
- *
- * 三种情况**逐字退回旧行为**：provider 没开 `supportsTools`（调用点压根不进这里）、
- * 总开关关着、不是桌面壳。后两种连 `gather` 都不跑 —— **一个子进程都不许起**：
- * 用户没允许的服务，拉起来这一步本身就是要防的事。
+ * 发送（B2a）：排队判定、provider 缺失、任务创建全在 App 级宿主里；这里只交草稿与
+ * 本次引用/附件，并在宿主接受后清输入态（`ignored` 时保留原样，错误已写 notice）。
  */
-async function prepareTurnTools(): Promise<ToolSpecLite[]> {
-  const local = toolSpecs()
-  if (!mcp.gate.value || !isDesktop) return local
-  const { entries, skipped } = await mcpExec.gather(mcp.servers.value)
-  const merged = mergeToolLists(local, entries)
-  // 路由表与清单同源（见 `turnIndex` 的注释）
-  turnIndex = merged.index
-  // gather 的（某个服务的清单没拉下来）与 merge 的（某条工具没进清单）都是"没拿全"，
-  // 同一种话一起说。未确认 / 已停用的服务**不在这里**：那是用户自己摆的状态，界面上写着。
-  const why = [...skipped, ...merged.skipped]
-  if (why.length) notice.value = skippedNote(why)
-  return merged.tools
-}
-
-/**
- * 「没列全」的一行提示：**最多三条 + 一句总数**。
- * `notice` 是给用户看的一行字（不是给模型的），一个服务挂掉就能带出好几条 ——
- * 全糊上去等于什么都没说，还会把输入框顶走。
- */
-function skippedNote(lines: readonly string[]): string {
-  const head = lines.slice(0, 3).join('；')
-  return lines.length > 3 ? `${head}；等 ${lines.length} 条` : head
-}
-
-/** 一轮收尾：清掉工具路由索引（与 `agentTurn` 里的清单缓存同生命周期） */
-function endTurnTools(): void {
-  turnIndex = new Map()
-}
-
-/**
- * 执行一步工具调用 → 一步的结算。**不抛**（异常一律折成 `ok:false`）。
- *
- * C2.1 起这里只是**委托**：分流（MCP / 本地 / 未知名）、校验闸门、参数快照、截断与人话
- * 失败全在 `actionExec.runStep` → `toolExec` 的唯一路由里 ——
- * 组件不再直调写入口或 MCP 通道。C2.2 起审批也在这条路由里：需要点头时必定先 `await ask`。
- */
-async function executeToolStep(s: ToolStep, ask: ToolAsk): Promise<ToolResult> {
-  // B1：执行器已下沉到 App 级 `actionExec`；组件只交本轮 scope 与工具路由表
-  return actionExec.runStep(s, ask, { ...actionScope(), turnIndex })
-}
-
 async function send(): Promise<void> {
   const text = draft.value.trim()
-  // C9 安全回执 M-1：会话正在载入时不许发 —— 否则 beginTask 读到的是旧 activeId，
-  // 而随后的 `lastLoaded` 又会 bumpToken 把这一轮掐掉（消息与任务两边都对不上）。
-  // 用 `loadingConversation` 而不是 `loading`：后者是列表刷新，语义不同。
   if (!text) return
-  /**
-   * C10：当前任务在跑时再发一条 = **排队为新任务**（独立会话 + 独立 Task）。
-   * 摘要等非流式 busy 不接队列；引用 / 附件不排队（不把正文写进队列文档）。
-   */
-  if (busy.value || sessions.loadingConversation.value) {
-    if (!busy.value || !stoppable.value || !taskQueue) {
-      if (busy.value && taskQueue) notice.value = '这一轮还在准备，稍后再排队'
-      return
-    }
-    if (chips.value.length || files.value.length) {
-      notice.value = '排队暂不支持引用卡片或附件：等当前任务结束再发'
-      return
-    }
-    if (!taskQueue.enqueue({ goal: text, providerId: providerId.value, thinking: thinking.value })) {
-      notice.value = `队列已满（最多 ${TASK_QUEUE_MAX} 条）：等前面跑完再排`
-      return
-    }
-    draft.value = ''
-    picker.value = []
-    // 自动暂停（遮罩等）可以被入队解除；用户手动暂停 / 失败暂停必须显式继续
-    if (!taskQueue.manualPaused.value) taskQueue.resume()
-    notice.value = taskQueue.paused.value
-      ? `已排队：第 ${taskQueue.items.value.length} 位（队列暂停中，点「继续队列」执行）`
-      : `已排队：第 ${taskQueue.items.value.length} 位`
-    return
+  // C9：宿主 beginTask 消费掉交接后拿不到 UI 的 resumeText；这里按同一条件补清
+  // （无会话 + 交接已 arm + 确实建/接上了任务 = 宿主走过了消费分支）
+  const hadConv = sessions.activeId.value !== null
+  const resumeArmed = foreground.resumeArmed()
+  const r = await foreground.send(text, chips.value.slice(), files.value.slice())
+  if (r === 'ignored') return
+  if (r === 'started' && resumeArmed && !hadConv && foreground.currentTaskId() !== null) {
+    resumeText = ''
   }
-  const usedChips = chips.value.slice()
-  const usedFiles = files.value.slice()
   draft.value = ''
   chips.value = []
   picker.value = []
-  notice.value = ''
-  await runTurn(text, usedChips, usedFiles)
 }
 
-/** C10：串行调度 —— 当前轮真正结束后才取下一项；切会话 / 停止 / 卸载一律暂停。 */
-let queueDispatching = false
-/** 组件卸载后旧实例的 finally 不许再碰共享队列（否则会和返回后的新实例并发 drain） */
-let dockDisposed = false
-async function dispatchQueuedTask(): Promise<void> {
-  if (dockDisposed || !taskQueue || queueDispatching) return
-  // 遮罩是 level-trigger 硬门闩：不依赖 watch 是否看到某次 false→true 跳变
-  if (overlayOpen?.value) {
-    taskQueue.pause(false)
-    return
-  }
-  const gate = queueGate({
-    busy: busy.value,
-    loadingConversation: sessions.loadingConversation.value,
-    paused: taskQueue.paused.value,
-    depth: taskQueue.items.value.length,
-    resumeArmed: resumeTaskId !== null || (taskResume?.value ?? null) !== null,
-  })
-  if (gate) {
-    // 载入中 / C9 交接未消费：不能自动调度，但必须把 UI 拉回「暂停」而不是假装在跑
-    if (gate === 'loading' || gate === 'resume_armed') {
-      taskQueue.pause()
-      notice.value =
-        gate === 'loading' ? '会话载入中：队列已暂停' : '先发送接续任务，再继续队列'
-    }
-    return
-  }
-  const item = taskQueue.peek()
-  if (!item) return
-  const provider = providers.value.find((p) => p.id === item.providerId)
-  if (!provider) {
-    taskQueue.pause()
-    notice.value = '队列已暂停：这条任务的模型服务不存在了；请在队列条删除后重新发送'
-    return
-  }
-  queueDispatching = true
-  try {
-    taskQueue.takeNext()
-    // 每条排队任务 = 新会话（独立 Task）；startNew 的 epoch watcher 会重置上一轮状态
-    sessions.startNew()
-    await nextTick()
-    providerId.value = provider.id
-    thinking.value = item.thinking
-    const left = taskQueue.items.value.length
-    notice.value = left ? `队列执行中，还有 ${left} 条` : null
-    await runTurn(item.goal, [], [])
-  } finally {
-    queueDispatching = false
-    // 普通 done 时，done 回调里的 dispatch 会因为 `queueDispatching` 还被占着而跳过；
-    // 这里在 finally 补一脚，链式队列才可能跑第 3 条及以后。
-    // 卸载后的旧实例不许补这一脚：共享队列会由返回后的新实例接管。
-    if (!dockDisposed) void dispatchQueuedTask()
-  }
-}
-
-/** 用户点「继续队列」：只放开 paused，真正取下一项仍要过 dispatch 的门闩 */
+/** 用户点「继续队列」：只放开 paused，真正取下一项仍要过宿主的调度门闩 */
 function resumeQueue(): void {
   if (!taskQueue) return
   taskQueue.resume()
-  void dispatchQueuedTask()
+  void foreground.dispatchQueuedTask()
 }
 
 /** 空态那条引子：**只填进输入框，不发送**（发出去就花了钱、也替用户把话说了） */
@@ -777,27 +426,10 @@ const instanceLabelOf = (id: string): string => {
 }
 
 
-/** 流正常收尾时把动作行解析出来；剥掉动作行之后的正文才是给人看的（坏行也留着，界面要说） */
-function attachActions(i: number): void {
-  const t = turns.value[i]
-  if (!t || t.role !== 'assistant' || !t.content) return
-  const r = parseActions(t.content, actionExec.actionCtx())
-  if (!r.actions.length && !r.bad.length) return
-  // 动作计划（F-16）：步骤已内联在 `r.actions` 里，这里只带上"哪一段是计划"的位置
-  turns.value[i] = {
-    ...t,
-    content: r.clean,
-    actions: r.actions,
-    badActions: r.bad,
-    actionsState: 'pending',
-    ...(r.plan ? { plan: r.plan } : {}),
-  }
-}
-
 /**
  * B1：动作校验上下文、唯一写入口与工具执行器都已搬到 App 级 `actionExec.ts`。
- * 组件不再持有写路径或执行通道；`attachActions` 用 `actionExec.actionCtx()`，
- * 「照做」与工具阶段只把本轮 scope 传过去。
+ * B2a：动作行解析（`attachActions`）随运行循环进 `agentForeground.ts`；
+ * 组件只保留用户点击后的批量「照做」。
  */
 
 /** 提议块顶上一句话（按状态变；只有坏行时单独一句 —— 别写成"等你点头"） */
@@ -839,10 +471,10 @@ function runActs(i: number): void {
   const planTaskId =
     turnTaskId ??
     (convId && tasks ? tasks.findByConversation(convId)?.id : undefined) ??
-    currentTaskId
+    foreground.currentTaskId()
   if (t.plan && planTaskId && tasks) tasks.adoptPlan(planTaskId, planStepsOf(t), t.runStartedAt)
   // 整批「照做」属于同一条任务；actTaskId 固定为本轮 task id，逐条动作共用
-  const writeScope = actionScope(turnTaskId)
+  const writeScope = foreground.actionScope(turnTaskId)
   const tracedApply = (a: AiAction): string | void | undefined => {
     const from = Date.now()
     let ok = false
@@ -906,7 +538,7 @@ function runActs(i: number): void {
   turns.value[i] = { ...t, actionsState: 'done', actionsNote: note, actSteps }
   // v1.2（agent 循环）：把逐条结果回喂给模型，让它接着往下办。**只续这一轮** ——
   // 它再提议，还是要等下一次点头（循环由"确认"这件事自然限流）。
-  void runTurn(
+  void foreground.runTurn(
     actionResultText(actionResultLines(t.actions, r, (a) => actionLabel(a, idLabel, instanceLabelOf))),
     t.usedChips ?? [],
     [],
@@ -960,7 +592,7 @@ const canSummarize = computed(() => chips.value.length > 0 || draft.value.trim()
 /** 一次性摘要：走 `ai_summarize` 的 `plain` 档，无 Channel。结果**不写历史** */
 async function summarize(): Promise<void> {
   if (busy.value || !canSummarize.value) return
-  if (missingProvider()) return
+  if (foreground.missingProvider()) return
   const text = summaryText(chips.value, draft.value, excerptOf)
   if (!text) return
   const asked = draft.value.trim()
@@ -994,78 +626,45 @@ async function summarize(): Promise<void> {
     if (run.isCurrent(token)) {
       busy.value = false
       // C10：摘要结束也要给队列一次机会（resume 可能发生在摘要窗口里）
-      void dispatchQueuedTask()
+      void foreground.dispatchQueuedTask()
     }
   }
 }
 
+/** 用户按「停止」：取消、审批收尾、任务结算、队列暂停都归宿主 */
 async function stop(): Promise<void> {
-  // C10：用户按停止 = 停当前任务并暂停队列（不能停完立刻又跑下一条）
-  taskQueue?.pause()
-  // 先立牌子再取消：F4c-1 起工具是在流结束之后执行的，那时已经没有在跑的请求可取消，
-  // 只有这个标志能拦住「执行下一步」和「回灌续跑」（`runToolPhase` 每步都查它）。
-  run.abort()
-  // C2：正停在「等你允许」的那一步也要收尾 —— 不主动 resolve，那个 await 会一直挂着
-  flushApprovals()
-  // C3：用户主动停下 = 任务记「已停止」（不是失败：失败是通道 / 服务的问题）
-  settleCurrentTask('cancelled')
-  const id = streamConv.value
-  if (!id) return
-  // C9：取消是异步的；若期间用户开了新对话（token 已前移），失败提示不许写进新会话
-  const token = run.token
-  try {
-    await invoke('ai_chat_cancel', { conversationId: id })
-  } catch (err) {
-    if (run.isCurrent(token)) notice.value = String(err)
-  }
+  await foreground.stop()
 }
 
 /**
- * C9：两个「新对话」入口（坞头部 / 会话栏）共用的会话重置。
- * **不调 `sessions.startNew()`** —— 本函数会被 `newChatEpoch` watcher 调用，再调会递归。
+ * C9：新对话时清掉坞自己的输入态。运行态（turns / 任务 / token / 队列）由
+ * `agentForeground` 的 epoch watcher 收口；这里不再重复 stop/bump。
  */
 function resetConversationState(): void {
-  if (busy.value) void stop()
-  bumpToken()
-  // C3：新对话 = 下一条任务；旧任务已经在上一轮结算过（没结算的由 stop 收）
-  currentTaskId = null
-  // C9：上一屏的「继续」意图与未改写草稿一并作废
-  resumeTaskId = null
-  resumeConvId = null
   if (resumeText && draft.value === resumeText) draft.value = ''
   resumeText = ''
-  turns.value = []
   chips.value = []
   picker.value = []
   // 附件属于"这次对话"：新开一条就该清空（思考档位是偏好，留着）
   files.value = []
-  streamConv.value = null
-  busy.value = false
-  stoppable.value = false
-  notice.value = ''
 }
 
 function newConversation(): void {
-  // C10：手动新对话 = 队列暂停（与「停止」同一条语义）
-  taskQueue?.pause()
-  resetConversationState()
-  // C9：走共享入口（会递增 epoch），会话栏与坞头部两个「新对话」同一条清理链
-  sessions.startNew()
+  // C9：走共享入口（会递增 epoch）；暂停队列 / 作废在途轮 / 清 turns 全在宿主里
+  foreground.newConversation()
   void nextTick(() => composerRef.value?.focus())
 }
 
+onMounted(() => {
+  foreground.attachDock()
+  foreground.setScrollDown(scrollDown)
+})
+
 onBeforeUnmount(() => {
-  dockDisposed = true
-  // 组件被撤掉（切视图/开设置）还在流式：**不自动取消** —— 用户只是打开了设置，
-  // 回来时回答应该还在。迟到的帧由 token 挡住写入。
-  bumpToken()
-  // C3：但任务不能永远挂着「运行中」—— 这一轮对前端到此结束，如实记「已停止」
-  settleCurrentTask('cancelled')
-  // C10：执行器卸载 = 队列暂停；但**冷启动的瞬态挂载/卸载**（视图还没落定、队列空）
-  // 不该留下「用户手动暂停」的闩。只有真的跑过东西或队列里还有待跑项才 pause。
-  if (busy.value || streamConv.value || (taskQueue?.items.value.length ?? 0) > 0) {
-    taskQueue?.pause()
-  }
+  foreground.setScrollDown(null)
+  // B2a：逐字复刻旧 onBeforeUnmount —— 本轮对前端作废、任务记「已停止」、
+  // 按条件暂停队列；**不取消远端**。B2b 才改成跨页存活。
+  foreground.detachDock()
 })
 </script>
 
