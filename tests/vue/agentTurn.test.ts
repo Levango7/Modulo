@@ -8,19 +8,20 @@
 import { computed, ref, type Ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import { createAgentRunControl } from '../../src/vue/agentRun'
-import type { AgentStreamApi } from '../../src/vue/agentStream'
+import type { AgentStreamApi, AgentStreamRequest } from '../../src/vue/agentStream'
 import { createAgentTurn, type AgentTurnDeps, type Turn } from '../../src/vue/agentTurn'
 import type { AiEvent } from '../../src/vue/aiChat'
 import type { AiProvider } from '../../src/vue/aiSettings'
 import type { ToolResult } from '../../src/vue/aiChat'
 import type { ToolSpecLite } from '../../src/vue/aiActions'
 
-const provider = (supportsTools = false): AiProvider => ({
+const provider = (supportsTools = false, historyChars?: number): AiProvider => ({
   id: 'p1',
   kind: 'openai-compatible',
   baseUrl: 'http://127.0.0.1:1234',
   model: 'm',
   supportsTools,
+  ...(historyChars !== undefined ? { historyChars } : {}),
 })
 
 const tool = (name = 'todo_add'): ToolSpecLite => ({
@@ -35,6 +36,7 @@ interface Harness {
   run: ReturnType<typeof createAgentRunControl>
   deps: AgentTurnDeps
   calls: AiEvent[][]
+  requests: AgentStreamRequest[]
   runStep: ReturnType<typeof vi.fn>
   beginTask: ReturnType<typeof vi.fn>
   settle: ReturnType<typeof vi.fn>
@@ -44,6 +46,7 @@ interface Harness {
 function make(
   over: {
     supportsTools?: boolean
+    historyChars?: number
     script?: (call: number) => AiEvent[]
     late?: boolean
     runStep?: (id: string) => ToolResult
@@ -52,6 +55,7 @@ function make(
   const run = createAgentRunControl()
   const turns = ref<Turn[]>([])
   const calls: AiEvent[][] = []
+  const requests: AgentStreamRequest[] = []
   let taskId: string | null = null
   const runStep = vi.fn(
     async (s: { id: string; name: string }, _ask: unknown) =>
@@ -73,7 +77,8 @@ function make(
   const dispatch = vi.fn()
 
   const agentStream: AgentStreamApi = {
-    async run(_req, _token, control, emit) {
+    async run(req, _token, control, emit) {
+      requests.push(req)
       const n = calls.length
       calls.push([])
       const events = over.script?.(n) ?? [{ t: 'text', delta: 'hi' }, { t: 'done', reason: 'stop' }]
@@ -92,7 +97,7 @@ function make(
     stoppable: run.stoppable,
     notice: run.notice,
     conversationId: ref<string | null>(null),
-    providers: computed(() => [provider(over.supportsTools)]),
+    providers: computed(() => [provider(over.supportsTools, over.historyChars)]),
     providerId: ref('p1'),
     thinking: ref('off'),
     memoryEntries: ref([]),
@@ -121,6 +126,7 @@ function make(
     run,
     deps,
     calls,
+    requests,
     runStep,
     beginTask,
     settle,
@@ -180,6 +186,17 @@ describe('C11.3 agentTurn：运行循环', () => {
     await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed'))
     expect(h.runStep).not.toHaveBeenCalled()
     expect(h.run.busy.value).toBe(false)
+  })
+
+  it('C12：provider historyChars 真的接到 buildMessages —— 小预算把旧历史压成摘要', async () => {
+    const h = make({ historyChars: 2_000 })
+    h.turns.value = [
+      { role: 'user', content: '旧'.repeat(1500), status: 'done', error: null },
+      { role: 'assistant', content: '答'.repeat(1500), status: 'done', error: null },
+    ]
+    await h.api.runTurn('新问题', [], [], 'auto')
+    expect(h.requests).toHaveLength(1)
+    expect(h.requests[0]?.messages[0]?.content).toContain('较早对话（已压缩 1 轮）')
   })
 
   it('origin:auto 不建任务；迟到 resolve 仍把任务会话挂上但不回写 UI', async () => {

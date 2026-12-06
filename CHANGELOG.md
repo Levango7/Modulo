@@ -11,6 +11,24 @@
 
 ## 未发布
 
+### C12：history 自适应预算 + 原文回看（2026-12-06）
+
+- 新增 `src/vue/historyPolicy.ts`：provider 有效预算（默认 8000，范围 2000–200000）与
+  保留轮数映射（12–200）；`aiChat` / `agentTurn` / `ChatDock` / `aiSettings` 共用同一份。
+- `AiProvider` 可选 `historyChars`：老配置缺键 = 默认 8000；设置页可填，列表显示当前预算；
+  空白保存不写字段。只影响发给模型的较早历史摘要，原文仍保留在会话历史。
+- Rust `history.rs`：`upsert_conversation` 改为 `merge_messages` 增量合并；压缩后的请求
+  不再整体覆盖磁盘上的更早原文，切会话 / 重启后仍可回看完整 transcript（旧版本已覆盖的
+  历史无法恢复，只保证从这版起不再发生新的覆盖）。
+- `buildMessages` 接收 provider 预算；`historyNote` 用同一预算现算「已压缩 N 轮（原文仍在
+  会话历史，可向上滚动查看）」。默认预算从 6000 提到 8000，长上下文模型可调高。
+- 判据：`historyPolicy` 4 条、`aiSettings` 23 条、`aiChat` 78 条、`agentTurn` 6 条、Rust
+  `merge_messages` 5 条；设置页 E2E 6/6（既有 P1b 用例内加落盘 + 回显断言，总数仍 214）。全量
+  **3092 单测 / 169 文件**、受测层分支 **94.86%**、JS **782.11 kB**、CSS **203.68 kB**、
+  Rust **259 条**。
+- **不做**：模型上下文窗口自动探测 / token 计费估算；Rust 侧历史裁剪；旧轮全文检索工具；
+  自动清理会话。
+
 ### B1：动作执行服务出 UI（2026-12-05）
 
 - 新增 `src/vue/actionExec.ts`：把 ChatDock 里的 `actionCtx` / 唯一写入口 `apply` /

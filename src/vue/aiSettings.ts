@@ -16,6 +16,11 @@
  */
 
 import { blockedReason } from '@levango7/engine/watch'
+import {
+  HISTORY_CHARS_DEFAULT,
+  HISTORY_CHARS_MAX,
+  HISTORY_CHARS_MIN,
+} from './historyPolicy'
 
 /** 配置文档名。**必须与 Rust 的 `ai::settings::SETTINGS_DOC` 一字不差** —— 它按名字读盘 */
 export const AI_DOC_KEY = 'ai-settings.v1'
@@ -31,6 +36,11 @@ export interface AiProvider {
   model: string
   /** P1b（契约 §2.3）：这位为真，`ai_chat` 才带 `tools`；盘上缺键 = false（老条目零改动） */
   supportsTools: boolean
+  /**
+   * C12：本 provider 的历史字符预算。缺省 = 8000；越大保留的最近轮数越多。
+   * 前端配置字段（Rust `ProviderCfg` 不消费、按未知键忽略），不影响 `ai_chat` wire。
+   */
+  historyChars?: number
 }
 
 /** `ai_providers` 的返回条目（Rust `ProviderView`，camelCase） */
@@ -50,6 +60,8 @@ export interface ProviderDraft {
   baseUrl: string
   model: string
   supportsTools: boolean
+  /** 可空 = 默认 8000；给值就必须在 HISTORY_CHARS_MIN..MAX 内 */
+  historyChars?: number
 }
 
 /** 本机三个写法：Ollama / LM Studio 就住这儿，明文 http 也放行（与 Rust 的 `is_local_host` 同集） */
@@ -103,6 +115,14 @@ export function checkDraft(draft: ProviderDraft): string | null {
   const urlError = checkBaseUrl(draft.baseUrl)
   if (urlError) return urlError
   if (!draft.model.trim()) return '模型名不能为空（例如 gpt-4o-mini 或 qwen2.5:7b）'
+  if (
+    draft.historyChars !== undefined &&
+    (!Number.isInteger(draft.historyChars) ||
+      draft.historyChars < HISTORY_CHARS_MIN ||
+      draft.historyChars > HISTORY_CHARS_MAX)
+  ) {
+    return `历史预算需为 ${HISTORY_CHARS_MIN}–${HISTORY_CHARS_MAX} 的整数（留空 = 默认 ${HISTORY_CHARS_DEFAULT}）`
+  }
   return null
 }
 
@@ -112,6 +132,13 @@ function asKind(v: unknown): ProviderKind {
 
 function asText(v: unknown): string {
   return typeof v === 'string' ? v : ''
+}
+
+/** C12：历史预算只认范围内的整数；缺键 / 坏值 / 超界都不猜，回落默认 */
+function asHistoryChars(v: unknown): number | undefined {
+  if (typeof v !== 'number' || !Number.isFinite(v) || !Number.isInteger(v)) return undefined
+  if (v < HISTORY_CHARS_MIN || v > HISTORY_CHARS_MAX) return undefined
+  return v
 }
 
 /**
@@ -139,12 +166,14 @@ export function parseAiDoc(raw: string | null): AiProvider[] {
     const id = asText(o.id)
     if (!id || seen.has(id)) continue
     seen.add(id)
+    const historyChars = asHistoryChars(o.historyChars)
     out.push({
       id,
       kind: asKind(o.kind),
       baseUrl: asText(o.baseUrl),
       model: asText(o.model),
       supportsTools: o.supportsTools === true,
+      ...(historyChars !== undefined ? { historyChars } : {}),
     })
   }
   return out
@@ -152,17 +181,22 @@ export function parseAiDoc(raw: string | null): AiProvider[] {
 
 /**
  * 写配置文档。字段逐个点名而不是展开对象：盘上多出来的键（将来的、手改的）不该被
- * 悄悄带回去 —— Rust 那边 `ProviderCfg` 只认这五个字段，多写就是对不上的第二套 schema。
+ * 悄悄带回去。`historyChars` 是 C12 的前端配置字段（Rust `ProviderCfg` 按未知键忽略），
+ * 只有设置过才写 —— 老文档的形状逐字不变。
  */
 export function serializeAiDoc(list: readonly AiProvider[]): string {
   return JSON.stringify({
-    providers: list.map((p) => ({
-      id: p.id,
-      kind: p.kind,
-      baseUrl: p.baseUrl,
-      model: p.model,
-      supportsTools: p.supportsTools,
-    })),
+    providers: list.map((p) => {
+      const historyChars = asHistoryChars(p.historyChars)
+      return {
+        id: p.id,
+        kind: p.kind,
+        baseUrl: p.baseUrl,
+        model: p.model,
+        supportsTools: p.supportsTools,
+        ...(historyChars !== undefined ? { historyChars } : {}),
+      }
+    }),
   })
 }
 
@@ -184,17 +218,37 @@ export function makeProviderId(nowMs: number, existing: readonly AiProvider[]): 
 
 /** 追加一条。地址与模型先去首尾空格 —— 用户从文档里复制过来常带 */
 export function addProvider(list: readonly AiProvider[], id: string, draft: ProviderDraft): AiProvider[] {
+  const historyChars = asHistoryChars(draft.historyChars)
   return [
     ...list,
-    { id, kind: draft.kind, baseUrl: draft.baseUrl.trim(), model: draft.model.trim(), supportsTools: draft.supportsTools },
+    {
+      id,
+      kind: draft.kind,
+      baseUrl: draft.baseUrl.trim(),
+      model: draft.model.trim(),
+      supportsTools: draft.supportsTools,
+      ...(historyChars !== undefined ? { historyChars } : {}),
+    },
   ]
 }
 
-/** 就地改一条（id 不变）。找不到就原样返回 —— 并发删掉后再保存不该凭空复活一条 */
+/**
+ * 就地改一条（id 不变）。找不到就原样返回 —— 并发删掉后再保存不该凭空复活一条。
+ * **整条替换**：`historyChars` 缺省按“清空”处理；UI 的 openEdit 会回显旧值，
+ * 所以正常编辑不会静默丢预算。若未来有只改单个字段的调用方，必须自己带上完整草稿。
+ */
 export function updateProvider(list: readonly AiProvider[], id: string, draft: ProviderDraft): AiProvider[] {
+  const historyChars = asHistoryChars(draft.historyChars)
   return list.map((p) =>
     p.id === id
-      ? { id, kind: draft.kind, baseUrl: draft.baseUrl.trim(), model: draft.model.trim(), supportsTools: draft.supportsTools }
+      ? {
+          id,
+          kind: draft.kind,
+          baseUrl: draft.baseUrl.trim(),
+          model: draft.model.trim(),
+          supportsTools: draft.supportsTools,
+          ...(historyChars !== undefined ? { historyChars } : {}),
+        }
       : p,
   )
 }
@@ -204,8 +258,9 @@ export function removeProvider(list: readonly AiProvider[], id: string): AiProvi
 }
 
 /**
- * 列表上显示的那行字：地址里的主机名（本仓没有"名称"字段，Rust 的 `ProviderCfg`
- * 只有 id/kind/baseUrl/model —— 加第五个字段就是第二套 schema 的开端）。
+ * 列表上显示的那行字：地址里的主机名（本仓没有"名称"字段）。Rust `ProviderCfg` 只认
+ * id/kind/baseUrl/model/supportsTools；C12 的 `historyChars` 是前端配置字段，Rust 按未知键
+ * 忽略，不是第二套执行 schema。
  */
 export function providerHost(baseUrl: string): string {
   const m = /^https?:\/\//.exec(baseUrl.trim())

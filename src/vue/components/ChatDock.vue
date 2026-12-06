@@ -99,6 +99,7 @@ import type { ActionExecApi, ActionScope } from '../actionExec'
 import AgentLanePanel from './AgentLanePanel.vue'
 import { queueGate, TASK_QUEUE_MAX } from '../taskQueue'
 import { createAgentRunControl } from '../agentRun'
+import { historyCharsOf, historyMaxFor, historyNoteText } from '../historyPolicy'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
 
@@ -108,6 +109,8 @@ const emit = defineEmits<{ (e: 'update:expanded', v: boolean): void }>()
 const storage = inject<StorageAdapter>('storage')!
 const store = inject<LayoutStore>('store')!
 const cardDataApi = inject<CardDataApi>('cardData')!
+/** C12 / I1：设置页保存 provider 后递增；chat 视图的坞不会因关设置而卸载，靠它触发重读 */
+const aiSettingsVersion = inject<Ref<number> | null>('aiSettingsVersion', null)
 const commandBus = inject<CommandBus>('commandBus')!
 const sessions = inject<AiSessionsApi>('aiSessions')!
 const knowledge = inject<KnowledgeApi>('knowledge')!
@@ -335,7 +338,11 @@ watch(sessions.newChatEpoch, () => {
 })
 
 /** provider 列表**每次发送时现读**（用户可能刚在设置里加了服务；读的是镜像，零 IO） */
-const providers = computed(() => parseAiDoc(storage.get(AI_DOC_KEY)))
+const providers = computed(() => {
+  // 设置页保存后 bump 版本号：chat 视图的坞不卸载，不读这一下会一直拿旧镜像
+  void aiSettingsVersion?.value
+  return parseAiDoc(storage.get(AI_DOC_KEY))
+})
 const providerId = ref('')
 const providerModel = computed<string>(() => {
   const p = providers.value.find((x) => x.id === providerId.value) ?? providers.value[0]
@@ -356,10 +363,14 @@ const usage = computed(() => contextUsage(chips.value, excerptOf))
 const laneRunning = computed(
   () => (agentRuntime?.lanes.value ?? []).some((l) => l.status.value === 'running'),
 )
-/** C8：较早历史被自动压缩时的提示（按当前气泡现算，与 buildMessages 同源） */
+/** C12：当前 provider 的历史预算（未设置 = 8000；越大保留的最近轮数越多） */
+const currentProvider = computed(() => providers.value.find((p) => p.id === providerId.value))
+const historyBudget = computed(() => historyCharsOf(currentProvider.value))
+/** C8 / C12：较早历史被自动压缩时的提示（与 agentTurn 的 buildMessages 同源） */
 const historyNote = computed(() => {
-  const compacted = compactHistory(turns.value)
-  return compacted.compressed ? `已压缩 ${compacted.compressed} 轮` : null
+  const budget = historyBudget.value
+  const compacted = compactHistory(turns.value, budget, historyMaxFor(budget))
+  return historyNoteText(compacted.compressed)
 })
 const permLine = computed(() =>
   permNote(chips.value.length - chipsDocs.value - chipsSkills.value, chipsDocs.value, chipsSkills.value),

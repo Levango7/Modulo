@@ -555,6 +555,9 @@ describe('组装请求', () => {
     const longOlder = Array.from({ length: 20 }, () => turn({ content: 'x'.repeat(60) }))
     const capped = compactHistory(longOlder, 100_000, 12)
     expect(capped.summary?.endsWith('…（摘要已截断）')).toBe(true)
+    // C12：大预算下 100 条短消息仍不压缩 —— 条数上限不能先于预算把历史压掉
+    const manyShort = Array.from({ length: 100 }, (_, i) => turn({ content: `短 ${i}` }))
+    expect(compactHistory(manyShort, 200_000, 200).compressed).toBe(0)
   })
 
   it('C8 压缩：字符预算超了保留最近一条（至少一条），摘录进 system 块', () => {
@@ -570,10 +573,25 @@ describe('组装请求', () => {
       turn({ content: '旧'.repeat(4000) }),
       turn({ content: '新'.repeat(4000) }),
     ]
-    const out = buildMessages(long, [], () => '')
+    const out = buildMessages(long, [], () => '', [], 6000)
     expect(out[0].role).toBe('system')
     expect(out[0].content).toContain('较早对话（已压缩 1 轮）')
     expect(out.slice(1)).toEqual([{ role: 'user', content: '新'.repeat(4000) }])
+    // C12：预算放宽后同一份历史不再压缩（原文仍在 turns 里，只是模型这次能多带一轮）
+    const wider = buildMessages(long, [], () => '', [], 16_000)
+    expect(wider[0].content).not.toContain('较早对话')
+    expect(wider.slice(1)).toHaveLength(2)
+    // C12：纯函数入口自己夹取 —— 超大值按 200k 处理、Infinity 回落默认 8000
+    const justOverDefault = [turn({ content: 'x'.repeat(4000) }), turn({ content: 'x'.repeat(5000) })]
+    expect(buildMessages(justOverDefault, [], () => '', [], 1e9)[0].content).not.toContain('较早对话')
+    expect(buildMessages(justOverDefault, [], () => '', [], Number.POSITIVE_INFINITY)[0].content).toContain(
+      '较早对话',
+    )
+    // M1：只有一条超预算消息时 kept 已占满、older 为空，不能拼「已压缩 0 轮」的空摘要
+    const single = compactHistory([turn({ content: 'x'.repeat(3000) })], 2_000)
+    expect(single.kept).toHaveLength(1)
+    expect(single.compressed).toBe(0)
+    expect(single.summary).toBeNull()
   })
 
   it('有引用时 system 块在最前（引用块 + 能力说明）；没引用时也有一条 system（只装能力说明）', () => {

@@ -97,6 +97,22 @@ describe('地址判据（与 Rust 同一张表）', () => {
     expect(checkDraft(draft)).toBe('模型名不能为空（例如 gpt-4o-mini 或 qwen2.5:7b）')
     expect(checkDraft({ ...draft, model: 'gpt-4o-mini' })).toBeNull()
   })
+
+  it('C12 历史预算：只在 2000–200000 的整数内放行，留空合法', () => {
+    const draft = {
+      kind: 'openai-compatible' as const,
+      baseUrl: 'https://api.example.com/v1',
+      model: 'gpt-4o-mini',
+      supportsTools: false,
+    }
+    expect(checkDraft(draft)).toBeNull()
+    expect(checkDraft({ ...draft, historyChars: 2_000 })).toBeNull()
+    expect(checkDraft({ ...draft, historyChars: 200_000 })).toBeNull()
+    expect(checkDraft({ ...draft, historyChars: 1_999 })).toContain('历史预算')
+    expect(checkDraft({ ...draft, historyChars: 200_001 })).toContain('历史预算')
+    expect(checkDraft({ ...draft, historyChars: 8_000.5 })).toContain('历史预算')
+    expect(checkDraft({ ...draft, historyChars: 8_000.5 })).toContain('整数')
+  })
 })
 
 describe('配置文档：不可信输入逐条清洗', () => {
@@ -144,10 +160,21 @@ describe('配置文档：不可信输入逐条清洗', () => {
     expect(parseAiDoc(serializeAiDoc(on))).toEqual(on)
   })
 
-  it('序列化只写五个契约字段，往返一致', () => {
+  it('C12 historyChars：范围内整数往返保留；缺键 / 坏值 / 超界不猜', () => {
+    const on = [P({ historyChars: 16_000 })]
+    expect(parseAiDoc(serializeAiDoc(on))).toEqual(on)
+    for (const bad of [1_999, 200_001, 8_000.5, '8000', null, true]) {
+      const raw = JSON.stringify({ providers: [{ id: 'a', historyChars: bad }] })
+      expect(parseAiDoc(raw)[0].historyChars, String(bad)).toBeUndefined()
+    }
+  })
+
+  it('序列化只写点名字段（historyChars 仅在设置时出现），往返一致', () => {
     const list = [P(), P({ id: 'p-2', kind: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b' })]
     expect(parseAiDoc(serializeAiDoc(list))).toEqual(list)
-    // 盘上多出来的键不该被带回去（Rust 的 ProviderCfg 只认这五个）
+    const withBudget = [P({ historyChars: 12_000 })]
+    expect(JSON.parse(serializeAiDoc(withBudget)).providers[0]).toMatchObject({ historyChars: 12_000 })
+    // 盘上多出来的键不该被带回去
     const dirty = JSON.stringify({ providers: [{ id: 'a', kind: 'ollama', baseUrl: 'u', model: 'm', name: '旧版' }] })
     expect(JSON.parse(serializeAiDoc(parseAiDoc(dirty))).providers[0]).toEqual({
       id: 'a',
@@ -186,6 +213,33 @@ describe('增删改与 id', () => {
       model: 'qwen2.5:7b',
       supportsTools: true,
     })
+  })
+
+  it('C12 historyChars 随草稿增改；超界 / 小数不写入', () => {
+    const added = addProvider([], 'p-new', {
+      kind: 'openai-compatible',
+      baseUrl: 'https://api.example.com/v1',
+      model: 'm',
+      supportsTools: false,
+      historyChars: 16_000,
+    })
+    expect(added[0].historyChars).toBe(16_000)
+    const updated = updateProvider(added, 'p-new', {
+      kind: 'openai-compatible',
+      baseUrl: 'https://api.example.com/v1',
+      model: 'm2',
+      supportsTools: false,
+      historyChars: 24_000,
+    })
+    expect(updated[0]).toMatchObject({ model: 'm2', historyChars: 24_000 })
+    const bad = addProvider([], 'p-bad', {
+      kind: 'openai-compatible',
+      baseUrl: 'https://api.example.com/v1',
+      model: 'm',
+      supportsTools: false,
+      historyChars: 1_000,
+    })
+    expect(bad[0].historyChars).toBeUndefined()
   })
 
   it('改：id 不变，找不到就原样返回', () => {
