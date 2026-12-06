@@ -50,6 +50,21 @@ describe('C11.1 执行控制原语：审批', () => {
     await expect(p).resolves.toBe(false)
     expect(run.pendingApprovals()).toBe(0)
   })
+
+  it('B2b：approvalCount 是响应式 ref，等待 / 允许 / 作废三态都跟手', async () => {
+    const run = createAgentRunControl()
+    expect(run.approvalCount.value).toBe(0)
+    const p = run.waitApproval('s1')
+    expect(run.approvalCount.value).toBe(1)
+    run.resolveApproval('s1', true)
+    await expect(p).resolves.toBe(true)
+    expect(run.approvalCount.value).toBe(0)
+    const q = run.waitApproval('s2')
+    expect(run.approvalCount.value).toBe(1)
+    run.bump()
+    await expect(q).resolves.toBe(false)
+    expect(run.approvalCount.value).toBe(0)
+  })
 })
 
 describe('C11.1 执行控制原语：停止标志 / UI 状态', () => {

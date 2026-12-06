@@ -1036,6 +1036,7 @@ const onGlobalKey = useGlobalKeys({
       :page="activePage"
       :folded="sidebarCollapsed"
       :fold-toggleable="sidebarFoldToggleable"
+      :task-badge="agentForeground.run.approvalCount.value"
       @select="onSelectPage"
       @toggle-fold="onToggleSidebarFold"
     />

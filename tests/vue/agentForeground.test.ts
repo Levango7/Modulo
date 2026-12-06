@@ -219,6 +219,8 @@ interface Harness {
   actionExec: { apply: ReturnType<typeof vi.fn>; runStep: ReturnType<typeof vi.fn> }
   mcpGate: Ref<boolean>
   gather: ReturnType<typeof vi.fn>
+  /** 放行最近一次 hang 的流：推完剩余文本 + done，并让 ai_chat resolve */
+  finishHang: () => void
 }
 
 function make(
@@ -242,12 +244,24 @@ function make(
   const cancel = vi.fn(async () => {})
   const startNew = sessions.api.startNew as unknown as ReturnType<typeof vi.fn>
   let call = 0
+  let releaseHang: (() => void) | null = null
   const stream: AgentStreamApi = {
     async run(req, _token, _control, _emit) {
       requests.push(req)
       const hang = over.hang || (over.hangFirst && call === 0)
       const n = call++
-      if (hang) return new Promise(() => {})
+      if (hang) {
+        _emit([{ t: 'text', delta: '写到一半' }])
+        return new Promise((resolve) => {
+          releaseHang = () => {
+            _emit([
+              { t: 'text', delta: '续完了' },
+              { t: 'done', reason: 'stop' },
+            ])
+            resolve({ conversationId: 'c1', streamEnded: true })
+          }
+        })
+      }
       const events: AiEvent[] = over.script?.(n) ?? [
         { t: 'text', delta: over.reply ?? 'hi' },
         { t: 'done', reason: 'stop' },
@@ -305,10 +319,11 @@ function make(
     actionExec: { apply, runStep },
     mcpGate,
     gather,
+    finishHang: () => releaseHang?.(),
   }
 }
 
-describe('B2a agentForeground：发送与排队', () => {
+describe('B2b agentForeground：发送与排队', () => {
   it('空文本 / 载入中：不建任务、不发请求', async () => {
     const h = make()
     expect(await h.fg.send('   ', [], [])).toBe('ignored')
@@ -372,7 +387,7 @@ describe('B2a agentForeground：发送与排队', () => {
   })
 })
 
-describe('B2a agentForeground：停止 / 卸载 / 新对话', () => {
+describe('B2b agentForeground：停止 / 卸载 / 新对话', () => {
   it('停止：暂停队列、作废本轮、按 reject 收审批、取消远端当前会话', async () => {
     const h = make()
     h.fg.run.busy.value = true
@@ -384,20 +399,70 @@ describe('B2a agentForeground：停止 / 卸载 / 新对话', () => {
     expect(h.fg.streamConv.value).toBe('c9')
   })
 
-  it('detachDock（B2a）：复刻卸载语义，但不取消远端；attach 恢复首条 provider', async () => {
+  it('B2b：切页不打断在飞一轮；不 bump、不结算、不清 turns，回来还能看到完成', async () => {
     const h = make({ hang: true })
     expect(await h.fg.send('跑到一半', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.content).toContain('写到一半'))
+    const token = h.fg.run.token
     expect(h.tasks.start).toHaveBeenCalled()
     h.fg.detachDock()
-    expect(h.fg.turns.value).toEqual([])
-    expect(h.fg.busy.value).toBe(false)
-    expect(h.fg.providerId.value).toBe('')
-    expect(h.fg.thinking.value).toBe('off')
-    expect(h.queue.pause).toHaveBeenCalled()
-    expect(h.tasks.settle).toHaveBeenCalledWith('t1', 'cancelled')
-    expect(h.cancel).not.toHaveBeenCalled()
-    h.fg.attachDock()
+    // 页面隐藏：只暂停「开始下一条」，在飞的一轮原样保留
+    expect(h.fg.run.isCurrent(token)).toBe(true)
+    expect(h.fg.busy.value).toBe(true)
+    expect(h.fg.turns.value.at(-1)?.status).toBe('streaming')
     expect(h.fg.providerId.value).toBe('p1')
+    expect(h.queue.pause).not.toHaveBeenCalled()
+    expect(h.tasks.settle).not.toHaveBeenCalled()
+    expect(h.cancel).not.toHaveBeenCalled()
+    // 隐藏期间完成：结果必须写回同一轮、任务按 done 结算
+    h.finishHang()
+    await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('done'))
+    expect(h.fg.turns.value.at(-1)?.content).toContain('续完了')
+    expect(h.tasks.settle).toHaveBeenCalledWith('t1', 'done')
+    h.fg.attachDock()
+    expect(h.fg.turns.value.at(-1)?.content).toContain('续完了')
+    expect(h.fg.providerId.value).toBe('p1')
+  })
+
+  it('B2b：隐藏时审批挂起不按拒绝收尾；回来批准后照常执行', async () => {
+    const h = make({
+      providers: [{ ...provider(), supportsTools: true }],
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'todo_add', args: { text: '买牛奶' } },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'text', delta: '加好了' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    let approved = false
+    h.actionExec.runStep.mockImplementationOnce(
+      async (s: { id: string; name: string }, ask: () => Promise<boolean>) => {
+        approved = await ask()
+        return {
+          id: s.id,
+          name: s.name,
+          ok: approved,
+          result: 'ok',
+          error: null,
+          truncated: false,
+        }
+      },
+    )
+    expect(await h.fg.send('加一条', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.fg.run.pendingApprovals()).toBe(1))
+    h.fg.detachDock()
+    expect(h.fg.run.pendingApprovals()).toBe(1)
+    expect(h.tasks.settle).not.toHaveBeenCalled()
+    h.fg.attachDock()
+    h.fg.resolveApproval('x1', true)
+    await vi.waitFor(() => expect(approved).toBe(true))
+    await vi.waitFor(() => expect(h.requests).toHaveLength(2))
+    await vi.waitFor(() => expect(h.tasks.settle).toHaveBeenCalledWith('t1', 'done'))
+    expect(h.actionExec.apply).not.toHaveBeenCalled()
   })
 
   it('newConversation：暂停队列、清空运行态、走共享 startNew', () => {
@@ -444,7 +509,7 @@ describe('B2a agentForeground：停止 / 卸载 / 新对话', () => {
   })
 })
 
-describe('B2a agentForeground：队列调度', () => {
+describe('B2b agentForeground：队列调度', () => {
   it('成功取队首：新会话 + 用入队时的 provider / thinking 跑', async () => {
     const h = make()
     h.queue.items.value = [
@@ -507,7 +572,7 @@ describe('B2a agentForeground：队列调度', () => {
     expect(h.startNew).toHaveBeenCalledTimes(2)
   })
 
-  it('MCP gather 在途卸载：返回后不把上一轮的 skipped 提示写回新坞', async () => {
+  it('B2b：MCP gather 在途切页，当前轮继续并带上工具清单（页面隐藏不是换会话）', async () => {
     const h = make({ providers: [{ ...provider(), supportsTools: true }], mcpGate: true })
     let release!: (v: { entries: []; skipped: string[] }) => void
     h.gather.mockImplementationOnce(
@@ -516,34 +581,56 @@ describe('B2a agentForeground：队列调度', () => {
     expect(await h.fg.send('查工具', [], [])).toBe('started')
     await vi.waitFor(() => expect(h.gather).toHaveBeenCalledTimes(1))
     h.fg.detachDock()
+    release({ entries: [], skipped: [] })
+    await vi.waitFor(() => expect(h.requests).toHaveLength(1))
+    expect((h.requests[0]?.tools ?? []).length).toBeGreaterThan(0)
+    await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('done'))
+  })
+
+  it('B2b：MCP gather 在途显式切会话，旧轮作废且不写 skipped 提示', async () => {
+    const h = make({ providers: [{ ...provider(), supportsTools: true }], mcpGate: true })
+    let release!: (v: { entries: []; skipped: string[] }) => void
+    h.gather.mockImplementationOnce(
+      () => new Promise<{ entries: []; skipped: string[] }>((r) => (release = r)),
+    )
+    expect(await h.fg.send('查工具', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.gather).toHaveBeenCalledTimes(1))
+    h.sessions.lastLoaded.value = {
+      id: 'c2',
+      messages: [{ role: 'user', content: '另一个会话', ts: 1 }],
+    }
+    await nextTick()
     release({ entries: [], skipped: ['服务 A 的清单没拉全'] })
     await new Promise((r) => setTimeout(r, 0))
-    expect(h.fg.notice.value).toBeNull()
+    expect(h.fg.notice.value ?? '').not.toContain('清单没拉全')
     expect(h.requests).toHaveLength(0)
   })
 
-  it('dispatch 在途卸载：旧 continuation 不挡住重挂后的队列', async () => {
+  it('B2b：dispatch 在途切页，当前轮继续；完成后队列保持暂停，回来手动继续', async () => {
     const h = make({ hangFirst: true })
     h.queue.items.value = [
       { id: 'q1', goal: '旧队列项', providerId: 'p1', thinking: 'off', createdAt: 0 },
-    ]
-    const old = h.fg.dispatchQueuedTask()
-    await vi.waitFor(() => expect(h.requests).toHaveLength(1))
-    h.fg.detachDock()
-    h.queue.api.resume()
-    h.queue.items.value = [
       { id: 'q2', goal: '新队列项', providerId: 'p1', thinking: 'off', createdAt: 0 },
     ]
+    const first = h.fg.dispatchQueuedTask()
+    await vi.waitFor(() => expect(h.requests).toHaveLength(1))
+    h.fg.detachDock()
+    // 隐藏期间放行当前轮：它按 done 结算，但不得自动取 q2
+    h.finishHang()
+    await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('done'))
+    expect(h.queue.items.value.map((x) => x.id)).toEqual(['q2'])
+    expect(h.queue.takeNext).toHaveBeenCalledTimes(1)
     h.fg.attachDock()
+    h.queue.api.resume()
     await h.fg.dispatchQueuedTask()
     await vi.waitFor(() => expect(h.queue.items.value).toEqual([]))
     expect(h.queue.takeNext).toHaveBeenCalledTimes(2)
     expect(h.requests).toHaveLength(2)
-    void old
+    void first
   })
 })
 
-describe('B2a agentForeground：任务归属与工具委托', () => {
+describe('B2b agentForeground：任务归属与工具委托', () => {
   it('已在会话里：续聊挂既有任务（reopen）而不是再建一条，并回填会话', async () => {
     const h = make()
     h.sessions.activeId.value = 'c1'
@@ -637,7 +724,7 @@ describe('B2a agentForeground：任务归属与工具委托', () => {
   })
 })
 
-describe('B2a agentForeground：卸载边界', () => {
+describe('B2b agentForeground：卸载边界', () => {
   it('冷挂载后立即卸载（无任务无队列）不留下手动暂停', () => {
     const h = make()
     h.fg.detachDock()
@@ -679,26 +766,64 @@ describe('B2a agentForeground：卸载边界', () => {
     expect(h.tasks.start).toHaveBeenCalledWith('普通消息')
   })
 
-  it('未挂载：lastLoaded / newChatEpoch / overlay / dispatch 都不动宿主状态', async () => {
+  it('B2b：隐藏时显式切会话仍然作废旧轮（切页面才保留，换会话不保留）', async () => {
+    const h = make({ hang: true })
+    expect(await h.fg.send('跑到一半', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('streaming'))
+    h.fg.detachDock()
+    h.sessions.lastLoaded.value = {
+      id: 'c1',
+      messages: [{ role: 'user', content: '历史问题', ts: 1 }],
+    }
+    await nextTick()
+    expect(h.fg.turns.value.map((t) => t.content)).toEqual(['历史问题'])
+    expect(h.tasks.settle).toHaveBeenCalledWith('t1', 'cancelled')
+    expect(h.fg.busy.value).toBe(false)
+    expect(h.queue.pause).toHaveBeenCalled()
+  })
+
+  it('B2b：载入正在跑的同一条会话（任务页「查看会话」）不取消、不覆盖 live turns', async () => {
+    const h = make({ hang: true })
+    h.sessions.activeId.value = 'c1'
+    expect(await h.fg.send('跑到一半', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('streaming'))
+    h.fg.detachDock()
+    h.sessions.lastLoaded.value = {
+      id: 'c1',
+      messages: [{ role: 'user', content: '磁盘历史', ts: 1 }],
+    }
+    await nextTick()
+    // 同一会话：保留在飞气泡与任务；不能被历史覆盖/取消
+    expect(h.fg.turns.value.map((t) => t.content)).toEqual(['跑到一半', '写到一半'])
+    expect(h.fg.busy.value).toBe(true)
+    expect(h.tasks.settle).not.toHaveBeenCalled()
+    h.finishHang()
+    await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('done'))
+    expect(h.tasks.settle).toHaveBeenCalledWith('t1', 'done')
+  })
+
+  it('B2b：隐藏时新对话 epoch 仍收口', async () => {
+    const h = make({ hang: true })
+    expect(await h.fg.send('跑到一半', [], [])).toBe('started')
+    await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('streaming'))
+    h.fg.detachDock()
+    h.sessions.newChatEpoch.value += 1
+    await nextTick()
+    expect(h.fg.turns.value).toEqual([])
+    expect(h.fg.busy.value).toBe(false)
+    expect(h.tasks.settle).toHaveBeenCalledWith('t1', 'cancelled')
+  })
+
+  it('B2b：隐藏时 dispatch 不取项；回来后由用户继续', async () => {
     const h = make()
     h.fg.detachDock()
     h.queue.pause.mockClear()
-    const sentinel = [{ role: 'assistant' as const, content: '哨兵', status: 'done' as const, error: null }]
-    h.fg.turns.value = sentinel
-    h.sessions.lastLoaded.value = {
-      id: 'c1',
-      messages: [{ role: 'user', content: '不该进来', ts: 1 }],
-    }
-    h.sessions.newChatEpoch.value += 1
-    h.overlay.value = true
-    await nextTick()
-    expect(h.fg.turns.value).toEqual(sentinel)
-    expect(h.queue.pause).not.toHaveBeenCalled()
     h.queue.items.value = [
       { id: 'q1', goal: '不该跑', providerId: 'p1', thinking: 'off', createdAt: 0 },
     ]
     await h.fg.dispatchQueuedTask()
     expect(h.queue.takeNext).not.toHaveBeenCalled()
+    expect(h.requests).toHaveLength(0)
   })
 
   it('App 卸载：结算当前任务、暂停队列、不取消远端', async () => {
