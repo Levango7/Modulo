@@ -1,8 +1,8 @@
 //! ai/history.rs —— 对话历史落盘（D-02 拆分；Spec §6：`ai/history.json` 原子写）。
 //!
-//! **谁写**：`ai_chat` 流式正常结束后 upsert（幂等，按 conversationId 覆盖）。
-//! ai_chat 入参就是全量消息，流式期间后端另行累积 assistant 增量——两侧合起来
-//! 才是完整一轮，历史由后端单点落盘，前端不需要自己存。
+//! **谁写**：`ai_chat` 每轮成功结束后 upsert（空 assistant 也落 user）。
+//! ai_chat 入参是**请求窗口**（可能已被前端压缩），流式期间后端另行累积 assistant
+//! 增量；`upsert_conversation` 按「最后一个 user 起的尾部」增量合并，保留更早原文。
 //! **title**：取首条 user 消息前 24 字（确定性生成，不花一次 AI 调用，不假装智能）。
 //! **不进备份、不进同步**（2026-10-30 定，与四决策第④条一致）：`backup.ts` 的包只带
 //! 版面 / 方案册 / 卡片内容与非敏感设置；历史含对话原文，体积与隐私都不该顺手带走。
@@ -114,9 +114,38 @@ fn title_from(messages: &[(String, String)]) -> String {
     }
 }
 
-/// upsert 一轮对话（ai_chat 收尾调用；前端/后端双保险都可再调，幂等）。
-/// messages 为**全量**消息 [(role, content)]；ts 统一用当前时刻（消息级精确
-/// 时间戳需要 ai_chat 逐条带出，MVP 不做——updatedAt 已足够列表排序）
+/// 把本次请求的消息并入已有 transcript：**只追加本次请求最后一个 user 起的尾部**。
+///
+/// C12 前这里直接 `existing.messages = msgs`；而 `ai_chat` 收到的是前端压缩后的窗口
+/// （system 摘要 + 最近若干轮 + 本轮 user）——于是每压缩一次，磁盘上的更早原文就被
+/// 静默覆盖。现在改为：
+/// 1. 新会话原样落盘本次请求（含首条 system）；
+/// 2. 已有历史只追加 `incoming` 从**最后一个 user** 起的内容（本轮 user / tool 结果 +
+///    assistant 回复），system 摘要和更早窗口一律忽略；
+/// 3. **不做内容幂等**：同一句话 + 同一个回复可能是用户合法的重复轮；宁可极端重放时
+///    多一条，也不静默吞掉新交换。幂等要等显式 requestId，不靠字符串相等。
+///
+/// 为什么用最后一个 user 作边界：`ai_chat` 每轮成功都会 upsert（空 assistant 也落
+/// user），所以“上一轮已经落过”的最后一条一定在 existing 里；下一轮从本轮新 user
+/// 开始追加即可。不按 assistant 内容匹配：Rust 存模型原文，前端下一次请求带的是
+/// 剥掉 `@@act` 动作行后的正文，两者本来就可能不同。
+fn merge_messages(existing: &[HistoryMsg], incoming: &[HistoryMsg]) -> Vec<HistoryMsg> {
+    if existing.is_empty() {
+        return incoming.to_vec();
+    }
+    let Some(start) = incoming.iter().rposition(|m| m.role == "user") else {
+        // 没有 user 的请求没有可追加的对话内容；保持已有历史不变
+        return existing.to_vec();
+    };
+    let mut out = existing.to_vec();
+    out.extend(incoming[start..].iter().cloned());
+    out
+}
+
+/// upsert 一轮对话（ai_chat 每轮成功后调用一次；空 assistant 也落 user）。
+/// messages 为**本次请求的窗口**；已有历史按 `merge_messages` 增量合并。不做内容幂等：
+/// 重复内容可能是合法的新一轮，宁可极端重放时多一条，也不静默吞掉新交换。
+/// ts 统一用当前时刻（消息级精确时间戳需要 ai_chat 逐条带出，MVP 不做——updatedAt 已足够列表排序）
 pub(crate) fn upsert_conversation(
     app: &AppHandle,
     id: &str,
@@ -138,9 +167,9 @@ pub(crate) fn upsert_conversation(
         .collect();
     match doc.conversations.iter_mut().find(|c| c.id == id) {
         Some(existing) => {
-            existing.title = title_from(messages);
+            // 已有会话保留首轮标题：压缩窗口的第一个 user 可能不是原首条 user
             existing.updated_at = now;
-            existing.messages = msgs;
+            existing.messages = merge_messages(&existing.messages, &msgs);
         }
         None => doc.conversations.insert(
             0,
@@ -209,6 +238,174 @@ pub fn ai_history_clear(app: AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn msg(role: &str, content: &str) -> HistoryMsg {
+        HistoryMsg {
+            role: role.to_string(),
+            content: content.to_string(),
+            ts: 0,
+        }
+    }
+
+    #[test]
+    fn merge_只追加未见过的尾部不重复旧消息() {
+        let existing = vec![
+            msg("system", "旧 system"),
+            msg("user", "u1"),
+            msg("assistant", "a1"),
+        ];
+        let incoming = vec![
+            msg("system", "压缩摘要"),
+            msg("user", "u1"),
+            msg("assistant", "a1"),
+            msg("user", "u2"),
+            msg("assistant", "a2"),
+        ];
+        let out = merge_messages(&existing, &incoming);
+        let got: Vec<(&str, &str)> = out
+            .iter()
+            .map(|m| (m.role.as_str(), m.content.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("system", "旧 system"),
+                ("user", "u1"),
+                ("assistant", "a1"),
+                ("user", "u2"),
+                ("assistant", "a2"),
+            ]
+        );
+        // 内容完全相同的下一轮是合法新交换（不做内容幂等）：应再追加，不静默吞掉
+        let again = merge_messages(&out, &incoming);
+        assert_eq!(again.len(), out.len() + 2);
+    }
+
+    #[test]
+    fn merge_压缩窗口只剩后半段时仍接上() {
+        let existing = vec![
+            msg("system", "旧 system"),
+            msg("user", "u1"),
+            msg("assistant", "a1"),
+            msg("user", "u2"),
+            msg("assistant", "a2"),
+        ];
+        let incoming = vec![
+            msg("system", "摘要"),
+            msg("user", "u2"),
+            msg("assistant", "a2"),
+            msg("user", "u3"),
+            msg("assistant", "a3"),
+        ];
+        let out = merge_messages(&existing, &incoming);
+        let got: Vec<(&str, &str)> = out
+            .iter()
+            .map(|m| (m.role.as_str(), m.content.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("system", "旧 system"),
+                ("user", "u1"),
+                ("assistant", "a1"),
+                ("user", "u2"),
+                ("assistant", "a2"),
+                ("user", "u3"),
+                ("assistant", "a3"),
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_新会话保留请求里的system() {
+        let out = merge_messages(
+            &[],
+            &[
+                msg("system", "首次 system"),
+                msg("user", "u1"),
+                msg("assistant", "a1"),
+            ],
+        );
+        let got: Vec<(&str, &str)> = out
+            .iter()
+            .map(|m| (m.role.as_str(), m.content.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("system", "首次 system"),
+                ("user", "u1"),
+                ("assistant", "a1")
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_工具首轮无assistant且已有历史时保留本轮user() {
+        // 工具首轮 assistant 可能为空；ai_chat 每轮成功都 upsert，所以 existing 已有 u2；
+        // 下一轮 incoming 的最后一个 user 是工具结果，只追加工具结果 + 最终 assistant。
+        let existing = vec![
+            msg("system", "旧 system"),
+            msg("user", "u1"),
+            msg("assistant", "a1"),
+            msg("user", "u2"),
+        ];
+        let incoming = vec![
+            msg("system", "摘要"),
+            msg("user", "u1"),
+            msg("assistant", "a1"),
+            msg("user", "u2"),
+            msg("user", "u2-tool-result"),
+            msg("assistant", "a2"),
+        ];
+        let out = merge_messages(&existing, &incoming);
+        let got: Vec<(&str, &str)> = out
+            .iter()
+            .map(|m| (m.role.as_str(), m.content.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("system", "旧 system"),
+                ("user", "u1"),
+                ("assistant", "a1"),
+                ("user", "u2"),
+                ("user", "u2-tool-result"),
+                ("assistant", "a2"),
+            ]
+        );
+    }
+
+    #[test]
+    fn merge_助手原文与前端剥行后的正文不同也不重复旧轮() {
+        let existing = vec![
+            msg("system", "旧 system"),
+            msg("user", "u1"),
+            msg("assistant", "a1\n@@act {\"type\":\"addCard\"}"),
+        ];
+        let incoming = vec![
+            msg("system", "摘要"),
+            msg("user", "u1"),
+            msg("assistant", "a1"),
+            msg("user", "u2"),
+            msg("assistant", "a2"),
+        ];
+        let out = merge_messages(&existing, &incoming);
+        let got: Vec<(&str, &str)> = out
+            .iter()
+            .map(|m| (m.role.as_str(), m.content.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("system", "旧 system"),
+                ("user", "u1"),
+                ("assistant", "a1\n@@act {\"type\":\"addCard\"}"),
+                ("user", "u2"),
+                ("assistant", "a2"),
+            ]
+        );
+    }
 
     #[test]
     fn title_取首条user消息并截断() {

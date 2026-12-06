@@ -174,19 +174,42 @@ describe.skipIf(skip)('F-12 AI 模型服务（桌面形态）', () => {
     await page.waitForSelector('[data-ai-form]', { timeout: 10000 })
     // 默认关：大多数 OpenAI 兼容服务不带工具调用，静默默认开会在服务端 400
     expect(await page.evaluate(() => (document.querySelector('[data-ai-supports-tools]') as HTMLInputElement).checked)).toBe(false)
+    // C12：历史预算默认留空（= 8000），不是预填一个会被当成用户设置的数
+    expect(
+      await page.evaluate(() => (document.querySelector('[data-ai-history-chars]') as HTMLInputElement).value),
+    ).toBe('')
     await setValue(page, '[data-ai-url]', 'https://api.example.com/v1')
     await setValue(page, '[data-ai-model]', 'gpt-4o-mini')
     await click(page, '[data-ai-supports-tools]')
+    // C12：历史预算默认空（= 8000）；填 16000 后应随配置落盘
+    await setValue(page, '[data-ai-history-chars]', '16000')
     await click(page, '[data-ai-save]')
     await page.waitForSelector('[data-provider]', { timeout: 10000 })
     await page.waitForFunction(() => !!localStorage.getItem('modulo.__stubdoc.ai-settings.v1'), { timeout: 10000 })
-    const doc = JSON.parse((await savedDoc(page)) ?? '{}') as { providers?: { supportsTools?: boolean }[] }
+    const doc = JSON.parse((await savedDoc(page)) ?? '{}') as {
+      providers?: { supportsTools?: boolean; historyChars?: number }[]
+    }
     expect(doc.providers?.[0]?.supportsTools).toBe(true)
+    expect(doc.providers?.[0]?.historyChars).toBe(16000)
+    expect(await text(page, '[data-ai-history-budget]')).toContain('16000')
 
-    // 再编辑：开关回显勾上（漏接 openEdit 的症状是"改一个字段把勾选静默关掉"）
+    // 再编辑：开关与预算都回显（漏接 openEdit 的症状是"改一个字段把另一个静默清掉"）
     await click(page, '[data-ai-edit]')
     await page.waitForSelector('[data-ai-form]', { timeout: 10000 })
     expect(await page.evaluate(() => (document.querySelector('[data-ai-supports-tools]') as HTMLInputElement).checked)).toBe(true)
+    expect(
+      await page.evaluate(() => (document.querySelector('[data-ai-history-chars]') as HTMLInputElement).value),
+    ).toBe('16000')
+    // I2：负例 —— 越界 / 小数 / 非数字都必须红字且不写盘
+    for (const bad of ['1999', '200001', '8000.5', 'abc']) {
+      await setValue(page, '[data-ai-history-chars]', bad)
+      await click(page, '[data-ai-save]')
+      expect(await text(page, '[data-ai-form-error]')).toContain('历史预算')
+    }
+    const afterBad = JSON.parse((await savedDoc(page)) ?? '{}') as {
+      providers?: { historyChars?: number }[]
+    }
+    expect(afterBad.providers?.[0]?.historyChars).toBe(16000)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 

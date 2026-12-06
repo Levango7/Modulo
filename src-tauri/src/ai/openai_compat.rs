@@ -162,7 +162,8 @@ pub async fn ai_chat(
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
         let _permit = chat_sem().acquire().await;
-        // 历史落盘用：入参全量消息 + 流式累积的 assistant 回复 = 完整一轮。
+        // 历史落盘用：**本次请求的窗口**（可能已被前端压缩）+ 流式累积的 assistant 回复。
+        // C12 起 upsert 内部按「最后一个 user 起的尾部」增量合并，不会覆盖更早原文。
         // **附件正文不进历史**：历史是给人回看的，8k 字贴进气泡只会把列表拖慢；
         // 思考等级同理 —— 它是这一轮的说话方式，不是这段对话的内容（§12.65 如实记）。
         let mut full: Vec<(String, String)> = messages
@@ -198,8 +199,11 @@ pub async fn ai_chat(
                 });
                 if !out.reply.trim().is_empty() {
                     full.push(("assistant".to_string(), out.reply));
-                    let _ = super::history::upsert_conversation(&app2, &task_conv, &full);
                 }
+                // C12：**每轮成功都落盘**，空回复也不例外 —— 工具首轮 assistant 可能
+                // content=null，若这里跳过，下一轮按「最后一个 user」合并时会把原始
+                // user 跳过（历史 merge_messages 的边界）。空 assistant 只落 user。
+                let _ = super::history::upsert_conversation(&app2, &task_conv, &full);
             }
             Err(msg) => {
                 // 先说明"哪里破了"，再给终止信号。两者分开是契约要求：Error 是通道级错误，

@@ -44,6 +44,7 @@ import type { TasksApi } from './useTasks'
 import type { TaskQueueApi } from './useTaskQueue'
 import { MCP_TOOL_META, toolEntryOf } from './toolRegistry'
 import { toolElapsedMs, type ToolAsk } from './toolExec'
+import { historyCharsOf } from './historyPolicy'
 import type { TraceDecision } from './toolTrace'
 
 /** 一轮对话。比 `ChatTurn` 多的是纯内存派生量（不落盘、不进历史）。 */
@@ -244,8 +245,15 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     }
 
     try {
-      const messages = buildMessages(turns.value, usedChips, excerptOf, memoryEntries.value)
-      const supportsTools = providers.value.find((x) => x.id === providerId.value)?.supportsTools ?? false
+      const provider = providers.value.find((x) => x.id === providerId.value)
+      const messages = buildMessages(
+        turns.value,
+        usedChips,
+        excerptOf,
+        memoryEntries.value,
+        historyCharsOf(provider),
+      )
+      const supportsTools = provider?.supportsTools ?? false
       if (supportsTools && !turnTools) {
         turnTools = await deps.prepareTools()
         // 等待期间世界可能已经变了（新对话 / 切会话 / 卸载）：这一趟请求作废

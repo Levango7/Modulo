@@ -42,6 +42,7 @@ import { KNOWLEDGE_EXCERPT_MAX } from './knowledge'
 // 这边从它拿一个上限常量（权限行显示用）。两处薄壳 `skillChoices` / `excerptWithSkills`
 // 都定义在 `skills.ts`，别挪进来 —— 挪进来就是 `aiChat ↔ skills` 成环。
 import { SKILL_TEXT_MAX } from './skills'
+import { HISTORY_CHARS_DEFAULT, HISTORY_TURNS_BASE, historyCharsOf, historyMaxFor } from './historyPolicy'
 
 export type ChatRole = 'user' | 'assistant'
 
@@ -212,10 +213,10 @@ export interface CardChoice {
 export const EXCERPT_MAX = 400
 /** 整个引用块的字符预算 —— 4 张卡各自顶格时正好用满，不无限膨胀 */
 export const CONTEXT_MAX = 2000
-/** 发给模型的历史条数上限（一问一答算两条）。长对话靠会话历史兜底，不靠无限上下文 */
-export const HISTORY_MAX = 12
-/** C8：送给模型的历史字符预算；超过后把较早轮次压成一段本地摘录（不额外调模型） */
-export const HISTORY_CHARS_BUDGET = 6000
+/** 最近条数的**兼容基线**；实际请求由 historyMaxFor(historyBudget) 决定（12–200） */
+export const HISTORY_MAX = HISTORY_TURNS_BASE
+/** C8 / C12：送给模型的历史字符预算默认值；超过后把较早轮次压成一段本地摘录（不额外调模型） */
+export const HISTORY_CHARS_BUDGET = HISTORY_CHARS_DEFAULT
 /** C8：摘录本身的上限（system 块里也要有界） */
 export const HISTORY_SUMMARY_MAX = 400
 /** `@` 候选一次最多列几个（再多就没法用方向键选了） */
@@ -692,7 +693,8 @@ export function compactHistory(
   const older = all.slice(0, all.length - kept.length)
   return {
     kept,
-    summary: summarizeOlder(older, older.length),
+    // 只有一条超预算消息时 kept 已占满、older 为空：别拼一个「已压缩 0 轮」的空摘要
+    summary: older.length ? summarizeOlder(older, older.length) : null,
     compressed: older.length,
   }
 }
@@ -1081,7 +1083,7 @@ export function attachmentLine(f: MountedFile): string {
 }
 
 /**
- * 组装一次请求。引用块永远在最前（system），历史只取最近 `HISTORY_MAX` 条 ——
+ * 组装一次请求。引用块永远在最前（system）；历史按 char budget + 12–200 条窗口压缩 ——
  * 长对话不靠把全部记录塞给模型，长期上下文归会话历史，这条边界写在这里而不是组件里。
  */
 export function buildMessages(
@@ -1090,8 +1092,12 @@ export function buildMessages(
   excerptOf: (c: CardChoice) => string,
   /** 「AI 记忆」（第十五笔）：常驻注入（预算在 memoryBlock 里封顶）；不给 = 不注入 */
   memory: readonly MemoryEntry[] = [],
+  /** C12：本 provider 的历史字符预算；缺省 8000，越大保留的最近轮数越多（上限 200） */
+  historyBudget: number = HISTORY_CHARS_BUDGET,
 ): OutgoingMsg[] {
-  const compacted = compactHistory(turns)
+  // C12：共享纯函数边界自己再夹一次，别把“上限”留给调用方纪律（Infinity / 超大值兜底）
+  const budget = historyCharsOf({ historyChars: historyBudget })
+  const compacted = compactHistory(turns, budget, historyMaxFor(budget))
   const block = contextBlock(chips, excerptOf)
   // 能力说明（第十二笔「AI 动手」）：**每次都带** —— 模型得一直知道"可以动手"，
   // 不然只有引用了卡片那几轮才想得起来摆卡。仍只有一条 system（块 / 记忆 / 摘要 / 说明拼在一起）。
