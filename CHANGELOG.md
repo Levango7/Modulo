@@ -11,6 +11,25 @@
 
 ## 未发布
 
+### B2a：App 级前台运行宿主（2026-12-06）
+
+- 新增 `src/vue/agentForeground.ts`：把 ChatDock 的 `turns` / `agentRun` / `ai_chat` 传输 /
+  `agentTurn` 运行循环 / 任务账本胶水 / 工具清单与执行委托 / 队列调度搬到 App 级宿主；
+  `App.vue` 创建并 `provide('agentForeground')`。
+- **行为零变化**：ChatDock 卸载时调 `foreground.detachDock()`，复刻旧 `onBeforeUnmount`
+  （作废本轮 + 任务记 `cancelled` + 条件暂停队列，**不取消远端**）；重新挂载等价于旧世界的
+  新组件实例（provider / thinking / turns 回到默认）。切页存活、隐藏队列、隐藏审批与摘要
+  留到 B2b。
+- ChatDock 只留 UI：草稿 / 引用 / 附件 / 输入 / 滚动 / 渲染 / 「照做·算了」/ 摘要 / 只读旁路。
+  `send` 委托宿主；`runActs` 仍由用户点击发起并直调 `actionExec.apply`（B1 安全边界不变）。
+- 源码守卫改为：`actionExec.apply` 只在 ChatDock、`actionExec.runStep` 只在 agentForeground、
+  `inject('actionExec')` 只在 ChatDock；执行器仍只在 `actionExec.ts` 装配。
+- 判据：新增 `tests/vue/agentForeground.test.ts` 32 条；既有 E2E **214/214 零变化、0 跳过**；
+  ChatDock 1420 → **1019 行**。全量 **3124 单测 / 170 文件**、受测层分支 **94.53%**、
+  JS **784.26 kB**、CSS **203.68 kB**、Rust **259 条** 不变。
+- **不做**：跨页存活 / 隐藏队列继续 / 审批超时 / 隐藏摘要（B2b 四项产品裁决）；F-17 B 原生
+  每调确认仍暂缓；lane 仍单只读；`task.current` 会话优先语义未动。
+
 ### C12：history 自适应预算 + 原文回看（2026-12-06）
 
 - 新增 `src/vue/historyPolicy.ts`：provider 有效预算（默认 8000，范围 2000–200000）与

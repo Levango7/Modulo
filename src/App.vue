@@ -76,6 +76,9 @@ import { createAgentRuntime } from './vue/agentRuntime'
 import type { ReadToolSpec } from './vue/agentLane'
 import { createContextReader } from './vue/contextRead'
 import { createActionExec } from './vue/actionExec'
+import { createAgentForeground } from './vue/agentForeground'
+import { excerptWithDocs } from './vue/knowledge'
+import { excerptWithSkills } from './vue/skills'
 import { toolSpecs } from './vue/aiActions'
 import type { TaskResumeRequest } from './vue/tasks'
 import { createSkills } from './vue/useSkills'
@@ -797,6 +800,8 @@ onMounted(() => window.addEventListener('resize', onWindowResize))
 onBeforeUnmount(() => window.removeEventListener('resize', onWindowResize))
 // C11.4a：App 卸载 / 热重载时作废所有只读 lane 的 token（不等待 IPC）
 onBeforeUnmount(() => agentRuntime.dispose())
+// B2a：前台宿主的审批/任务/队列同样在 App 卸载时收口
+onBeforeUnmount(() => agentForeground.dispose())
 /** 会话栏宽（SessionRail 的 .rail flex 基线） */
 const RAIL_W = 224
 /**
@@ -955,19 +960,46 @@ const dockShown = computed(
  */
 const moreOpen = ref(false)
 /** C10：全屏遮罩（含「全部目的地」抽屉与窄屏产物浮层）打开时暂停队列自动执行 */
-provide(
-  'overlayOpen',
-  computed(
-    () =>
-      settingsOpen.value ||
-      templatesOpen.value ||
-      paletteOpen.value ||
-      art.value.narrow &&
-      artOverlayOpen.value ||
-      moreOpen.value ||
-      !!onboarding.visible.value,
-  ),
+const overlayOpen = computed(
+  () =>
+    settingsOpen.value ||
+    templatesOpen.value ||
+    paletteOpen.value ||
+    art.value.narrow &&
+    artOverlayOpen.value ||
+    moreOpen.value ||
+    !!onboarding.visible.value,
 )
+provide('overlayOpen', overlayOpen)
+/**
+ * B2a：台前运行宿主（App 级）。turns / `ai_chat` 流 / agentTurn 循环 / 任务账本胶水 /
+ * 工具清单与执行委托 / 队列调度都在这里，ChatDock 只做呈现与用户点击。
+ * B2a 仍是「行为零变化」：坞卸载时由 ChatDock 调 `detachDock()`，语义与旧
+ * onBeforeUnmount 逐字一致（作废本轮 + 任务 cancelled + 条件暂停队列），
+ * 跨页存活留到 B2b 再切。
+ */
+const agentForeground = createAgentForeground({
+  sessions: aiSessions,
+  tasks,
+  taskQueue,
+  overlayOpen,
+  // 设置页改完模型清单后要重算（storage 本身不是响应式）
+  providers: () => {
+    void aiSettingsVersion.value
+    return parseAiDoc(storage.get(AI_DOC_KEY))
+  },
+  memoryEntries: memory.entries,
+  excerptOf: (c) =>
+    excerptWithSkills(
+      skills.skills.value,
+      excerptWithDocs(knowledge.docs.value, (x) => excerptFor(x, cardDataApi.state)),
+    )(c),
+  actionExec,
+  mcp,
+  mcpExec: mcpExecution,
+  taskResume,
+})
+provide('agentForeground', agentForeground)
 
 /** 收紧/紧凑要读真实渲染出来的卡片高度，编辑器里没有那张 .grid，所以只能在工作台用 */
 const onlyWorkbench = '回「工作台」可用：这一步要按真实渲染的卡片高度测量'
