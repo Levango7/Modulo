@@ -335,10 +335,10 @@ export default defineConfig({
         // MCP / 未知路由；未覆盖的是 tasks 为 null 与 task.plan 的 conversationId=null 兜底），
         // 地板取 85 —— 比实测低 1 点，留 V8 / 平台分支计数方差；只升不降。
         'src/vue/actionExec.ts': { branches: 85 },
-        // B2a 前台宿主：32 条用例覆盖发送/排队/停止/卸载/切会话/新对话/队列调度/任务归属/
-        // 动作解析/工具委托/审批挂起/卸载后 watcher 与在途 continuation（实测分支 75.58%），
-        // 地板按实测下取整 75；工具清单合并与 MCP 拉取边角仍由 E2E 兜底。
-        'src/vue/agentForeground.ts': { branches: 75 },
+        // B2b 前台宿主：37 条用例覆盖发送/排队/停止/切页存活/审批跨页/隐藏队列/切会话
+        // 仍取消/同会话「查看会话」不覆盖 live 轮/工具委托/审批挂起（实测分支 77.38%），
+        // 地板按实测下取整 77；工具清单合并与 MCP 拉取边角仍由 E2E 兜底。
+        'src/vue/agentForeground.ts': { branches: 77 },
         'src/vue/outsideClick.ts': { branches: 100 },
         // 模块库搜索（F-09，2026-10-26）：6/6 分支全满 —— 两个 `??`（缺 blurb / 缺 group 的模块，
         // 用例里刻意留了一个两样都没有的「便签」）+ 空查询早退的两侧。锁 100 的语义同 openUI：

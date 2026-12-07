@@ -11,6 +11,21 @@
 
 ## 未发布
 
+### B2b：前台轮次跨页存活（2026-12-07）
+
+- 页面隐藏（切任务页 / 设置 / 真实页导致 ChatDock 卸载）不再作废当前轮：`detachDock()` 只暂停
+  有落盘项的队列，不 bump / 不结算 / 不清 turns / provider / thinking；在飞的 `ai_chat`、工具
+  循环与审批继续。
+- 显式切会话 / 新对话 / 停止 / App 退出仍按旧语义取消；隐藏时审批无限等待，`agentRun` 的
+  `approvalCount` 驱动侧栏「任务」角标（`data-agent-badge`），不自动允许、不超时自动拒绝。
+- 隐藏时队列不自动开下一条；回坞后保留暂停态，用户点「继续队列」才跑。dispatch 的
+  `takeNext()` 移到可见性检查之后，隐藏窗口里不丢项；旧 continuation 用 `dispatchSeq` 归属。
+- 摘要跨页继续完成并回填同一屏；换会话 / 新对话仍 bump，旧摘要不写进新会话。
+- 判据：agentForeground 40 条、agentRun +1 条、E2E 新增 5 条（流式/任务页查看在跑会话/
+  审批+角标/隐藏队列/摘要跨页）；全量 **3133 单测 / 170 文件**、E2E **219 条**、
+  受测层分支 **94.62%**、JS **785.46 kB**、CSS **204.18 kB**、Rust **259 条**。
+- **不做**：全局停止 / 审批收件箱 / 隐藏队列自动跑 / 审批超时策略；仍不宣称 UI 审批是安全边界。
+
 ### B2a：App 级前台运行宿主（2026-12-06）
 
 - 新增 `src/vue/agentForeground.ts`：把 ChatDock 的 `turns` / `agentRun` / `ai_chat` 传输 /

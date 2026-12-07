@@ -171,7 +171,7 @@ describe('组件侧：唯一执行入口 + 审批不可跳过（源码守卫）'
       ({ rel }) => rel,
     )
     expect(injectors).toEqual(['vue/components/ChatDock.vue'])
-    // B2a：控件面（runTurn / resolveApproval / detachDock）只能在对话坞里注入；
+    // B2a/B2b：控件面（runTurn / resolveApproval / detachDock）只能在对话坞里注入；
     // 别的组件拿到它就能绕过「用户点按钮」直接驱动一轮或批准工具
     const fgInjectors = SRC_FILES.filter(
       ({ src }) => /inject[^\n]*['"]agentForeground['"]/.test(src),

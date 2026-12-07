@@ -20,6 +20,8 @@ export interface AgentRunControl {
   streamConv: Ref<string | null>
   /** 用户可见的一行提示（由调用方决定怎么渲染） */
   notice: Ref<string | null>
+  /** 挂起审批数（B2b：跨页时侧栏角标要能响应式看到） */
+  approvalCount: Ref<number>
   /**
    * 当前 token；迟到帧带旧 token 时一律丢弃。
    * **不要解构**（`const { token } = run` 会拿到快照），始终读 `run.token`。
@@ -47,6 +49,7 @@ export function createAgentRunControl(): AgentRunControl {
   const stoppable = ref(false)
   const streamConv = ref<string | null>(null)
   const notice = ref<string | null>(null)
+  const approvalCount = ref(0)
   const approvalWaiters = new Map<string, (ok: boolean) => void>()
   let token = 0
   let aborted = false
@@ -54,6 +57,7 @@ export function createAgentRunControl(): AgentRunControl {
   const flushWaiters = (): void => {
     for (const fn of approvalWaiters.values()) fn(false)
     approvalWaiters.clear()
+    approvalCount.value = 0
   }
 
   const run: AgentRunControl = {
@@ -61,6 +65,7 @@ export function createAgentRunControl(): AgentRunControl {
     stoppable,
     streamConv,
     notice,
+    approvalCount,
     get token() {
       return token
     },
@@ -88,21 +93,22 @@ export function createAgentRunControl(): AgentRunControl {
       if (old) old(false)
       return new Promise<boolean>((resolve) => {
         approvalWaiters.set(id, resolve)
+        approvalCount.value = approvalWaiters.size
       })
     },
     resolveApproval(id, ok) {
       const fn = approvalWaiters.get(id)
       if (!fn) return false
       approvalWaiters.delete(id)
+      approvalCount.value = approvalWaiters.size
       fn(ok)
       return true
     },
     flushApprovals() {
-      for (const fn of approvalWaiters.values()) fn(false)
-      approvalWaiters.clear()
+      flushWaiters()
     },
     pendingApprovals() {
-      return approvalWaiters.size
+      return approvalCount.value
     },
   }
   return run

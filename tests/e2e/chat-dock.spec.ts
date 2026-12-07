@@ -2994,4 +2994,203 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(await text(page, '[data-agent-lane]')).toContain('旁路答案')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
+
+  /**
+   * B2b：页面隐藏不打断在飞的一轮 —— 切到任务页再回来，同一轮已完成、
+   * 没有第二次 ai_chat、也没有 ai_chat_cancel。
+   */
+  it('B2b 流式跨页：切走再回来，同一轮继续完成、不取消不重发', async () => {
+    const errs: string[] = []
+    const page = await open({ hang: true }, errs)
+    await expand(page)
+    await ask(page, '跨页跑完')
+    await page.waitForSelector('[data-chat-stop]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-thread]')?.textContent ?? '').includes('写到一半'),
+      { timeout: 15000 },
+    )
+    expect(await text(page, '[data-chat-thread]')).toContain('写到一半')
+    await gotoTasks(page)
+    // 隐藏期间放行这一轮：任务必须继续完成，而不是被 detach 记 cancelled
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_FINISH_HANG__?: () => void }).__STUB_AI_FINISH_HANG__?.()
+    })
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { status?: string }[] }
+        return doc.tasks?.[0]?.status === 'done'
+      },
+      { timeout: 20000 },
+    )
+    await click(page, '[data-page="chat"]')
+    await page.waitForSelector('[data-chat-panel]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => document.querySelector('[data-role="assistant"]')?.getAttribute('data-status') === 'done',
+      { timeout: 15000 },
+    )
+    expect(await text(page, '[data-chat-thread]')).toContain('写到一半')
+    const sent = (await calls(page)).filter((c) => c.cmd === 'ai_chat')
+    expect(sent).toHaveLength(1)
+    expect((await calls(page)).some((c) => c.cmd === 'ai_chat_cancel')).toBe(false)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
+
+  /**
+   * B2b：任务页「查看会话」载入正在跑的同一条会话 —— 保留 live 气泡与任务，
+   * 不能用磁盘历史覆盖、更不能把这一轮取消。
+   */
+  it('B2b 任务页查看正在跑的会话：不取消、不覆盖 live 气泡', async () => {
+    const errs: string[] = []
+    const page = await open({ hang: true }, errs)
+    await expand(page)
+    await ask(page, '任务页看 Live')
+    await page.waitForSelector('[data-role="assistant"][data-status="streaming"]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-thread]')?.textContent ?? '').includes('写到一半'),
+      { timeout: 15000 },
+    )
+    await gotoTasks(page)
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { conversationId?: string | null }[] }
+        return !!doc.tasks?.[0]?.conversationId
+      },
+      { timeout: 15000 },
+    )
+    await page.click('[data-task-open]')
+    await page.waitForSelector('[data-chat-panel]', { timeout: 15000 })
+    // 同一条会话：历史载入不能把 live 轮取消或清掉；首轮流还没落盘也不许报「找不到会话」
+    expect(await exists(page, '[data-chat-load-error]')).toBe(false)
+    expect(await text(page, '[data-chat-thread]')).toContain('写到一半')
+    expect(await exists(page, '[data-chat-stop]')).toBe(true)
+    expect((await taskLedger(page))[0]?.status).toBe('running')
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_FINISH_HANG__?: () => void }).__STUB_AI_FINISH_HANG__?.()
+    })
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { status?: string }[] }
+        return doc.tasks?.[0]?.status === 'done'
+      },
+      { timeout: 20000 },
+    )
+    expect((await calls(page)).some((c) => c.cmd === 'ai_chat_cancel')).toBe(false)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
+
+  /**
+   * B2b：隐藏期间审批等待不被按拒绝收尾；侧栏「任务」角标出现，回来点允许照常执行。
+   */
+  it('B2b 审批跨页：隐藏时等待不拒绝；侧栏角标提示，回来允许后落数据', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        reply: '好。',
+        aiTools: true,
+        toolLoop: [{ id: 'call-1', name: 'todo_add', args: { text: '跨页审批的那条' } }],
+      },
+      errs,
+    )
+    await expand(page)
+    await ask(page, '加一条待办：跨页审批的那条')
+    await page.waitForSelector('[data-tool-allow="call-1"]', { timeout: 15000 })
+    await gotoTasks(page)
+    // 任务仍是 running（不是 cancelled）；侧栏角标 = 1
+    expect((await taskLedger(page))[0]?.status).toBe('running')
+    await page.waitForSelector('[data-agent-badge]', { timeout: 15000 })
+    expect(await text(page, '[data-agent-badge]')).toBe('1')
+    // 回对话：审批行还在；允许后才写数据并续第二轮
+    await click(page, '[data-page="chat"]')
+    await page.waitForSelector('[data-tool-allow="call-1"]', { timeout: 15000 })
+    await page.click('[data-tool-allow="call-1"]')
+    await page.waitForFunction(
+      () =>
+        (localStorage.getItem('modulo.__stubdoc.modulo.carddata.v1') ?? '').includes('跨页审批的那条'),
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 2,
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { status?: string }[] }
+        return doc.tasks?.[0]?.status === 'done'
+      },
+      { timeout: 15000 },
+    )
+    expect(await exists(page, '[data-agent-badge]')).toBe(false)
+    expect((await calls(page)).some((c) => c.cmd === 'ai_chat_cancel')).toBe(false)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
+
+  /**
+   * B2b：隐藏期间队列不自动开下一条；回来仍是暂停态，点继续才跑。
+   */
+  it('B2b 隐藏队列：在飞一轮继续，完成后不自动开下一条；回来手动继续', async () => {
+    const errs: string[] = []
+    const page = await open({ hang: true }, errs)
+    await expand(page)
+    await ask(page, '隐藏时的第一条')
+    await page.waitForSelector('[data-role="assistant"][data-status="streaming"]', { timeout: 15000 })
+    await page.type('[data-chat-input]', '隐藏后不该自动跑')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-task-queue]', { timeout: 15000 })
+    await gotoTasks(page)
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_FINISH_HANG__?: () => void }).__STUB_AI_FINISH_HANG__?.()
+    })
+    // 第一条 done，但隐藏期间绝不能取第二条
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { status?: string }[] }
+        return doc.tasks?.[0]?.status === 'done'
+      },
+      { timeout: 20000 },
+    )
+    expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(1)
+    await click(page, '[data-page="chat"]')
+    await page.waitForSelector('[data-task-queue]', { timeout: 15000 })
+    await page.waitForSelector('[data-queue-resume]', { timeout: 15000 })
+    expect(await text(page, '[data-task-queue]')).toContain('隐藏后不该自动跑')
+    await click(page, '[data-queue-resume]')
+    await page.waitForFunction(
+      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 2,
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(() => document.querySelector('[data-task-queue]') === null, {
+      timeout: 15000,
+    })
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
+
+  /**
+   * B2b：摘要是一次性只读请求；页面隐藏后仍写完并写回同一屏。
+   */
+  it('B2b 摘要跨页：切页后摘要继续完成，回来能看到结果', async () => {
+    const errs: string[] = []
+    const page = await open({}, errs)
+    await expand(page)
+    await page.type('[data-chat-input]', '这三句要摘要')
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_SUMMARY_HANG__?: boolean }).__STUB_AI_SUMMARY_HANG__ = true
+    })
+    await click(page, '[data-chat-summarize]')
+    await page.waitForSelector('[data-kind="summary"][data-status="streaming"]', { timeout: 15000 })
+    await gotoTasks(page)
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_SUMMARY_RELEASE__?: () => void }).__STUB_AI_SUMMARY_RELEASE__?.()
+    })
+    await click(page, '[data-page="chat"]')
+    await page.waitForSelector('[data-kind="summary"][data-status="done"]', { timeout: 15000 })
+    expect(await text(page, '[data-role="assistant"][data-kind="summary"]')).toContain(
+      '桩摘要：这三句是要点。',
+    )
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
 })

@@ -972,11 +972,10 @@ const overlayOpen = computed(
 )
 provide('overlayOpen', overlayOpen)
 /**
- * B2a：台前运行宿主（App 级）。turns / `ai_chat` 流 / agentTurn 循环 / 任务账本胶水 /
+ * B2a / B2b：台前运行宿主（App 级）。turns / `ai_chat` 流 / agentTurn 循环 / 任务账本胶水 /
  * 工具清单与执行委托 / 队列调度都在这里，ChatDock 只做呈现与用户点击。
- * B2a 仍是「行为零变化」：坞卸载时由 ChatDock 调 `detachDock()`，语义与旧
- * onBeforeUnmount 逐字一致（作废本轮 + 任务 cancelled + 条件暂停队列），
- * 跨页存活留到 B2b 再切。
+ * B2a 完成了所有权搬迁（行为零变化）；B2b 起页面隐藏不再取消在飞轮：坞卸载只调
+ * `detachDock()` 暂停「开始下一条」，显式切会话 / 新对话 / App 退出才收口。
  */
 const agentForeground = createAgentForeground({
   sessions: aiSessions,
@@ -1000,6 +999,13 @@ const agentForeground = createAgentForeground({
   taskResume,
 })
 provide('agentForeground', agentForeground)
+/**
+ * B2b：任务页「查看会话」只需要知道「这是不是正在跑的同一条」，不需要整个宿主 API
+ * （宿主控件面仍只给 ChatDock）。给一个只读窄口，避免 TaskPanel 拿到 runTurn/审批面。
+ */
+provide('agentLiveConversation', {
+  current: () => agentForeground.currentConversationId(),
+})
 
 /** 收紧/紧凑要读真实渲染出来的卡片高度，编辑器里没有那张 .grid，所以只能在工作台用 */
 const onlyWorkbench = '回「工作台」可用：这一步要按真实渲染的卡片高度测量'
@@ -1036,6 +1042,7 @@ const onGlobalKey = useGlobalKeys({
       :page="activePage"
       :folded="sidebarCollapsed"
       :fold-toggleable="sidebarFoldToggleable"
+      :task-badge="agentForeground.run.approvalCount.value"
       @select="onSelectPage"
       @toggle-fold="onToggleSidebarFold"
     />
@@ -1169,7 +1176,13 @@ const onGlobalKey = useGlobalKeys({
     <ChatDock v-if="dockVisible" :expanded="dockExpanded" @update:expanded="dockExpanded = $event" />
     </div>
     </div>
-    <AppDock v-if="dockShown" :page="activePage" @select="onSelectPage" @more="moreOpen = true" />
+    <AppDock
+      v-if="dockShown"
+      :page="activePage"
+      :task-badge="isNarrow ? agentForeground.run.approvalCount.value : 0"
+      @select="onSelectPage"
+      @more="moreOpen = true"
+    />
 
     <!-- 全目的地抽屉（窄屏的唯一出路）：选中走 App 的统一入口，与侧栏/Dock 同一条路 -->
     <PageSheet v-if="moreOpen" :page="activePage" @select="onSelectPage" @close="moreOpen = false" />

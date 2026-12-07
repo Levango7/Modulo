@@ -622,7 +622,7 @@ async function summarize(): Promise<void> {
     if (!run.isCurrent(token)) return
     turns.value[idx] = { ...turns.value[idx], status: 'error', error: String(err) }
   } finally {
-    // 新对话/卸载会让 token 前移：那时这轮已作废，别再动 busy（它属于下一轮）
+    // 新对话 / 显式切会话会让 token 前移（页面隐藏不会）：那时这轮已作废，别再动 busy
     if (run.isCurrent(token)) {
       busy.value = false
       // C10：摘要结束也要给队列一次机会（resume 可能发生在摘要窗口里）
@@ -662,8 +662,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   foreground.setScrollDown(null)
-  // B2a：逐字复刻旧 onBeforeUnmount —— 本轮对前端作废、任务记「已停止」、
-  // 按条件暂停队列；**不取消远端**。B2b 才改成跨页存活。
+  // B2b：页面隐藏只把「开始下一条」交给宿主暂停，在飞轮 / 审批继续；
+  // 作废本轮的是显式切会话 / 新对话 / App 退出，不在这里。
   foreground.detachDock()
 })
 </script>

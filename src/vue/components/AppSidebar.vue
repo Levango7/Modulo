@@ -46,6 +46,8 @@ const props = defineProps<{
   folded: boolean
   /** 此刻能不能手动折/展（≤1023 自动折，不给开关） */
   foldToggleable: boolean
+  /** B2b：隐藏页面时挂起的审批数 —— 只挂在「任务」这一项上 */
+  taskBadge?: number
 }>()
 const emit = defineEmits<{
   (e: 'select', p: PageId): void
@@ -206,6 +208,14 @@ onBeforeUnmount(() => {
       >
         <component :is="it.icon" :size="16" />
         <span class="lbl">{{ it.label }}</span>
+        <span
+          v-if="it.id === 'tasks' && (taskBadge ?? 0) > 0"
+          class="badge"
+          data-agent-badge
+          :title="`${taskBadge} 项工具等待审批；回到对话坞处理`"
+          :aria-label="`${taskBadge} 项工具等待审批`"
+          >{{ (taskBadge ?? 0) > 9 ? '9+' : taskBadge }}</span
+        >
         <ChevronRight v-if="it.sub" class="chev" :size="12" />
       </button>
       <div v-if="it.sub" class="subwrap" v-show="funcsOpen">
@@ -278,8 +288,7 @@ onBeforeUnmount(() => {
   padding: 10px 12px 12px;
   min-height: 0;
 }
-/* 效果①：液态玻璃胶囊。绝对定位、弹簧位移，pointer-events 让穿 */
-.capsule {
+/* 效果①：液态玻璃胶囊。绝对定位、弹簧位移，pointer-events 让穿 */.capsule {
   position: absolute;
   left: 12px;
   right: 12px;
@@ -363,6 +372,20 @@ onBeforeUnmount(() => {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.nav .badge {
+  flex: none;
+  margin-left: auto;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .nav.sub {
   height: 24px;

@@ -1,5 +1,5 @@
 /**
- * B2a：App 级前台运行宿主（2026-12-06）。
+ * B2a / B2b：App 级前台运行宿主（2026-12-06 / 12-07）。
  *
  * 把 ChatDock 里的 `turns` / 执行控制 / `ai_chat` 传输 / `agentTurn` 循环 /
  * 任务账本胶水 / 工具清单与工具执行委托 / 队列调度搬到这里；组件只留输入、气泡
@@ -10,8 +10,9 @@
  * - `@@act` 的写入口（`actionExec.apply`）仍只由 ChatDock 调用；本宿主只替工具通道
  *   调 `runStep`（审批/校验/执行都在 toolExec）。这保持 B1 的「UI 不持执行器」结构，
  *   同时不把用户点击批量写入搬到后台。
- * - 任务账本 schema、`ai_chat` wire、审批语义不改；B2a 的卸载行为与旧 ChatDock
- *   逐字一致（detachDock = bump + 任务 cancelled + 按条件暂停队列）。
+ * - 任务账本 schema、`ai_chat` wire、审批语义不改；**B2b 起页面隐藏不取消在飞轮**：
+ *   `detachDock` 只暂停「开始下一条」，不 bump / 不结算 / 不清 turns；显式切会话、
+ *   新对话、停止与 App 退出仍按旧语义收口。
  */
 import { computed, nextTick, ref, watch, type Ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
@@ -81,6 +82,8 @@ export interface AgentForegroundApi {
   resumeArmed(): boolean
   /** UI 的「照做」用它做任务归属记录；写仍由 UI 自己 actionExec.apply */
   currentTaskId(): string | null
+  /** B2b：本轮实际所在会话（页面隐藏/任务页查看时用它判断是不是同一条在飞会话） */
+  currentConversationId(): string | null
   actionScope(actTaskId: string | null): ActionScope
   resolveApproval(id: string, ok: boolean): void
   /** 时间线单步状态（审批前 pending / 批准后 running） */
@@ -106,16 +109,15 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
   const stoppable = run.stoppable
   const notice = run.notice
   let currentTaskId: string | null = null
+  /** B2b：本轮实际所在的会话 id —— 任务页「查看会话」载入同一条时不能把 live 轮取消 */
+  let runConversationId: string | null = null
   let turnIndex: ReadonlyMap<string, string> = new Map()
   let resumeTaskId: string | null = null
   let resumeConvId: string | null = null
-  /** B2a：初始=未挂载（旧世界没有 ChatDock 就没有这些 watcher）；挂载由 attachDock 置 false */
+  /** B2b：页面隐藏 = 只停「开始下一条」，不打断在飞的一轮；挂载由 attachDock 置 false */
   let dockDisposed = true
-  /**
-   * 挂载代（B2a）：detach/attach 都自增。队列 dispatch 的 continuation 只在同一代里
-   * 复位标志 / 补下一脚 —— 否则旧一轮在卸载后完成，会把返回后的新坞调度挡住或重入。
-   */
-  let mountGen = 0
+  /** 每次 dispatch 的归属；旧 continuation 只负责复位自己的闩，不碰新一次调度 */
+  let dispatchSeq = 0
   let queueDispatching = false
   let scrollDown: () => void = () => {}
 
@@ -171,7 +173,6 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     deps.tasks.settle(currentTaskId, status)
     currentTaskId = null
   }
-
   function attachActions(idx: number): void {
     const t = turns.value[idx]
     if (!t || t.role !== 'assistant' || !t.content) return
@@ -201,8 +202,9 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     if (!deps.mcp.gate.value || !isDesktop) return local
     const token = run.token
     const { entries, skipped } = await deps.mcpExec.gather(deps.mcp.servers.value)
-    // 卸载 / 新对话 / 切会话都会 bump token；旧组件已销毁，这里不许再写 App 级 ref
-    if (dockDisposed || !run.isCurrent(token)) return local
+    // 显式切会话 / 新对话 / App 卸载都会 bump token；页面隐藏不 bump，
+    // 这一轮仍属当前轮（工具清单与 skipped 提示都应该保留）。
+    if (!run.isCurrent(token)) return local
     const merged = mergeToolLists(local, entries)
     turnIndex = merged.index
     // gather 的（某个服务的清单没拉下来）与 merge 的（某条工具没进清单）都是"没拿全"，
@@ -233,7 +235,6 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
 
   async function dispatchQueuedTask(): Promise<void> {
     if (dockDisposed || !deps.taskQueue || queueDispatching) return
-    const gen = mountGen
     if (deps.overlayOpen?.value) {
       deps.taskQueue.pause(false)
       return
@@ -260,22 +261,40 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
       notice.value = '队列已暂停：这条任务的模型服务不存在了；请在队列条删除后重新发送'
       return
     }
+    const seq = ++dispatchSeq
     queueDispatching = true
     try {
-      deps.taskQueue.takeNext()
       deps.sessions.startNew()
       await nextTick()
-      // nextTick 窗口里可能已经卸载 / 重新挂载：这一条不再属于当前坞
-      if (dockDisposed || gen !== mountGen) return
-      providerId.value = provider.id
-      thinking.value = item.thinking
+      // B2b：这一跳里页面可能已经隐藏 —— 还没取项，留在队列里等用户回来，不丢
+      if (dockDisposed) {
+        deps.taskQueue.pause()
+        return
+      }
+      // 取到哪一条就执行哪一条：不要用 peek 的旧快照冒充 takeNext 的结果
+      const taken = deps.taskQueue.takeNext()
+      if (!taken) return
+      const picked = providers.value.find((p) => p.id === taken.providerId)
+      if (!picked) {
+        // 极小窗口：入队后 provider 被删。放回队列（顺序可能变）并暂停，不静默换家。
+        deps.taskQueue.enqueue({
+          goal: taken.goal,
+          providerId: taken.providerId,
+          thinking: taken.thinking,
+        })
+        deps.taskQueue.pause()
+        notice.value = '队列已暂停：这条任务的模型服务不存在了；请在队列条删除后重新发送'
+        return
+      }
+      providerId.value = picked.id
+      thinking.value = taken.thinking
       const left = deps.taskQueue.items.value.length
       notice.value = left ? `队列执行中，还有 ${left} 条` : null
-      await runTurn(item.goal, [], [], 'user')
+      await runTurn(taken.goal, [], [], 'user')
     } finally {
-      // 旧代的 continuation 不许复位新坞的闩，也不许替新坞补调度
-      if (gen === mountGen) queueDispatching = false
-      if (!dockDisposed && gen === mountGen) void dispatchQueuedTask()
+      // 旧 continuation 只复位自己那一闩；隐藏时绝不替新坞补调度
+      if (seq === dispatchSeq) queueDispatching = false
+      if (!dockDisposed) void dispatchQueuedTask()
     }
   }
 
@@ -286,6 +305,8 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     origin: 'user' | 'auto' = 'user',
   ): Promise<void> {
     if (!text || busy.value) return
+    // 本轮开始时的会话（新会话为 null，等 ai_chat 返回后由 attach 补）
+    runConversationId = deps.sessions.activeId.value
     const turn = createAgentTurn({
       run,
       turns,
@@ -307,6 +328,9 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
       beginTask,
       settleCurrentTask,
       attachTaskConversation,
+      noteConversation: (convId, token) => {
+        if (run.isCurrent(token) && busy.value) runConversationId = convId
+      },
       attachActions,
       setToolStepState,
       runStep: (s, ask) => executeToolStep(s, ask),
@@ -367,6 +391,7 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     if (busy.value) void stop()
     run.bump()
     currentTaskId = null
+    runConversationId = null
     resumeTaskId = null
     resumeConvId = null
     turns.value = []
@@ -384,34 +409,16 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
   }
 
   function detachDock(): void {
-    // B2a：与旧 ChatDock 的 onBeforeUnmount 逐字一致 —— 这一轮对前端作废，
-    // 但**不取消远端**；B2b 才改成跨页存活。
+    // B2b：页面隐藏只收「开始下一条」——在飞的流 / 工具 / 审批继续跑，
+    // 任务不结算、turns 不清、token 不前移；回到坞时看的就是同一轮。
+    // 只有真有排队项才暂停：空队列时留下一把「手动暂停」的闩没有意义。
     dockDisposed = true
-    mountGen += 1
-    queueDispatching = false
-    run.bump()
-    settleCurrentTask('cancelled')
-    if (busy.value || streamConv.value || (deps.taskQueue?.items.value.length ?? 0) > 0) {
-      deps.taskQueue?.pause()
-    }
-    turns.value = []
-    streamConv.value = null
-    busy.value = false
-    stoppable.value = false
-    notice.value = null
-    // 旧行为：新挂载的 ChatDock 是新的 ref('')/ref('off')；B2a 复刻
-    providerId.value = ''
-    thinking.value = 'off'
-    resumeTaskId = null
-    resumeConvId = null
-    turnIndex = new Map()
+    if ((deps.taskQueue?.items.value.length ?? 0) > 0) deps.taskQueue?.pause()
   }
 
   function attachDock(): void {
     dockDisposed = false
-    mountGen += 1
-    // 旧组件挂载时是一个全新的 run 控制：上一段的「用户按过停止」不再作数
-    run.clearAbort()
+    // 不 clearAbort：隐藏期间若用户已按停止，工具循环还要看得见 aborted
     if (!providerId.value) providerId.value = providers.value[0]?.id ?? ''
     // 旧 ChatDock 的 overlay watch 是 immediate：挂载那一刻若遮罩已开，队列当场暂停
     if (deps.overlayOpen?.value) deps.taskQueue?.pause(false)
@@ -434,18 +441,22 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     { immediate: true },
   )
   watch(deps.sessions.lastLoaded, (v) => {
-    if (!v || dockDisposed) return
+    if (!v) return
+    // 任务页「查看会话」可能载入**正在跑的同一条**：保留 live turns，不按磁盘历史覆盖，
+    // 更不能把这一轮取消（B2b）。切到别的会话才走下面的作废路径。
+    if (busy.value && runConversationId !== null && v.id === runConversationId) return
     turns.value = turnsFromHistory(v.messages)
     settleCurrentTask('cancelled')
     deps.taskQueue?.pause()
     run.bump()
+    runConversationId = null
     busy.value = false
     streamConv.value = null
     stoppable.value = false
     turnIndex = new Map()
   })
   watch(deps.sessions.newChatEpoch, () => {
-    if (dockDisposed) return
+    // 显式新对话：隐藏时同样收口，不能把旧轮写进新会话
     reset()
   })
 
@@ -477,6 +488,9 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     currentTaskId() {
       return currentTaskId
     },
+    currentConversationId() {
+      return runConversationId
+    },
     actionScope,
     resolveApproval(id, ok) {
       run.resolveApproval(id, ok)
@@ -489,7 +503,7 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     },
     dispose() {
       dockDisposed = true
-      mountGen += 1
+      dispatchSeq += 1
       queueDispatching = false
       run.bump()
       run.flushApprovals()
