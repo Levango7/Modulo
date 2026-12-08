@@ -1,7 +1,8 @@
-# F-17 执行策略层：确认 / 会话 / 工具名的配置绑定（设计稿 v3）
+# F-17 执行策略层：确认 / 会话 / 工具名的配置绑定（设计稿 v4）
 
-> **状态：v3（2026-12-04）。第一切片 A'（确认 + 会话绑定启动配置指纹）已实现并合入；
-> 第二切片 A（广告工具 allowlist）已实现，见 §七。原生每调确认（B）仍待产品决策。**
+> **状态：v4（2026-12-08）。第一切片 A'（确认 + 会话绑定启动配置指纹）已实现并合入；
+> 第二切片 A（广告工具 allowlist）已实现，见 §七；第三切片 B（MCP 原生每调确认）已实现，
+> 见 §九 —— Windows MessageBox，仅覆盖 MCP 调用，非 Windows 一律 fail closed。**
 >
 > 复审结论：A 不是安全边界——正常模型路径已被前端 `routeToolCall` 限制，A 只能防前端 bug /
 > 未来新通道；而 `confirmed` 与 `session_for` 仍是 id-only，配置变更后旧确认/旧进程继续用，
@@ -24,8 +25,9 @@
    `{启动参数指纹, 合法工具名集合, partial}`；`mcp_call` 只放行清单内工具，没列过 /
    未广告 / 配置变了 / 非法名都以 `MCP_POLICY:` 拒绝，且拒绝发生在起进程之前。
 
-**不做原生每调确认（B，需产品决策）**；**不证明"用户点过这次允许"**——IPC 没有用户手势
-证明，见 §二。
+**第三切片 B 已实现（§九）**：MCP 每次 `tools/call` 在 allowlist 之后、起进程之前弹一次
+系统原生确认；**本地 JS 写路径仍只有 UI 审批**，B 不覆盖它，也不证明"用户点过这次允许"
+之外的任何事（IPC 仍无用户手势证明，见 §二）。
 
 ---
 
@@ -175,9 +177,10 @@ want = fingerprint(cfg)
 
 ## 五、登记不做
 
-- 原生每调确认（B）、配置级 per-tool deny、Rust 调用预算、readOnlyHint。
+- 配置级 per-tool deny、Rust 调用预算、readOnlyHint。
 - 本地 JS 写路径下沉、工具名/描述渲染净化、MCP 进程沙箱/环境隔离。
-- 不宣称判据④成立，不宣称"绕过 UI 无效"。
+- **B 只覆盖 MCP `tools/call`**（§九）；本地 JS 写工具没有原生确认。
+- 不宣称判据④整体成立，不宣称"绕过 UI 无效"。
 
 ---
 
@@ -192,11 +195,12 @@ want = fingerprint(cfg)
 | 5 | Rust 调用预算？ | 不在 A'/A；属于 C4/C11 runtime |
 | 6 | 与 C11 合并？ | 不合并；A' 是 Rust MCP 状态，独立模块 |
 
-### 复审提出的后续项（A 已按此实现，B 仍待决策）
+### 复审提出的后续项（A、B 均已按此实现）
 
 - A：已抽 `list_impl` / `call_impl`（不吃 `AppHandle`）+ 假 server 可配置 `--tools=` /
   `--counter=`，策略拒绝带 `MCP_POLICY:` 前缀，前端透传安全人话并在策略拒绝后丢缓存重列。
-- B：原生确认需要 dialog 依赖与 UX 决策；真正证明用户同意只能走这条路。
+- B：已实现为 Windows 原生 MessageBox（§九）；不新增第三方 dialog 依赖（`windows` crate
+  与两个 feature 本就在依赖里），模态框跑在阻塞线程池，拒绝发生在 `session_for` 之前。
 - `confirmed` 未来可进一步绑 spawn generation；现在只绑 command+args 指纹。
 - `mcp_list_tools` 错误目前会把 `cfg.command` 带到 UI（`wire.rs:69`），是既有泄露面；
   建议后续在 IPC 边界换成稳定文案（与 B 一起）。
@@ -225,15 +229,16 @@ want = fingerprint(cfg)
 | 删除 / 停用服务 | 前端 `forget` 清确认与缓存；Rust 侧无调用入口，清单留着也不会被用到 |
 | 后端重启 | 全部清零，`mcp_call` fail closed |
 
-### 7.3 调用闸门顺序（`client_ops::call_impl`）
+### 7.3 调用闸门顺序（`client_ops::call_impl_with`）
 
 1. 总开关 → `pick`（未知 / 停用服务在这里拒）
 2. 工具名长度 / 参数大小（既有闸门，错误不带策略前缀）
 3. `gate`：确认过**当前配置**
 4. **allowlist**：没列过 / 未广告 / 配置变了 / 非法名 ⇒ `MCP_POLICY:<安全人话>`
-5. 只有全过才 `session_for`（起进程 / 复用会话）
+5. **原生确认（B）**：用户点「是」才继续；点「否」/关框 / 非 Windows ⇒ `MCP_POLICY:`
+6. 只有全过才 `session_for`（起进程 / 复用会话）
 
-拒绝路径**不起进程、不发 `tools/call`**，由真子进程 counter 用例钉住。
+拒绝路径**不起进程、不发 `tools/call`**，由真子进程 counter 用例钉住（B 的拒绝也一样）。
 
 ### 7.4 前端契约
 
@@ -269,3 +274,49 @@ want = fingerprint(cfg)
 - `src/vue/useMcpExecution.ts`：`confirm` / `listTools` / `callTool` / `forget`。
 - `src/vue/components/McpSection.vue`：`forget` 的三个触发点（删 / 改命令 / 停用）。
 - `docs/PRODUCT.md` §1.2 判据④；`docs/design/AGENT-APP-PIVOT.md` §六 裁决 2。
+
+---
+
+## 九、原生每调确认（B，已实现，2026-12-08）
+
+### 9.1 做什么
+
+`mcp_call` 在 allowlist 通过后、`session_for` 之前，弹一次**系统原生** MessageBox：
+
+- 标题 `Modulo · MCP 调用确认`；正文写明服务名与工具名，并直说「会使用或启动一个外部程序，
+  工具将按它自己的权限执行」。
+- `MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2`：默认焦点在「否」，回车不误放行。
+- 只有 `IDYES` 才继续；「否」和直接关框都返回
+  `MCP_POLICY:用户在原生确认里拒绝了这次 MCP 调用（没有执行）`。
+- 实现是 `client_confirm.rs::native_confirm`；为不占 async worker，`mcp_call` 用
+  `tauri::async_runtime::spawn_blocking` 跑模态框。
+- 不新增依赖：`windows 0.62.2` 与 `Win32_Foundation` / `Win32_UI_WindowsAndMessaging`
+  本来就在 `Cargo.toml`。
+- **非 Windows 编译分支直接返回 Err（fail closed）**，不静默放行。
+- 服务名 / 工具名截断到 48 / 72 个码点再进系统对话框（长度不可信）。
+
+### 9.2 闸门位置
+
+```
+总开关 → pick → 长度 → gate → allowlist → 原生确认 → session_for → tools/call
+```
+
+确认放在 allowlist 之后：不会为注定被策略拒绝的调用打扰用户；放在 `session_for` 之前：
+拒绝路径不起进程，counter 用例可证。
+
+### 9.3 判据（已落测试）
+
+- **真子进程**：注入 `Err` 的确认闭包 ⇒ `MCP_POLICY:` + 理由原样透出，counter 只有 `init`
+  （没有 `tools/call`、没有第二条进程）；注入 `Ok` ⇒ 只问一次、只跑一次 `tools/call`。
+- 回调收到的 `cfg.id` / 工具名与被调对象一致。
+- 既有 `call_impl` 自动放行包装不改任何旧用例语义。
+
+### 9.4 边界（不得宣称）
+
+- **B 只覆盖 MCP `tools/call`**：本地 JS 写工具仍只有应用内审批，没有原生确认。
+- 桌面壳只按 Windows 构建；非 Windows 分支是诚实拒绝，不是可用实现。
+- 原生框证明「此刻有人点了是」，**不证明**点的人就是设备所有者，也不替代进程沙箱 /
+  配置级 per-tool deny。
+- 应用内 UI 审批仍然存在（MCP 调用前先过前端 `toolExec` 审批）；B 是第二道、系统级的
+  同意点，不是把 UI 审批升级成安全边界。
+- 模态框出现时用户可能不在电脑前：调用会一直等，不超时——这是有意的（不替用户做决定）。

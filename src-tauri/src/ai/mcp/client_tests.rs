@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::ops::{call_impl, list_impl};
+use super::ops::{call_impl, call_impl_with, list_impl};
 use super::{gate, session_for, shape_call, McpState};
 use crate::ai::mcp::pure::{self, ServerCfg};
 use crate::ai::mcp::views::parse_call_tool_result;
@@ -423,6 +423,89 @@ fn allowlist_列清单失败保留旧清单() {
         assert!(
             state.tool_allow.check(&c, "ping").is_ok(),
             "列清单失败不许清掉上一份成功清单"
+        );
+        let _ = std::fs::remove_file(&counter);
+    })
+}
+
+/// F-17 B：原生确认拒绝 —— 拒绝发生在 `session_for` 之前，进程表里不该多出一次 init，
+/// 更不该发 `tools/call`；错误必须带 `MCP_POLICY:` 前缀让前端透传人话。
+#[test]
+fn 原生确认拒绝时不起进程也不调工具() {
+    block_on(async {
+        let counter = counter_path("confirm-deny");
+        let c = cfg_with(&[
+            "--tools=ping",
+            &format!("--counter={}", counter.to_string_lossy()),
+        ]);
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.confirmed.record(&c).expect("确认应当成功");
+        list_impl(&d, &state, "s1").await.expect("列清单应当成功");
+
+        let err = call_impl_with(
+            &d,
+            &state,
+            "s1",
+            "ping",
+            None,
+            |cfg: &ServerCfg, tool: &str| {
+                assert_eq!(cfg.id, "s1", "确认回调应当收到被调用的服务配置");
+                assert_eq!(tool, "ping", "确认回调应当收到被调用的工具名");
+                async {
+                    Err::<(), String>("测试：用户在原生确认里点了否".to_string())
+                }
+            },
+        )
+        .await
+        .expect_err("原生确认拒绝后必须中止");
+
+        assert!(err.starts_with("MCP_POLICY:"), "策略拒绝要带前缀：{err}");
+        assert!(err.contains("点了否"), "理由应当原样透出：{err}");
+
+        let lines = std::fs::read_to_string(&counter).expect("假服务应当写下 init");
+        assert_eq!(
+            lines.lines().collect::<Vec<_>>(),
+            vec!["init"],
+            "拒绝路径不许发 tools/call，也不许多起进程"
+        );
+        let _ = std::fs::remove_file(&counter);
+    })
+}
+
+/// F-17 B：原生确认放行 —— 回调真的在 allowlist 之后、执行之前被调用一次，随后才跑工具。
+#[test]
+fn 原生确认放行后才执行工具() {
+    block_on(async {
+        let counter = counter_path("confirm-allow");
+        let c = cfg_with(&[
+            "--tools=ping",
+            &format!("--counter={}", counter.to_string_lossy()),
+        ]);
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.confirmed.record(&c).expect("确认应当成功");
+        list_impl(&d, &state, "s1").await.expect("列清单应当成功");
+
+        let confirmed_once = std::sync::atomic::AtomicUsize::new(0);
+        let out = call_impl_with(&d, &state, "s1", "ping", None, |_: &ServerCfg, _: &str| {
+            confirmed_once.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { Ok::<(), String>(()) }
+        })
+        .await
+        .expect("确认放行后应当真正执行");
+        assert_eq!(out.text, "called ping", "结果应当来自假服务");
+        assert_eq!(
+            confirmed_once.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "每调用一次工具只问一次原生确认"
+        );
+
+        let lines = std::fs::read_to_string(&counter).expect("假服务应当写下 init / call");
+        assert_eq!(
+            lines.lines().collect::<Vec<_>>(),
+            vec!["init", "call ping"],
+            "放行路径应当只跑一次 tools/call"
         );
         let _ = std::fs::remove_file(&counter);
     })

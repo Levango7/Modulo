@@ -11,6 +11,25 @@
 
 ## 未发布
 
+### F-17 B：MCP 原生每调确认（2026-12-08）
+
+- `mcp_call` 在 allowlist 通过后、`session_for` 之前弹一次 **Windows 原生 MessageBox**：
+  标题 `Modulo · MCP 调用确认`，正文含服务名 / 工具名（各截断 48 / 72 码点），
+  `MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2`（默认焦点在「否」）。
+- 只有「是」才执行；点「否」/ 关框 ⇒ 策略拒绝（`MCP_POLICY:` 前缀 +
+  「用户在原生确认里拒绝了这次 MCP 调用（没有执行）」）。
+  拒绝发生在起进程之前，不新增进程、不发 `tools/call`。
+- 模态框跑在 `tauri::async_runtime::spawn_blocking`，不占 async worker；**不新增依赖**
+  （`windows 0.62.2` 与所需 feature 本就在 `Cargo.toml`）。非 Windows 编译分支直接拒绝
+  （fail closed），不静默放行。
+- 架构上抽 `client_ops::call_impl_with(confirm)`，`call_impl` 变成自动放行包装；测试注入
+  闭包，不弹真对话框。
+- 判据：真子进程 2 条（拒绝 ⇒ 只有 `init`、无 `tools/call`；放行 ⇒ 只问一次、只跑一次，
+  回调收到正确服务 id / 工具名）；Rust **259 → 261 条**。单测 3133/170、E2E 220、
+  JS / CSS 体积不变。
+- **边界**：只覆盖 MCP `tools/call`；本地 JS 写工具仍只有应用内审批。原生框证明「有人点了
+  是」，不证明是设备所有者，也不替代进程沙箱 / per-tool deny；不把 UI 审批升级成安全边界。
+
 ### `task.current` / `task.plan`：本轮 id 优先（2026-12-08）
 
 - 选择器从「会话优先」改为「本轮 task id 优先」（`actTaskId ?? taskId`）；只有没有 id 的
