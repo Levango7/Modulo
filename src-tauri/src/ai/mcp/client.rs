@@ -62,6 +62,9 @@ pub struct McpState {
     /// F-17 A：按 `server_id` 记最近一次成功 `tools/list` 广告过的工具名。
     /// 与确认记录同为内存态；`mcp_call` 只放行清单内工具（见 `allow.rs`）。
     tool_allow: ToolAllowState,
+    /// F-17 B：原生确认单飞闸门。同一时刻只允许一个 MessageBox；后面的调用直接拒绝，
+    /// 不给并发调用堆出一叠模态框、也不让永久等待的框占满阻塞线程池。
+    confirm_gate: AsyncMutex<()>,
 }
 
 /// J4 闸门：**列工具与调工具都要先过**，而且必须确认过**当前这份配置**。
@@ -227,18 +230,21 @@ pub async fn mcp_call(
         &server_id,
         &tool,
         args,
-        |cfg: &pure::ServerCfg, tool: &str| {
+        |cfg: &pure::ServerCfg, tool: &str, args: &Value| {
             let cfg = cfg.clone();
             let tool = tool.to_string();
+            let args = args.clone();
             async move {
                 // 模态框会一直等用户点按钮：放到阻塞线程池，别占住 async worker。
                 match tauri::async_runtime::spawn_blocking(move || {
-                    confirm::native_confirm(&cfg, &tool)
+                    confirm::native_confirm(&cfg, &tool, &args)
                 })
                 .await
                 {
                     Ok(r) => r,
-                    Err(e) => Err(format!("原生确认没能完成：{e}（没有执行）")),
+                    // 固定文案：`MCP_DENY:` 后面只放安全人话，不把 JoinError 的诊断带进
+                    // 模型上下文 / 会话历史。
+                    Err(_) => Err("原生确认没能完成，这次调用没有执行".to_string()),
                 }
             }
         },

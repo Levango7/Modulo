@@ -20,6 +20,11 @@ use super::pure::ServerCfg;
 /// 收敛为"没能连上 MCP 服务"（避免把本机路径 / 服务端原文带进回喂与历史）。
 pub const POLICY_PREFIX: &str = "MCP_POLICY:";
 
+/// 原生确认拒绝的稳定前缀（F-17 B）。与 [`POLICY_PREFIX`] 分开是给前端一个可判别的
+/// 机器语义：`MCP_POLICY:` = 清单/配置可能过期（丢缓存重列）；`MCP_DENY:` = 用户拒绝 /
+/// 对话框不可用 / 并发确认占位 —— 这些不说明清单失效，不应触发重新 list。
+pub const DENY_PREFIX: &str = "MCP_DENY:";
+
 /// 工具名合法性：与前端 `mcpTools` 的 `^[A-Za-z0-9_-]{1,64}$` 同口径。
 ///
 /// 服务是外部进程，可能广告带控制字符 / bidi / 空白的名字；这些名字即使被调用方

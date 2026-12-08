@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { MCP_POLICY_PREFIX } from '../../src/vue/mcpTools'
+import { MCP_DENY_PREFIX, MCP_POLICY_PREFIX } from '../../src/vue/mcpTools'
 import {
   approvalFor,
   createToolExecutor,
@@ -425,6 +425,20 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     expect(r.error).toContain('delete_all')
     // 前缀只给机器看，不进回喂；也不能被当成"连不上"
     expect(r.error).not.toContain(MCP_POLICY_PREFIX)
+    expect(r.error).not.toContain(MCP_TRANSPORT_FAIL_TEXT)
+  })
+
+  it('MCP：原生确认拒绝（MCP_DENY: 前缀）⇒ 透传固定人话，不折成传输失败', async () => {
+    const { runner, ask } = makeRunner({
+      route: { kind: 'mcp', serverId: 's1', tool: 'read_file' },
+      mcp: async () => {
+        throw new Error(`${MCP_DENY_PREFIX}用户在原生确认里拒绝了这次 MCP 调用（没有执行）`)
+      },
+    })
+    const r = await runner.runStep(step('read_file'), ask)
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('拒绝了这次 MCP 调用')
+    expect(r.error).not.toContain(MCP_DENY_PREFIX)
     expect(r.error).not.toContain(MCP_TRANSPORT_FAIL_TEXT)
   })
 

@@ -10,6 +10,7 @@ import {
   MCP_RESULT_MAX,
   MCP_TOOLS_MAX,
   MCP_TOOL_NAME_RE,
+  isStalePolicyError,
   mcpResultLine,
   mergeToolLists,
   policyReasonOf,
@@ -149,16 +150,26 @@ describe('MCP 工具消费：结果回喂行', () => {
   })
 })
 
-describe('policyReasonOf：只认策略前缀，两种失败形态都收', () => {
-  it('裸字符串与 Error 都能取到安全人话；前缀不进回喂', () => {
+describe('policyReasonOf：策略拒绝与原生确认拒绝都收，但可判别', () => {
+  it('裸字符串与 Error 都能取到安全人话；两种前缀都不进回喂', () => {
     expect(policyReasonOf('MCP_POLICY:没有广告工具「x」')).toBe('没有广告工具「x」')
     expect(policyReasonOf(new Error('MCP_POLICY:连接配置变过'))).toBe('连接配置变过')
+    expect(policyReasonOf('MCP_DENY:用户在原生确认里拒绝了这次 MCP 调用')).toBe(
+      '用户在原生确认里拒绝了这次 MCP 调用',
+    )
+  })
+
+  it('只有 MCP_POLICY 表示清单/配置可能过期', () => {
+    expect(isStalePolicyError('MCP_POLICY:连接配置变过')).toBe(true)
+    expect(isStalePolicyError(new Error('MCP_DENY:用户拒绝'))).toBe(false)
+    expect(isStalePolicyError('boom')).toBe(false)
   })
 
   it('非策略错误 / 空理由 / 带路径的普通错误一律 null（收敛为传输文案）', () => {
     expect(policyReasonOf('启动失败（C:\\Users\\alice\\node.exe）')).toBeNull()
     expect(policyReasonOf(new Error('boom'))).toBeNull()
     expect(policyReasonOf('MCP_POLICY:   ')).toBeNull()
+    expect(policyReasonOf('MCP_DENY:   ')).toBeNull()
     expect(policyReasonOf('NotMCP_POLICY:x')).toBeNull()
   })
 })

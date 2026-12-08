@@ -4,9 +4,10 @@
 > 第二切片 A（广告工具 allowlist）已实现，见 §七；第三切片 B（MCP 原生每调确认）已实现，
 > 见 §九 —— Windows MessageBox，仅覆盖 MCP 调用，非 Windows 一律 fail closed。**
 >
-> 复审结论：A 不是安全边界——正常模型路径已被前端 `routeToolCall` 限制，A 只能防前端 bug /
-> 未来新通道；而 `confirmed` 与 `session_for` 仍是 id-only，配置变更后旧确认/旧进程继续用，
-> 这是两条真实缺口。**先做更小更硬的 A'，再做 A，最后才谈原生每调确认 B。**
+> 复审结论（2026-12-04 时点）：A 不是安全边界——正常模型路径已被前端 `routeToolCall`
+> 限制，A 只能防前端 bug / 未来新通道；而 `confirmed` 与 `session_for` 当时仍是 id-only，
+> 配置变更后旧确认/旧进程继续用，这是两条真实缺口。**先做更小更硬的 A'，再做 A，最后才
+> 谈原生每调确认 B。**（`confirmed` 与 `session_for` 两条缺口已由 A′ 收口，见 §四/§七。）
 >
 > 立项依据：`docs/PRODUCT.md` §1.2 判据④；`docs/design/AGENT-APP-PIVOT.md` §六 裁决 2。
 > 前置：F4c MCP、C2/C2.1 审批闸门与唯一执行路由、C4 执行链。
@@ -60,7 +61,8 @@
 ### 本切片明确不覆盖（不得宣称）
 
 1. **每调用户同意**：`mcp_confirm` 仍是普通 IPC，任何能执行前端代码的调用方都能调；
-   Rust **不能证明**"用户点过这一次允许"。真正的每调同意需要原生确认 UI（B）或 OS 能力。
+   Rust 不能只凭 IPC 证明「用户点过这一次允许」。B 已用系统原生 MessageBox 覆盖 MCP
+   `tools/call`（§九），但 `mcp_list_tools` 与本地 JS 写工具仍不覆盖。
 2. **广告工具 allowlist（A，已实现）**：`mcp_call` 只接受该服务最近一次成功 `tools/list`
    广告过的合法工具名；没列过 / 未广告 / 配置变更 / 非法名一律 `MCP_POLICY:` 拒绝。
    **它仍不是安全边界**：正常模型路径已由前端 `routeToolCall` 限制，这里防的是前端 bug /
@@ -85,7 +87,7 @@
 |---|---|---|---|
 | **P0** | **A'：确认 + 会话绑定指纹（本稿第一切片）** | `Confirmed` id→指纹；`session_for` 按指纹复用/重建 | **先做**：小、硬、无 UI 变化 |
 | P1 | A：广告工具 allowlist | `mcp_list_tools` 缓存广告名；`mcp_call` 只允许集合内 | 后续；需测试缝 + 错误码/恢复路径 |
-| P2 | B：原生每调确认 | Rust/原生层弹确认，真正证明同意 | 需产品决策、dialog 依赖、UX 改变 |
+| P2 | B：原生每调确认 | Rust/原生层弹确认，真正证明同意 | **已实现（§九）**：仅 MCP `tools/call`；无新依赖（`windows` crate 已有） |
 | P3 | 配置级 per-tool deny / 调用预算 / readOnlyHint | 损害限制，不是同意边界 | 视需求 |
 
 **为什么 A' 优先**：复审确认它是当前唯一"正常配置变更就能触发"的实洞；不需要新 IPC /
@@ -235,10 +237,13 @@ want = fingerprint(cfg)
 2. 工具名长度 / 参数大小（既有闸门，错误不带策略前缀）
 3. `gate`：确认过**当前配置**
 4. **allowlist**：没列过 / 未广告 / 配置变了 / 非法名 ⇒ `MCP_POLICY:<安全人话>`
-5. **原生确认（B）**：用户点「是」才继续；点「否」/关框 / 非 Windows ⇒ `MCP_POLICY:`
-6. 只有全过才 `session_for`（起进程 / 复用会话）
+5. **原生确认（B）**：用户点「是」才继续；点「否」/关框 / 框显示失败 / 并发占位 /
+   非 Windows ⇒ `MCP_DENY:<安全人话>`
+6. **确认后重验**：按同一份 `cfg` 重跑 `gate` + allowlist（弹框期间配置/清单可能已变）
+7. 只有全过才 `session_for`（起进程 / 复用会话）
 
-拒绝路径**不起进程、不发 `tools/call`**，由真子进程 counter 用例钉住（B 的拒绝也一样）。
+拒绝路径**不启动/复用外部进程、不发 `tools/call`**；B 的拒绝用例预置 allowlist、不 list，
+直接用 counter 文件不出现钉住「确认在 spawn 之前」。
 
 ### 7.4 前端契约
 
@@ -283,40 +288,63 @@ want = fingerprint(cfg)
 
 `mcp_call` 在 allowlist 通过后、`session_for` 之前，弹一次**系统原生** MessageBox：
 
-- 标题 `Modulo · MCP 调用确认`；正文写明服务名与工具名，并直说「会使用或启动一个外部程序，
-  工具将按它自己的权限执行」。
-- `MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2`：默认焦点在「否」，回车不误放行。
-- 只有 `IDYES` 才继续；「否」和直接关框都返回
-  `MCP_POLICY:用户在原生确认里拒绝了这次 MCP 调用（没有执行）`。
+- 标题 `Modulo · MCP 调用确认`；正文写明服务名、工具名、**将运行的命令行**（命令 + 配置
+  args，截 160 码点）与**本次参数的有界摘要**（JSON 转义后截 240 码点），并直说「会使用或
+  启动一个外部程序，工具将按它自己的权限执行」。
+- 服务名 / 工具名 / 命令行 / 参数摘要都过 `safe_display`：控制符与 bidi 控制符替换成空格，
+  超长补省略号（`…`），避免配置或调用方改写对话框的显示顺序。
+- `MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND`：默认焦点在「否」，
+  回车不误放行；无 owner（不拿 `GetForegroundWindow` 的任意前台窗口当 owner，避免把框
+  挂到别的进程 / 禁用用户正在用的应用）。
+- 只有 `IDYES` 才继续。用户点「否」/ 关框 ⇒
+  `MCP_DENY:用户在原生确认里拒绝了这次 MCP 调用（没有执行）`；`MessageBoxW` 返回 0
+  （框根本没显示）⇒ `MCP_DENY:原生确认无法显示，这次调用没有执行`；两者都 fail closed，
+  但文案分开，避免把系统失败归咎于用户。
+- 单飞：`McpState.confirm_gate` 是 `AsyncMutex<()>`，已有确认未决时后续调用直接返回
+  `MCP_DENY:另一个原生确认还没处理，这次调用没有执行`，不堆第二个模态框。
 - 实现是 `client_confirm.rs::native_confirm`；为不占 async worker，`mcp_call` 用
-  `tauri::async_runtime::spawn_blocking` 跑模态框。
+  `tauri::async_runtime::spawn_blocking` 跑模态框。`spawn_blocking` 的 JoinError 用固定
+  文案（不把诊断插值进 `MCP_DENY:` 后的安全人话）。
 - 不新增依赖：`windows 0.62.2` 与 `Win32_Foundation` / `Win32_UI_WindowsAndMessaging`
   本来就在 `Cargo.toml`。
 - **非 Windows 编译分支直接返回 Err（fail closed）**，不静默放行。
-- 服务名 / 工具名截断到 48 / 72 个码点再进系统对话框（长度不可信）。
 
-### 9.2 闸门位置
+### 9.2 闸门位置与重验
 
 ```
-总开关 → pick → 长度 → gate → allowlist → 原生确认 → session_for → tools/call
+总开关 → pick → 长度 → gate → allowlist → 原生确认 → 重跑 gate + allowlist → session_for → tools/call
 ```
 
 确认放在 allowlist 之后：不会为注定被策略拒绝的调用打扰用户；放在 `session_for` 之前：
-拒绝路径不起进程，counter 用例可证。
+拒绝路径不启动/复用外部进程、不发 `tools/call`。确认返回后**按同一份 `cfg` 重跑 gate 与
+allowlist**：弹框可能等几分钟，期间配置被重新确认、或 `tools/list` 替换了清单，旧快照不再
+成立就返回 `MCP_POLICY:`，不会用旧配置把新会话顶掉。
 
 ### 9.3 判据（已落测试）
 
-- **真子进程**：注入 `Err` 的确认闭包 ⇒ `MCP_POLICY:` + 理由原样透出，counter 只有 `init`
-  （没有 `tools/call`、没有第二条进程）；注入 `Ok` ⇒ 只问一次、只跑一次 `tools/call`。
-- 回调收到的 `cfg.id` / 工具名与被调对象一致。
+- **真子进程 5 条**：
+  - 拒绝（**预置 allowlist、不 list、不建会话**）⇒ `MCP_DENY:` + 理由原样透出，counter
+    文件根本不出现（证明确认在 spawn 之前）；
+  - 放行 ⇒ 第一次确认时 counter 尚未出现；连调两次 = 两次确认，counter 只有一次 `init`、
+    两次 `call ping`（确认先于执行、会话复用）；
+  - allowlist 拒绝 / gate 未确认 ⇒ 确认回调零调用（不会为注定失败的调用弹框）；
+  - 确认闸门被占 ⇒ `MCP_DENY:`、确认回调零调用、不起进程。
+- 回调收到的 `cfg.id` / 工具名 / 参数与被调对象一致。
 - 既有 `call_impl` 自动放行包装不改任何旧用例语义。
+- 前端：`MCP_DENY:` 透传人话但**不丢清单缓存**；只有 `MCP_POLICY:` 触发重新 list。
 
 ### 9.4 边界（不得宣称）
 
 - **B 只覆盖 MCP `tools/call`**：本地 JS 写工具仍只有应用内审批，没有原生确认。
+- **`mcp_list_tools` 不在原生确认范围内**：它仍会在应用内确认后起进程列清单。因此不得
+  宣称「所有外部进程启动都需要原生确认」；若要覆盖，另立切片（并避免每轮 `gather` 重复弹框）。
+- 原生框不展示完整参数（只展示前 240 码点的 JSON 摘要）；其余参数级审查仍依赖应用内审批。
+  配置本身是信任根：恶意配置可以把服务名写成任意文本（已做控制符/ bidi 清洗），但对话框
+  不是配置编辑器的审核面。
 - 桌面壳只按 Windows 构建；非 Windows 分支是诚实拒绝，不是可用实现。
-- 原生框证明「此刻有人点了是」，**不证明**点的人就是设备所有者，也不替代进程沙箱 /
-  配置级 per-tool deny。
+- 原生框证明「此刻有人点了是」，**不证明**点的人就是设备所有者；同权限进程可模拟点击，
+  它也不替代进程沙箱 / 配置级 per-tool deny。
 - 应用内 UI 审批仍然存在（MCP 调用前先过前端 `toolExec` 审批）；B 是第二道、系统级的
   同意点，不是把 UI 审批升级成安全边界。
 - 模态框出现时用户可能不在电脑前：调用会一直等，不超时——这是有意的（不替用户做决定）。
+  单飞闸门保证最多只有一个这样的等待框；同时到达的其它调用直接失败，不会排队堆框。

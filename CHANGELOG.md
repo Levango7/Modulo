@@ -14,21 +14,30 @@
 ### F-17 B：MCP 原生每调确认（2026-12-08）
 
 - `mcp_call` 在 allowlist 通过后、`session_for` 之前弹一次 **Windows 原生 MessageBox**：
-  标题 `Modulo · MCP 调用确认`，正文含服务名 / 工具名（各截断 48 / 72 码点），
-  `MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2`（默认焦点在「否」）。
-- 只有「是」才执行；点「否」/ 关框 ⇒ 策略拒绝（`MCP_POLICY:` 前缀 +
-  「用户在原生确认里拒绝了这次 MCP 调用（没有执行）」）。
+  标题 `Modulo · MCP 调用确认`，正文含服务名、工具名、将运行的命令行与本次参数的有界摘要
+  （命令 160 / 参数 240 码点，控制符与 bidi 控制符替换为空格）；
+  `MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND`（默认焦点在「否」，
+  无 owner，不拿任意前台窗口当 owner）。
+- 只有「是」才执行；用户点「否」/ 关框 ⇒ `MCP_DENY:` + 「用户在原生确认里拒绝了这次
+  MCP 调用（没有执行）」；对话框无法显示 ⇒ `MCP_DENY:原生确认无法显示，这次调用没有执行`。
   拒绝发生在起进程之前，不新增进程、不发 `tools/call`。
+- 确认返回后**重跑 gate 与 allowlist**：弹框期间配置被重新确认或清单被替换，旧快照不再
+  成立就拒绝，不会用旧配置把新会话顶掉。
+- `McpState.confirm_gate` 单飞：已有确认未决时后续调用直接 `MCP_DENY:`，不堆无限模态框。
 - 模态框跑在 `tauri::async_runtime::spawn_blocking`，不占 async worker；**不新增依赖**
   （`windows 0.62.2` 与所需 feature 本就在 `Cargo.toml`）。非 Windows 编译分支直接拒绝
   （fail closed），不静默放行。
-- 架构上抽 `client_ops::call_impl_with(confirm)`，`call_impl` 变成自动放行包装；测试注入
-  闭包，不弹真对话框。
-- 判据：真子进程 2 条（拒绝 ⇒ 只有 `init`、无 `tools/call`；放行 ⇒ 只问一次、只跑一次，
-  回调收到正确服务 id / 工具名）；Rust **259 → 261 条**。单测 3133/170、E2E 220、
-  JS / CSS 体积不变。
-- **边界**：只覆盖 MCP `tools/call`；本地 JS 写工具仍只有应用内审批。原生框证明「有人点了
-  是」，不证明是设备所有者，也不替代进程沙箱 / per-tool deny；不把 UI 审批升级成安全边界。
+- 架构上抽 `client_ops::call_impl_with(confirm)`，`call_impl` 变成 `#[cfg(test)]` 自动放行
+  包装；测试注入闭包，不弹真对话框。
+- 前端：`MCP_DENY:` 透传安全人话但**不丢清单缓存**；只有 `MCP_POLICY:` 触发重新 list。
+- 判据：真子进程 5 条（拒绝预置 allowlist、不 list ⇒ counter 不出现；放行第一次确认时
+  counter 尚未出现、两次调用 = 两次确认且只 init 一次；allowlist / gate 拒绝时确认回调零
+  调用；确认闸门被占 ⇒ `MCP_DENY:` 不起进程）；Rust **259 → 264 条**。
+  单测 **3136 / 170 文件**、E2E 220、JS / CSS 体积不变。
+- **边界**：只覆盖 MCP `tools/call`；`mcp_list_tools` 仍会在应用内确认后起进程列清单，
+  不在原生确认范围内；本地 JS 写工具仍只有应用内审批。原生框证明「有人点了是」，不证明
+  是设备所有者，不展示的完整参数仍依赖应用内审批，也不替代进程沙箱 / per-tool deny；
+  不把 UI 审批升级成安全边界。
 
 ### `task.current` / `task.plan`：本轮 id 优先（2026-12-08）
 

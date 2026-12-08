@@ -6,7 +6,7 @@
 
 use serde_json::Value;
 
-use crate::ai::mcp::allow::POLICY_PREFIX;
+use crate::ai::mcp::allow::{DENY_PREFIX, POLICY_PREFIX};
 use crate::ai::mcp::limits::{args_too_long, name_too_long};
 use crate::ai::mcp::pure;
 use crate::ai::mcp::views::{parse_call_tool_result, parse_tools_list};
@@ -52,8 +52,9 @@ pub(super) async fn list_impl(
     Ok(ToolsOut { tools, notice })
 }
 
-/// 调一个工具：总开关 → pick → 长度闸门 → 确认闸门 → **allowlist** → 起进程。
-/// allowlist 拒绝用 `MCP_POLICY:` 前缀，前端据此透传安全人话并清缓存；其余错误不前缀。
+/// 调一个工具：总开关 → pick → 长度闸门 → gate → **allowlist** → **原生确认** → 起进程。
+/// allowlist 拒绝用 `MCP_POLICY:`；原生确认拒绝用 `MCP_DENY:`（前端两种都透传人话，
+/// 但只有 `MCP_POLICY:` 表示清单/配置可能过期，需要丢缓存重列）。
 ///
 /// **测试专用：自动放行原生确认。** 生产命令只走 [`call_impl_with`]；这里 `#[cfg(test)]`
 /// 就是为了不留一条「生产可用、但跳过确认」的旁路。
@@ -71,15 +72,20 @@ pub(super) async fn call_impl(
         server_id,
         tool,
         args,
-        |_: &pure::ServerCfg, _: &str| async { Ok::<(), String>(()) },
+        |_: &pure::ServerCfg, _: &str, _: &Value| async { Ok::<(), String>(()) },
     )
     .await
 }
 
 /// F-17 B：与 `call_impl` 相同，但在 allowlist 通过后、起进程前多一道**原生确认**。
-/// `confirm` 返回 `Err(理由)` 即拒绝（理由由确认实现给出：用户点了「否」，或这个平台
-/// 还没有原生确认）；测试注入闭包，生产命令传 Windows MessageBox（在线程池里跑，
-/// 不让模态框占住 async worker）。
+/// `confirm` 返回 `Err(理由)` 即拒绝（用户点「否」、对话框无法显示、或这个平台没有实现）。
+///
+/// 三条硬约束：
+/// 1. 确认放在 allowlist 之后 —— 不为注定被策略拒绝的调用弹框；
+/// 2. 确认放在 `session_for` 之前 —— 拒绝路径不启动/复用外部进程、不发 `tools/call`；
+/// 3. 同一时刻只允许一个原生确认（`confirm_gate`），避免并发调用堆出无限模态框。
+///
+/// `Fut` 不借用参数：闭包要先把 `cfg` / `tool` / `args` 复制进 future（生产实现如此）。
 pub(super) async fn call_impl_with<F, Fut>(
     doc: &pure::McpDoc,
     state: &McpState,
@@ -89,7 +95,7 @@ pub(super) async fn call_impl_with<F, Fut>(
     confirm: F,
 ) -> Result<CallOut, String>
 where
-    F: FnOnce(&pure::ServerCfg, &str) -> Fut,
+    F: FnOnce(&pure::ServerCfg, &str, &Value) -> Fut,
     Fut: std::future::Future<Output = Result<(), String>>,
 {
     pure::require_mcp_enabled(doc.gate)?;
@@ -106,10 +112,26 @@ where
         .tool_allow
         .check(cfg, tool)
         .map_err(|e| format!("{POLICY_PREFIX}{e}"))?;
-    // F-17 B：真正的同意点 —— 原生对话框；拒绝发生在 `session_for` 之前（不起进程）。
-    if let Err(reason) = confirm(cfg, tool).await {
-        return Err(format!("{POLICY_PREFIX}{reason}"));
+
+    // F-17 B：真正的同意点 —— 原生对话框。同一时刻只弹一个；已有框未决时直接拒绝，
+    // 不给并发调用堆出无限模态框（也避免把阻塞线程池占满）。
+    let confirm_turn = state
+        .confirm_gate
+        .try_lock()
+        .map_err(|_| format!("{DENY_PREFIX}另一个原生确认还没处理，这次调用没有执行"))?;
+    let verdict = confirm(cfg, tool, &arguments).await;
+    drop(confirm_turn);
+    if let Err(reason) = verdict {
+        return Err(format!("{DENY_PREFIX}{reason}"));
     }
+
+    // 弹框可能等很久：期间别处可能重新确认了配置、或替换了工具清单。按同一份 `cfg`
+    // 重跑 gate 与 allowlist，旧快照不再成立就拒绝（不会用旧配置把新会话顶掉）。
+    gate(state, cfg).map_err(|e| format!("{POLICY_PREFIX}{e}"))?;
+    state
+        .tool_allow
+        .check(cfg, tool)
+        .map_err(|e| format!("{POLICY_PREFIX}{e}"))?;
 
     let slot = session_for(state, cfg).await?;
     let mut s = slot.lock().await;
