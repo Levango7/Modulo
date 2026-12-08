@@ -146,21 +146,32 @@ function applyAction(deps: ActionExecDeps, a: AiAction, scope: ActionScope): str
   } else if (a.type === 'context.read') {
     return deps.contextReader.read(a)
   } else if (a.type === 'task.current') {
-    // A1 只读：以当前会话为准；找不到再回落到本轮 task id / @@act 批次 id
+    // A1 只读：**有本轮 task id 就只认 id**（actTaskId 优先），不被同会话的新任务顶替；
+    // 没有 id 的自动续轮才回落到会话。id 指向的任务已删 ⇒ 如实说没了，不改读别的任务。
     const list = deps.tasks?.tasks.value ?? []
+    const wanted = scope.actTaskId ?? scope.taskId
+    const byId = pickCurrentTask(wanted, list)
     const found =
-      (scope.conversationId && deps.tasks
+      byId ??
+      (!wanted && scope.conversationId && deps.tasks
         ? deps.tasks.findByConversation(scope.conversationId)
-        : undefined) ?? pickCurrentTask(scope.actTaskId ?? scope.taskId, list)
+        : undefined)
+    if (!found && wanted) return '这一轮的任务已不存在（可能刚被删除）；不会改读别的任务'
     return taskSummary(found)
   } else if (a.type === 'task.plan') {
-    // C5：计划写任务账本，不写用户卡片内容
+    // C5：计划写任务账本，不写用户卡片内容。同上：有本轮 id 就只认 id；
+    // 旧提议绝不能因为「同一会话又建了新任务」把计划写进新任务。
+    const wanted = scope.actTaskId ?? scope.taskId
+    const byId = pickCurrentTask(wanted, deps.tasks?.tasks.value ?? [])
     const found =
-      (scope.conversationId && deps.tasks
+      byId ??
+      (!wanted && scope.conversationId && deps.tasks
         ? deps.tasks.findByConversation(scope.conversationId)
-        : undefined) ??
-      (deps.tasks ? pickCurrentTask(scope.actTaskId ?? scope.taskId, deps.tasks.tasks.value) : undefined)
-    if (!found || !deps.tasks) throw new Error('这条会话还没有任务，计划无处可放')
+        : undefined)
+    if (!found || !deps.tasks) {
+      if (wanted) throw new Error('这一轮的任务已不存在（可能刚被删除），计划不能写到别的任务上')
+      throw new Error('这条会话还没有任务，计划无处可放')
+    }
     deps.tasks.setPlan(found.id, a.steps)
     return `计划已更新（${a.steps.length} 步）`
   }
