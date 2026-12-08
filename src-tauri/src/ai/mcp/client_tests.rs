@@ -19,9 +19,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{json, Value};
 
-use super::ops::{call_impl, list_impl};
+use super::ops::{call_impl, call_impl_with, list_impl};
 use super::{gate, session_for, shape_call, McpState};
 use crate::ai::mcp::pure::{self, ServerCfg};
 use crate::ai::mcp::views::parse_call_tool_result;
@@ -425,5 +425,220 @@ fn allowlist_列清单失败保留旧清单() {
             "列清单失败不许清掉上一份成功清单"
         );
         let _ = std::fs::remove_file(&counter);
+    })
+}
+
+/// F-17 B：原生确认拒绝 —— **预置 allowlist、不 list、不建会话**，拒绝后 counter 文件
+/// 根本不该出现（证明确认发生在 `session_for` 之前）；错误带 `MCP_DENY:` 前缀。
+#[test]
+fn 原生确认拒绝时不起进程也不调工具() {
+    block_on(async {
+        let counter = counter_path("confirm-deny");
+        let c = cfg_with(&[
+            "--tools=ping",
+            &format!("--counter={}", counter.to_string_lossy()),
+        ]);
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.confirmed.record(&c).expect("确认应当成功");
+        // 预置 allowlist：不起进程、不列清单，专门把「拒绝在 spawn 之前」暴露出来。
+        state.tool_allow.remember(&c, ["ping".to_string()], false);
+
+        let err = call_impl_with(
+            &d,
+            &state,
+            "s1",
+            "ping",
+            None,
+            |cfg: &ServerCfg, tool: &str, args: &Value| {
+                assert_eq!(cfg.id, "s1", "确认回调应当收到被调用的服务配置");
+                assert_eq!(tool, "ping", "确认回调应当收到被调用的工具名");
+                assert_eq!(args, &json!({}), "确认回调应当收到本次参数");
+                async {
+                    Err::<(), String>("测试：用户在原生确认里点了否".to_string())
+                }
+            },
+        )
+        .await
+        .expect_err("原生确认拒绝后必须中止");
+
+        assert!(
+            err.starts_with("MCP_DENY:"),
+            "原生拒绝要带 DENY 前缀：{err}"
+        );
+        assert!(err.contains("点了否"), "理由应当原样透出：{err}");
+        assert!(
+            !counter.exists(),
+            "拒绝必须发生在起进程之前，counter 不该出现"
+        );
+    })
+}
+
+/// F-17 B：原生确认放行 —— 回调在 `session_for` / `tools/call` 之前；连调两次 = 两次确认，
+/// 且第二次复用同一进程。第一次确认时 counter 还不存在，直接钉住「先确认、后起进程」。
+#[test]
+fn 原生确认放行后才执行工具() {
+    block_on(async {
+        let counter = counter_path("confirm-allow");
+        let c = cfg_with(&[
+            "--tools=ping",
+            &format!("--counter={}", counter.to_string_lossy()),
+        ]);
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.confirmed.record(&c).expect("确认应当成功");
+        state.tool_allow.remember(&c, ["ping".to_string()], false);
+
+        let confirmed_once = std::sync::atomic::AtomicUsize::new(0);
+        let confirm = |_: &ServerCfg, _: &str, _: &Value| {
+            if confirmed_once.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                assert!(!counter.exists(), "第一次确认时还不该起进程");
+            }
+            async { Ok::<(), String>(()) }
+        };
+        let first = call_impl_with(&d, &state, "s1", "ping", None, confirm)
+            .await
+            .expect("确认放行后应当真正执行");
+        assert_eq!(first.text, "called ping", "结果应当来自假服务");
+
+        let second = call_impl_with(
+            &d,
+            &state,
+            "s1",
+            "ping",
+            None,
+            |_: &ServerCfg, _: &str, _: &Value| {
+                confirmed_once.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { Ok::<(), String>(()) }
+            },
+        )
+        .await
+        .expect("第二次确认放行后应当复用会话");
+        assert_eq!(second.text, "called ping");
+        assert_eq!(
+            confirmed_once.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "每调用一次工具问一次原生确认"
+        );
+
+        let lines = std::fs::read_to_string(&counter).expect("假服务应当写下 init / call");
+        assert_eq!(
+            lines.lines().collect::<Vec<_>>(),
+            vec!["init", "call ping", "call ping"],
+            "两次调用应当复用同一进程（只 init 一次）"
+        );
+        let _ = std::fs::remove_file(&counter);
+    })
+}
+
+/// allowlist 拒绝时**不许弹原生确认**：确认必须在 allowlist 之后，不能为注定失败的调用
+/// 打扰用户。用计数闭包证明它一次都没被调用。
+#[test]
+fn allowlist_拒绝时确认回调不被调用() {
+    block_on(async {
+        let c = cfg_with(&["--tools=ping"]);
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.confirmed.record(&c).expect("确认应当成功");
+        // 故意不 remember：模拟「还没列过清单」。
+
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let err = call_impl_with(
+            &d,
+            &state,
+            "s1",
+            "ping",
+            None,
+            |_: &ServerCfg, _: &str, _: &Value| {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { Ok::<(), String>(()) }
+            },
+        )
+        .await
+        .expect_err("没列过清单必须拒绝");
+        assert!(err.starts_with("MCP_POLICY:"), "策略拒绝要带前缀：{err}");
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "allowlist 拒绝时不许弹原生确认"
+        );
+    })
+}
+
+/// 应用内配置确认都没过时，同样不许弹原生确认（gate 在 allowlist / 确认之前）。
+#[test]
+fn gate_未确认时确认回调不被调用() {
+    block_on(async {
+        let c = cfg_with(&["--tools=ping"]);
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.tool_allow.remember(&c, ["ping".to_string()], false);
+
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        call_impl_with(
+            &d,
+            &state,
+            "s1",
+            "ping",
+            None,
+            |_: &ServerCfg, _: &str, _: &Value| {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { Ok::<(), String>(()) }
+            },
+        )
+        .await
+        .expect_err("没确认过配置必须拒绝");
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "gate 拒绝时不许弹原生确认"
+        );
+    })
+}
+
+/// 原生确认单飞：已有确认未决时，后续调用直接拒绝，不堆第二个模态框、也不起进程。
+#[test]
+fn 原生确认并发时只留一个() {
+    block_on(async {
+        let counter = counter_path("confirm-busy");
+        let c = cfg_with(&[
+            "--tools=ping",
+            &format!("--counter={}", counter.to_string_lossy()),
+        ]);
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.confirmed.record(&c).expect("确认应当成功");
+        state.tool_allow.remember(&c, ["ping".to_string()], false);
+
+        let held = state
+            .confirm_gate
+            .try_lock()
+            .expect("测试应当能占住确认闸门");
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let err = call_impl_with(
+            &d,
+            &state,
+            "s1",
+            "ping",
+            None,
+            |_: &ServerCfg, _: &str, _: &Value| {
+                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { Ok::<(), String>(()) }
+            },
+        )
+        .await
+        .expect_err("已有确认未决时必须拒绝并发调用");
+        drop(held);
+
+        assert!(
+            err.starts_with("MCP_DENY:"),
+            "并发占位要带 DENY 前缀：{err}"
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "占位拒绝不应该再弹一次确认"
+        );
+        assert!(!counter.exists(), "占位拒绝不该起进程");
     })
 }

@@ -249,6 +249,21 @@ describe('callTool：args 一律给对象', () => {
     await api.listTools(server())
     expect(calls('mcp_list_tools')).toHaveLength(2)
   })
+
+  it('原生确认拒绝（MCP_DENY）不丢清单缓存：用户点否不代表清单失效', async () => {
+    invoke.mockResolvedValueOnce(toolsOut('s1'))
+    const api = await make()
+    await api.listTools(server())
+    expect(calls('mcp_list_tools')).toHaveLength(1)
+
+    invoke.mockRejectedValueOnce('MCP_DENY:用户在原生确认里拒绝了这次 MCP 调用（没有执行）')
+    await expect(api.callTool('s1', 'read_file')).rejects.toThrow('原生确认')
+    expect(calls('mcp_list_tools')).toHaveLength(1)
+
+    // 缓存还在：下一次 listTools 直接命中，不重新起进程列清单
+    await api.listTools(server())
+    expect(calls('mcp_list_tools')).toHaveLength(1)
+  })
 })
 
 describe('forget：服务被删 / 停用 / 改命令时两样都清', () => {

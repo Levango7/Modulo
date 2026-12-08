@@ -62,6 +62,9 @@ pub struct McpState {
     /// F-17 A：按 `server_id` 记最近一次成功 `tools/list` 广告过的工具名。
     /// 与确认记录同为内存态；`mcp_call` 只放行清单内工具（见 `allow.rs`）。
     tool_allow: ToolAllowState,
+    /// F-17 B：原生确认单飞闸门。同一时刻只允许一个 MessageBox；后面的调用直接拒绝，
+    /// 不给并发调用堆出一叠模态框、也不让永久等待的框占满阻塞线程池。
+    confirm_gate: AsyncMutex<()>,
 }
 
 /// J4 闸门：**列工具与调工具都要先过**，而且必须确认过**当前这份配置**。
@@ -211,7 +214,7 @@ pub async fn mcp_list_tools(app: AppHandle, server_id: String) -> Result<ToolsOu
 }
 
 /// 调一个工具。**J4：没确认过的服务一律拒，且拒绝发生在起进程之前。**
-/// 实现见 `client_ops::call_impl`（allowlist 拒绝带 `MCP_POLICY:` 前缀）。
+/// 实现见 `client_ops::call_impl_with`：总开关 → pick → 长度 → J4 → allowlist → **原生确认**。
 #[tauri::command]
 pub async fn mcp_call(
     app: AppHandle,
@@ -221,7 +224,32 @@ pub async fn mcp_call(
 ) -> Result<CallOut, String> {
     let doc = load_doc(&app)?;
     let state = app.state::<McpState>();
-    ops::call_impl(&doc, &state, &server_id, &tool, args).await
+    ops::call_impl_with(
+        &doc,
+        &state,
+        &server_id,
+        &tool,
+        args,
+        |cfg: &pure::ServerCfg, tool: &str, args: &Value| {
+            let cfg = cfg.clone();
+            let tool = tool.to_string();
+            let args = args.clone();
+            async move {
+                // 模态框会一直等用户点按钮：放到阻塞线程池，别占住 async worker。
+                match tauri::async_runtime::spawn_blocking(move || {
+                    confirm::native_confirm(&cfg, &tool, &args)
+                })
+                .await
+                {
+                    Ok(r) => r,
+                    // 固定文案：`MCP_DENY:` 后面只放安全人话，不把 JoinError 的诊断带进
+                    // 模型上下文 / 会话历史。
+                    Err(_) => Err("原生确认没能完成，这次调用没有执行".to_string()),
+                }
+            }
+        },
+    )
+    .await
 }
 
 /// 记下「用户确认过这个服务」——记录的是**当前这份启动配置**（command + args）。
@@ -246,3 +274,7 @@ mod tests;
 /// 列 / 调两条实现单独成文件：命令层只读盘，实现层要能离开 `AppHandle` 做真子进程测试。
 #[path = "client_ops.rs"]
 mod ops;
+
+/// F-17 B 原生确认单独成文件：`unsafe` 与平台分支集中在一处，命令层不因此越过 300 行。
+#[path = "client_confirm.rs"]
+mod confirm;

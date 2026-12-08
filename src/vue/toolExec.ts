@@ -194,9 +194,10 @@ export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
           }
           return { id: step.id, name: step.name, ok: true, result: line, error: null, truncated: false }
         } catch (err) {
-          // 策略拒绝（F-17 A）：`MCP_POLICY:` 之后是 Rust 写好的安全人话（服务名 / 工具名，
-          // 不含本机路径），可以进回喂；前缀本身去掉。其余传输错误仍只给稳定文案 ——
-          // `String(err)` 可能带本机命令路径 / 用户名，而这条 error 会随回喂与历史出机器。
+          // 策略 / 原生确认拒绝（F-17 A/B）：`MCP_POLICY:` / `MCP_DENY:` 之后是 Rust 写好的
+          // 安全人话（服务名 / 工具名 / 固定拒绝理由，不含本机路径），可以进回喂；前缀本身
+          // 去掉。其余传输错误仍只给稳定文案 —— `String(err)` 可能带本机命令路径 / 用户名，
+          // 而这条 error 会随回喂与历史出机器。
           const reason = policyReasonOf(err)
           if (reason) {
             return {
