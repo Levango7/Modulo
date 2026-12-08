@@ -11,6 +11,15 @@
 
 ## 未发布
 
+### `task.current` / `task.plan`：本轮 id 优先（2026-12-08）
+
+- 选择器从「会话优先」改为「本轮 task id 优先」（`actTaskId ?? taskId`）；只有没有 id 的
+  自动续轮才回落到会话。旧提议不会因同会话新建任务而把计划/读取落到新任务上。
+- id 指向的任务已删：`task.current` 如实返回「任务已不存在」，`task.plan` 拒绝且不写账本。
+- 判据：`actionExec` 13 条（id 优先 / 删任务拒写 / 无 id 回落 / 无任务拒收）；E2E 既有
+  task_current / task.plan / task_plan 3 条通过。单测 3133/170、E2E 220、受测层分支
+  **94.65%**、JS **785.65 kB**、CSS **204.18 kB**、Rust **259 条**。
+
 ### C12 I1 回归：chat 视图 provider 即时刷新（2026-12-08）
 
 - 只补 E2E，不改产品代码：chat 主轴里输入草稿 → 开设置新增第二个 provider → 关闭。

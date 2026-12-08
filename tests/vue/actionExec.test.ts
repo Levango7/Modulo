@@ -161,9 +161,10 @@ describe('B1 actionExec：唯一写入口', () => {
     expect(contextReader.read).toHaveBeenCalledWith({ type: 'context.read', moduleId: 'todo' })
   })
 
-  it('task.current 以会话为准；找不到会话时才回落到 taskId / actTaskId', () => {
+  it('task.current：有本轮 task id 时只认 id（actTaskId 优先），不被同会话新任务顶替', () => {
     const { deps } = makeDeps()
     const exec = createActionExec(deps)
+    // 没有本轮 id（自动续轮）：才按会话回落
     expect(exec.apply({ type: 'task.current' }, SCOPE)).toContain('做周报')
     expect(
       exec.apply(
@@ -171,16 +172,23 @@ describe('B1 actionExec：唯一写入口', () => {
         { conversationId: null, taskId: 't2', actTaskId: null },
       ),
     ).toContain('做月报')
-    // actTaskId 优先于 taskId：@@act 批次可能发生在结算清空 currentTaskId 之后
+    // 有 actTaskId 时它优先：即使会话已指向别的任务，也只读这一条
     expect(
       exec.apply(
         { type: 'task.current' },
-        { conversationId: null, taskId: 't2', actTaskId: 't1' },
+        { conversationId: 'c2', taskId: 't2', actTaskId: 't1' },
       ),
     ).toContain('做周报')
+    // id 指向的任务被删：如实说没了，绝不改读同会话新建的那条
+    const missing = exec.apply(
+      { type: 'task.current' },
+      { conversationId: 'c1', taskId: 'gone', actTaskId: null },
+    )
+    expect(missing).toContain('任务已不存在')
+    expect(missing).not.toContain('做周报')
   })
 
-  it('task.plan 写当前任务；没有任务时拒绝', () => {
+  it('task.plan：有本轮 id 时只认 id；旧任务被删不写进同会话新任务', () => {
     const { deps, tasks } = makeDeps()
     const exec = createActionExec(deps)
     const out = exec.apply(
@@ -189,6 +197,23 @@ describe('B1 actionExec：唯一写入口', () => {
     )
     expect(out).toBe('计划已更新（1 步）')
     expect(tasks.setPlan).toHaveBeenCalledWith('t1', [{ title: '写提纲', status: 'doing' }])
+
+    tasks.setPlan.mockClear()
+    expect(() =>
+      exec.apply(
+        { type: 'task.plan', steps: [{ title: '不该落到新任务' }] },
+        { conversationId: 'c1', taskId: 'gone', actTaskId: null },
+      ),
+    ).toThrow('任务已不存在')
+    expect(tasks.setPlan).not.toHaveBeenCalled()
+
+    // id 优先于会话：会话 c2 也写 t1
+    exec.apply(
+      { type: 'task.plan', steps: [{ title: 'id 优先' }] },
+      { conversationId: 'c2', taskId: 't1', actTaskId: null },
+    )
+    expect(tasks.setPlan).toHaveBeenCalledWith('t1', [{ title: 'id 优先' }])
+
     expect(() =>
       exec.apply(
         { type: 'task.plan', steps: [{ title: 'x' }] },
