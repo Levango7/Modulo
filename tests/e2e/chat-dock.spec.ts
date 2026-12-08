@@ -3193,4 +3193,49 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     )
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 90_000)
+
+  /**
+   * C12 I1 回归：chat 视图的坞不会因开设置而卸载；设置里新增 provider 后
+   * 列表必须**即时**刷新，不能等重挂载。判据同时钉住「没卸载」——草稿还在。
+   */
+  it('C12 I1：chat 视图坞不卸载，设置新增 provider 后列表即时刷新', async () => {
+    const errs: string[] = []
+    const page = await open({}, errs)
+    // 必须走 chat 主轴：工作台浮坞在开设置时本来就会卸载，测不到 I1
+    await page.waitForSelector('[data-page="chat"]', { timeout: 15000 })
+    await click(page, '[data-page="chat"]')
+    await page.waitForSelector('[data-chat-panel]', { timeout: 15000 })
+    await page.type('[data-chat-input]', '设置期间保留的草稿')
+    expect(await exists(page, '[data-chat-provider-name]'), '一开始只有一条 provider').toBe(true)
+
+    await click(page, '[data-page="settings"]')
+    await page.waitForSelector('.panel .nav-item[data-group="lab"]', { timeout: 15000 })
+    await click(page, '.panel .nav-item[data-group="lab"]')
+    await page.waitForSelector('[data-provider]', { timeout: 15000 })
+    await click(page, '[data-ai-add]')
+    await page.waitForSelector('[data-ai-form]', { timeout: 10000 })
+    await page.type('[data-ai-url]', 'https://api2.example.com/v1')
+    await page.type('[data-ai-model]', 'gpt-4.1-mini')
+    await click(page, '[data-ai-save]')
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-provider]').length === 2,
+      { timeout: 15000 },
+    )
+    await click(page, '.scrim .panel .x')
+    await page.waitForSelector('[data-chat-panel]', { timeout: 15000 })
+    // 草稿还在 = 组件没被卸载重建
+    expect(
+      await page.evaluate(
+        () => (document.querySelector('[data-chat-input]') as HTMLTextAreaElement | null)?.value,
+      ),
+    ).toBe('设置期间保留的草稿')
+    // provider 列表即时变成两条（C12 I1 的射程）
+    await page.waitForSelector('[data-chat-provider]', { timeout: 15000 })
+    const opts = await page.$$eval('[data-chat-provider] option', (els) =>
+      els.map((e) => (e as HTMLOptionElement).textContent ?? ''),
+    )
+    expect(opts).toHaveLength(2)
+    expect(opts.join('|')).toContain('gpt-4.1-mini')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
 })
