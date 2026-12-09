@@ -316,6 +316,9 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     taskId: string | null = null,
   ): Promise<void> {
     if (!text || busy.value) return
+    // 自动续轮接回原任务：把它设为 currentTaskId，stop()/reset() 才能立即结算它，
+    // 而不是等流自己发 done（挂死时任务会永远停在 running）。
+    if (taskId) currentTaskId = taskId
     // 本轮开始时的会话（新会话为 null，等 ai_chat 返回后由 attach 补）
     runConversationId = deps.sessions.activeId.value
     const turn = createAgentTurn({
