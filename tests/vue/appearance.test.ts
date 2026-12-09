@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   ACCENT_AUTO,
   DEFAULT_APPEARANCE,
+  MODES,
   SKINS,
   accentColor,
   parseAppearance,
@@ -67,6 +68,9 @@ describe('accentColor', () => {
  */
 describe('首屏防闪脚本与外观定义同源', () => {
   const html = readFileSync(resolve(__dirname, '../../index.html'), 'utf8')
+  const appearanceSrc = readFileSync(resolve(__dirname, '../../src/vue/appearance.ts'), 'utf8')
+  const applySrc = readFileSync(resolve(__dirname, '../../src/vue/useAppearance.ts'), 'utf8')
+  const compact = (s: string): string => s.replace(/\s+/g, '')
 
   it('皮肤白名单逐项一致（增删皮肤必须同时改 index.html）', () => {
     const chain = SKINS.map((s) => `a.skin === '${s.id}'`).join(' || ')
@@ -75,11 +79,41 @@ describe('首屏防闪脚本与外观定义同源', () => {
 
   it('兜底皮肤与 DEFAULT_APPEARANCE.skin 一致', () => {
     expect(html, '首屏脚本的兜底皮肤要等于 DEFAULT_APPEARANCE.skin').toContain(`: '${DEFAULT_APPEARANCE.skin}'`)
+    // mode 同源：首屏只认 MODES 除 system 之外的合法值，system 走系统偏好兜底；
+    // apply 必须写同一个 data-theme，兜底函数仍是 appearance.resolveTheme。
+    const modeBranch = html.match(
+      /if\s*\(([^)]*a\.mode[^)]*)\)\s*el\.dataset\.theme\s*=\s*a\.mode\s*else\s+el\.dataset\.theme\s*=\s*(dark\s*\?\s*'dark'\s*:\s*'light')/,
+    )
+    expect(modeBranch, 'index.html 的 mode 分支必须有合法值写入 + 系统偏好兜底两支').not.toBeNull()
+    const htmlModes = [...modeBranch![1].matchAll(/a\.mode\s*===\s*'([^']+)'/g)].map((m) => m[1]).sort()
+    expect(htmlModes, '首屏认的 mode 值必须与 MODES 除 system 外逐项相同').toEqual(
+      MODES.filter((m) => m.id !== 'system').map((m) => m.id).sort(),
+    )
+    expect(compact(appearanceSrc), 'resolveTheme 的 system 兜底仍是 dark/light 二选一').toContain(
+      "if(mode==='system')returnsystemIsDark?'dark':'light'",
+    )
+    expect(compact(applySrc), 'apply 必须写 dataset.theme 且仍走 resolveTheme').toContain(
+      'el.dataset.theme=resolveTheme(state.value.mode,!!mq?.matches)',
+    )
   })
 
   it('读的是同一个存储键', () => {
     expect(html, '首屏脚本与 useAppearance 必须是同一个键，否则两边各读各的').toContain(
       "localStorage.getItem('modulo.appearance.v1')",
+    )
+    // accent 同源：首屏与 appearance.ts 必须用同一条 6 位 hex 判据才写 --accent；
+    // apply 对 auto / 非法值清掉 inline 值，避免首屏与挂载后口径分叉。
+    const hexRegex = /\/\^#\[0-9a-fA-F\]\{6\}\$\//
+    expect(html.match(hexRegex)?.[0], 'index.html 的 accent 判据必须是 6 位 hex').toBeDefined()
+    expect(appearanceSrc.match(hexRegex)?.[0], 'appearance.ts 的 isHex 判据必须与首屏相同').toBe(
+      html.match(hexRegex)?.[0],
+    )
+    expect(compact(html), '首屏只对合法 hex 写 --accent').toContain("el.style.setProperty('--accent',a.accent)")
+    expect(compact(applySrc), 'apply 必须合法 hex 才设、否则清除').toContain(
+      "if(c)el.style.setProperty('--accent',c)elseel.style.removeProperty('--accent')",
+    )
+    expect(compact(appearanceSrc), 'accentColor 对 auto / 非法值返回 null').toContain(
+      'if(accent===ACCENT_AUTO)returnnullreturnisHex(accent)?accent:null',
     )
   })
 })
