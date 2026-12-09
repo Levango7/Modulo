@@ -250,6 +250,60 @@ describe('状态机：只认显式事件', () => {
     expect(back.verification).toEqual(out[0]!.verification)
   })
 
+  it('recordVerification：只动指定任务，ok 通过不保留理由', () => {
+    const other = T({ id: 't2' })
+    const out = recordVerification([T(), other], 't1', true, '不该留下', 210)
+    expect(out[0]!.verification).toEqual({ ok: true, reason: null, at: 210 })
+    expect(out[1]).toBe(other)
+  })
+
+  it('读档：核验坏档（缺 at / 坏 ok / 非字符串 / 空理由）逐条丢弃或收敛', () => {
+    const doc = JSON.stringify({
+      schemaVersion: 1,
+      tasks: [
+        { ...T({ id: 'no-at' }), verification: { ok: false, reason: 'x' } },
+        { ...T({ id: 'bad-ok' }), verification: { ok: 'yes', reason: 'x', at: 1 } },
+        { ...T({ id: 'num-reason' }), verification: { ok: false, reason: 42, at: 1 } },
+        { ...T({ id: 'blank-reason' }), verification: { ok: false, reason: '   ', at: 1 } },
+        { ...T({ id: 'not-rec' }), verification: 'nope' },
+        { ...T({ id: 'good' }), verification: { ok: false, reason: '计划未完成', at: 1 } },
+      ],
+    })
+    const parsed = parseTasksDoc(doc)
+    const get = (id: string) => parsed.find((t) => t.id === id)
+    expect(get('no-at')?.verification).toBeUndefined()
+    expect(get('bad-ok')?.verification).toBeUndefined()
+    expect(get('num-reason')?.verification).toEqual({ ok: false, reason: null, at: 1 })
+    expect(get('blank-reason')?.verification).toEqual({ ok: false, reason: null, at: 1 })
+    expect(get('not-rec')?.verification).toBeUndefined()
+    expect(get('good')?.verification?.reason).toBe('计划未完成')
+  })
+
+  it('resumePrompt：长目标先让核验理由活下来（只截目标，不截理由）', () => {
+    const long: Task = T({
+      goal: '目'.repeat(200),
+      plan: Array.from({ length: 12 }, (_, i) => ({
+        id: `s${i + 1}`,
+        title: `步骤 ${i + 1}：把这一件事做完`,
+        status: 'todo' as const,
+      })),
+    })
+    const verified = recordVerification([long], 't1', false, '核'.repeat(120), 210)[0]!
+    const prompt = resumePrompt(verified)
+    expect(prompt).toContain('上次核验未通过')
+    expect(Array.from(prompt).length).toBeLessThanOrEqual(TASK_RESUME_MAX)
+  })
+
+  it('resumePrompt：理由本身超长时先截 suffix，整体仍封顶', () => {
+    const t = T({
+      goal: '目标',
+      verification: { ok: false, reason: '理'.repeat(400), at: 1 },
+    })
+    const prompt = resumePrompt(t)
+    expect(Array.from(prompt).length).toBeLessThanOrEqual(TASK_RESUME_MAX)
+    expect(prompt).toContain('上次核验未通过')
+  })
+
   it('startRun：重新跑一次时清掉上一次核验（旧结论不能挂在新运行上）', () => {
     const verified = recordVerification([T()], 't1', false, '计划未完成', 210)
     const next = startRun(verified, 't1', 300)

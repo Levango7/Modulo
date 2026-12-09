@@ -291,11 +291,14 @@ export function resumePrompt(task: Task): string {
     task.verification && !task.verification.ok && task.verification.reason
       ? `；上次核验未通过：${resumeOneLine(task.verification.reason)}`
       : ''
-  const text = goal
-    ? `继续完成这个任务：${goal}${tail}${verify}`
-    : `继续完成这个任务${tail}${verify}`
-  const chars = Array.from(text)
-  return chars.length <= TASK_RESUME_MAX ? chars.join('') : chars.slice(0, TASK_RESUME_MAX).join('')
+  const head = goal ? `继续完成这个任务：${goal}` : '继续完成这个任务'
+  const suffixChars = Array.from(`${tail}${verify}`)
+  const suffix =
+    suffixChars.length <= TASK_RESUME_MAX ? suffixChars.join('') : suffixChars.slice(0, TASK_RESUME_MAX).join('')
+  const maxHead = Math.max(0, TASK_RESUME_MAX - Array.from(suffix).length)
+  const headChars = Array.from(head)
+  const headCut = headChars.length <= maxHead ? head : headChars.slice(0, maxHead).join('')
+  return headCut + suffix
 }
 
 /**
@@ -650,11 +653,14 @@ export function recordVerification(
   reason: string | null,
   at: number,
 ): Task[] {
+  // 理由可能含模型计划标题（bidi / 控制符）；写入前就清洗，别等下次读档。
+  const cleanReason =
+    !ok && reason ? clipArtifact(artifactOneLine(reason), TASK_ARTIFACT_LABEL_MAX) : null
   return tasks.map((t) =>
     t.id === id
       ? {
           ...t,
-          verification: { ok, reason: ok ? null : reason, at },
+          verification: { ok, reason: cleanReason, at },
           updatedAt: at,
         }
       : t,

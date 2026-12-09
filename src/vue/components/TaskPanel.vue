@@ -84,7 +84,7 @@ function drop(id: string): void {
 
 /** Harness Verify：最近一次完成前核验的未通过理由（通过则不额外打扰） */
 function verifyText(t: Task): string {
-  if (!t.verification || t.verification.ok) return ''
+  if (t.status !== 'failed' || !t.verification || t.verification.ok) return ''
   return t.verification.reason ? `核验未通过：${t.verification.reason}` : '核验未通过'
 }
 

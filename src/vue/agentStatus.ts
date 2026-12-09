@@ -12,7 +12,7 @@
  *    进状态块前统一清洗，避免它们把运行时状态块提前闭合。
  */
 
-import type { Task } from './tasks'
+import { TASK_STATUS_LABEL, type Task } from './tasks'
 
 /** 整块上限（常驻请求的东西必须有界；比记忆 800 略宽，含工具统计） */
 export const STATUS_MAX = 1200
@@ -65,7 +65,7 @@ function toolLines(task: Task): string[] {
   if (!tools.length) return []
   const ok = tools.filter((t) => t.ok).length
   const denied = tools.filter((t) => t.decision === 'denied').length
-  const failed = tools.length - ok
+  const failed = tools.filter((t) => !t.ok && t.decision !== 'denied').length
   const counts = new Map<string, number>()
   for (const t of tools) counts.set(t.name, (counts.get(t.name) ?? 0) + 1)
   const repeated = [...counts.entries()]
@@ -92,15 +92,26 @@ export function buildAgentStatus(input: AgentStatusInput): string | null {
   const hasPlanOrTools = lines.some((x): x is string => !!x)
   if (!hasPlanOrTools && !task.verification) return null
   const remaining = Math.max(0, maxRounds - round + 1)
-  const body = [
+  const verifyLine =
+    task.verification && !task.verification.ok
+      ? `上次核验：未通过${task.verification.reason ? `（${oneLine(task.verification.reason, 80)}）` : ''}`
+      : null
+  const header = [
     '<agent_status>',
     `任务目标：${oneLine(task.goal, 120)}`,
-    `任务状态：${task.status === 'running' ? '运行中' : task.status}`,
-    ...lines.filter((x): x is string => !!x),
+    `任务状态：${TASK_STATUS_LABEL[task.status]}`,
+  ]
+  const footer = [
     `剩余工具轮次：${remaining}`,
-    '完成规则：只有计划已完成、且没有未处理的工具失败/拒绝时，才可以声称完成；否则继续执行或如实说明阻塞，不要编造完成。',
+    '完成规则：只有本次计划已完成、且没有未处理的写/外部工具失败/拒绝时，才可以声称完成；否则继续执行或如实说明阻塞，不要编造完成。',
     '</agent_status>',
-  ].join('\n')
-  const chars = Array.from(body)
-  return chars.length <= STATUS_MAX ? chars.join('') : chars.slice(0, STATUS_MAX).join('')
+  ]
+  const inner = [...lines.filter((x): x is string => !!x), ...(verifyLine ? [verifyLine] : [])]
+  const full = [...header, ...inner, ...footer].join('\n')
+  if (Array.from(full).length <= STATUS_MAX) return full
+  // 超限时保留头尾（标签与完成规则），只截中间正文；绝不切掉闭合标签。
+  const fixed = Array.from([...header, ...footer].join('\n')).length + 2
+  const budget = Math.max(0, STATUS_MAX - fixed)
+  const clipped = Array.from(inner.join('\n')).slice(0, budget).join('') + '\n…'
+  return [...header, clipped, ...footer].join('\n')
 }

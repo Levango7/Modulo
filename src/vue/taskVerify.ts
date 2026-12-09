@@ -18,7 +18,7 @@
 
 import type { Task } from './tasks'
 
-export type TaskVerifyCode = 'ok' | 'plan_open' | 'tools_all_failed'
+export type TaskVerifyCode = 'ok' | 'plan_open' | 'write_failed' | 'tools_all_failed'
 
 export interface TaskVerifyResult {
   ok: boolean
@@ -40,9 +40,10 @@ function hasWriteEvidence(task: Task, runStartedAt: number): boolean {
 /**
  * 判定一次运行结束时任务是否真的完成。
  *
- * 规则（保守，先钉住两类最常见的“假完成”）：
+ * 规则（保守，先钉住最常见的“假完成”）：
  * - 本次运行动作计划还有 `proposed` / `failed` 步 ⇒ 未完成；
- * - 本次运行有工具调用，但**全部**失败/被拒绝，且没有产物/写成功 ⇒ 未完成；
+ * - 本次有写/外部工具失败/被拒，且没有成功写入/产物 ⇒ 未完成（成功只读不能抵）；
+ * - 本次工具全部失败/被拒，且无写成功/产物 ⇒ 未完成；
  * - 其余（纯聊天、只读成功、至少一个成功写、有计划且已收尾）⇒ 通过。
  */
 export function verifyTaskCompletion(task: Task | null | undefined): TaskVerifyResult {
@@ -62,10 +63,24 @@ export function verifyTaskCompletion(task: Task | null | undefined): TaskVerifyR
   const tools = run.tools ?? []
   if (!tools.length) return OK
   if (hasWriteEvidence(task, run.startedAt)) return OK
-  if (tools.some((t) => t.ok)) return OK
-  return {
-    ok: false,
-    code: 'tools_all_failed',
-    reason: `本次 ${tools.length} 次工具调用全部失败或被拒绝，完成没有证据`,
+  if (!tools.some((t) => t.ok)) {
+    return {
+      ok: false,
+      code: 'tools_all_failed',
+      reason: `本次 ${tools.length} 次工具调用全部失败或被拒绝，完成没有证据`,
+    }
   }
+  // 有一项成功（可能只是只读）还不够：写 / 外部工具失败或被拒时，不能宣称完成。
+  // 工具没有 risk（旧档）时按最严处理，宁可让用户继续，也不假通过。
+  const riskyFailed = tools.some(
+    (t) => !t.ok && (t.risk === 'write' || t.risk === 'unknown' || t.risk === undefined),
+  )
+  if (riskyFailed) {
+    return {
+      ok: false,
+      code: 'write_failed',
+      reason: '本轮有写/外部工具失败或被拒绝，且没有成功的写入证据',
+    }
+  }
+  return OK
 }

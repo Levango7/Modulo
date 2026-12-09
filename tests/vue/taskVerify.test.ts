@@ -74,6 +74,36 @@ describe('verifyTaskCompletion：完成要有本次运行的可核对证据', ()
     expect(v.reason).toContain('全部失败或被拒绝')
   })
 
+  it('成功只读 + 写失败 ⇒ 不通过：成功读不能替写失败作证', () => {
+    const t = task({
+      runs: [
+        run({
+          tools: [
+            trace({ name: 'context_read', risk: 'read', ok: true }),
+            trace({ name: 'todo_add', risk: 'write', ok: false, error: '没开' }),
+          ],
+        }),
+      ],
+    })
+    const v = verifyTaskCompletion(t)
+    expect(v.ok).toBe(false)
+    expect(v.code).toBe('write_failed')
+  })
+
+  it('旧档没有 risk 的失败工具按写处理（宁可让人继续，不假通过）', () => {
+    const t = task({
+      runs: [
+        run({
+          tools: [
+            trace({ name: 'context_read', risk: 'read', ok: true }),
+            trace({ name: 'old_tool', risk: undefined, ok: false }),
+          ],
+        }),
+      ],
+    })
+    expect(verifyTaskCompletion(t).code).toBe('write_failed')
+  })
+
   it('至少一个成功工具（只读 or 写）⇒ 通过', () => {
     const read = task({ runs: [run({ tools: [trace({ name: 'context_read', risk: 'read' })] })] })
     expect(verifyTaskCompletion(read).ok).toBe(true)

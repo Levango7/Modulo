@@ -472,9 +472,22 @@ function runActs(i: number): void {
     turnTaskId ??
     (convId && tasks ? tasks.findByConversation(convId)?.id : undefined) ??
     foreground.currentTaskId()
-  if (t.plan && planTaskId && tasks) tasks.adoptPlan(planTaskId, planStepsOf(t), t.runStartedAt)
+  // 「照做」发生在上一轮已 done 之后；任务若已结算，先开一次新 run，
+  // 让动作轨迹/产物/自动续轮的核验都落在 **running** 的本次运行上。
+  let actionRunStartedAt = t.runStartedAt
+  if (planTaskId && tasks) {
+    const existing = tasks.tasks.value.find((x) => x.id === planTaskId)
+    if (existing && existing.status !== 'running') {
+      tasks.reopen(planTaskId)
+      actionRunStartedAt = tasks.tasks.value.find((x) => x.id === planTaskId)?.runs.at(-1)?.startedAt
+    }
+  }
+  if (t.plan && planTaskId && tasks) {
+    tasks.adoptPlan(planTaskId, planStepsOf(t), actionRunStartedAt)
+  }
   // 整批「照做」属于同一条任务；actTaskId 固定为本轮 task id，逐条动作共用
-  const writeScope = foreground.actionScope(turnTaskId)
+  const actionTaskId = turnTaskId ?? planTaskId ?? null
+  const writeScope = foreground.actionScope(actionTaskId)
   const tracedApply = (a: AiAction): string | void | undefined => {
     const from = Date.now()
     let ok = false
@@ -511,7 +524,7 @@ function runActs(i: number): void {
           const meta = {
             via: 'act' as const,
             ...(entry?.wireName ? { tool: entry.wireName } : {}),
-            ...(t.runStartedAt !== undefined ? { runStartedAt: t.runStartedAt } : {}),
+            ...(actionRunStartedAt !== undefined ? { runStartedAt: actionRunStartedAt } : {}),
           }
           if (turnTaskId) tasks.recordArtifact(turnTaskId, artifact, meta)
           else if (convId) {
@@ -532,7 +545,7 @@ function runActs(i: number): void {
       planTaskId,
       slice.map(planStatusOf),
       slice.map((s) => (s === 'fail' && r.error ? redactTraceError(r.error) : null)),
-      t.runStartedAt,
+      actionRunStartedAt,
     )
   }
   turns.value[i] = { ...t, actionsState: 'done', actionsNote: note, actSteps }
@@ -543,6 +556,7 @@ function runActs(i: number): void {
     t.usedChips ?? [],
     [],
     'auto',
+    planTaskId ?? actionTaskId,
   )
 }
 

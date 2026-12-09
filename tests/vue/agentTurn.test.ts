@@ -52,6 +52,8 @@ function make(
     historyChars?: number
     script?: (call: number) => AiEvent[]
     late?: boolean
+    /** 流内模拟用户按停止（done 仍会到达）：核验必须跳过 */
+    abortInRun?: boolean
     runStep?: (id: string) => ToolResult
     /** Harness 状态栏 / 完成核验用真实任务账本；默认 null 保持旧用例形状 */
     withTasks?: boolean
@@ -84,9 +86,10 @@ function make(
       taskId = 't1'
     }
   })
-  const settle = vi.fn((status: 'done' | 'failed' | 'cancelled') => {
-    if (tasks && taskId) tasks.settle(taskId, status)
-    taskId = null
+  const settle = vi.fn((status: 'done' | 'failed' | 'cancelled', id?: string | null) => {
+    const target = id ?? taskId
+    if (tasks && target) tasks.settle(target, status)
+    if (target === taskId) taskId = null
   })
   const dispatch = vi.fn()
 
@@ -98,7 +101,10 @@ function make(
       const events = over.script?.(n) ?? [{ t: 'text', delta: 'hi' }, { t: 'done', reason: 'stop' }]
       // 迟到 resolve：先把 token 作废，再交付帧（帧会被 transport 过滤，这里模拟空批）
       if (over.late) control.bump()
-      else emit(events)
+      else {
+        if (over.abortInRun) control.abort()
+        emit(events)
+      }
       return { conversationId: 'c1', streamEnded: true }
     },
   }
@@ -282,5 +288,69 @@ describe('C11.3 agentTurn：运行循环', () => {
     const task = h.tasks!.tasks.value[0]!
     expect(task.status).toBe('done')
     expect(task.verification?.ok).toBe(true)
+  })
+
+  it('自动续轮带 taskId：状态栏/核验/结算都落回原任务，不再被清空的 streamConv 吞掉', async () => {
+    const h = make({ withTasks: true })
+    const task = h.tasks!.start('原任务')
+    h.tasks!.adoptPlan(task.id, [
+      {
+        n: 1,
+        title: '打开账本',
+        actionType: 'ledger.add',
+        argsText: '',
+        status: 'done',
+        error: null,
+      },
+    ])
+    await h.api.runTurn('动作结果回灌', [], [], 'auto', task.id)
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done', task.id))
+    const after = h.tasks!.tasks.value.find((x) => x.id === task.id)!
+    expect(after.status).toBe('done')
+    expect(after.verification?.ok).toBe(true)
+    expect(h.requests[0]!.messages[0]!.content).toContain('<agent_status>')
+    expect(h.requests[0]!.messages[0]!.content).toContain('任务目标：原任务')
+  })
+
+  it('自动续轮的计划未收尾：核验失败并结算原任务 failed', async () => {
+    const h = make({ withTasks: true })
+    const task = h.tasks!.start('原任务')
+    h.tasks!.adoptPlan(task.id, [
+      {
+        n: 1,
+        title: '记三笔',
+        actionType: 'ledger.add',
+        argsText: '',
+        status: 'proposed',
+        error: null,
+      },
+    ])
+    await h.api.runTurn('动作结果回灌', [], [], 'auto', task.id)
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed', task.id))
+    const after = h.tasks!.tasks.value.find((x) => x.id === task.id)!
+    expect(after.status).toBe('failed')
+    expect(after.verification?.ok).toBe(false)
+    expect(h.run.notice.value).toContain('完成前核验未通过')
+  })
+
+  it('停止后的 done 不写核验、不误报“完成前核验未通过”', async () => {
+    const h = make({ withTasks: true, abortInRun: true })
+    const task = h.tasks!.start('被停止的任务')
+    h.tasks!.adoptPlan(task.id, [
+      {
+        n: 1,
+        title: '记三笔',
+        actionType: 'ledger.add',
+        argsText: '',
+        status: 'proposed',
+        error: null,
+      },
+    ])
+    await h.api.runTurn('做一半', [], [], 'auto', task.id)
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('cancelled', task.id))
+    const after = h.tasks!.tasks.value.find((x) => x.id === task.id)!
+    expect(after.status).toBe('cancelled')
+    expect(after.verification).toBeUndefined()
+    expect(h.run.notice.value ?? '').not.toContain('核验未通过')
   })
 })
