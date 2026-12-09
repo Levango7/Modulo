@@ -1094,14 +1094,21 @@ export function buildMessages(
   memory: readonly MemoryEntry[] = [],
   /** C12：本 provider 的历史字符预算；缺省 8000，越大保留的最近轮数越多（上限 200） */
   historyBudget: number = HISTORY_CHARS_BUDGET,
+  /**
+   * Harness 状态栏（2026-12-08）：由 `agentStatus.buildAgentStatus` 生成，**每轮重算**、
+   * 不进会话历史。放在 system 块而不是历史末尾：Modulo 的 `ai_chat` 报文把 messages
+   * 当完整历史，追加尾消息会污染 transcript；状态块本身已有标签隔离。
+   */
+  agentStatus: string | null = null,
 ): OutgoingMsg[] {
   // C12：共享纯函数边界自己再夹一次，别把“上限”留给调用方纪律（Infinity / 超大值兜底）
   const budget = historyCharsOf({ historyChars: historyBudget })
   const compacted = compactHistory(turns, budget, historyMaxFor(budget))
   const block = contextBlock(chips, excerptOf)
   // 能力说明（第十二笔「AI 动手」）：**每次都带** —— 模型得一直知道"可以动手"，
-  // 不然只有引用了卡片那几轮才想得起来摆卡。仍只有一条 system（块 / 记忆 / 摘要 / 说明拼在一起）。
-  const sys = [block, memoryBlock(memory), compacted.summary, actionPrompt()]
+  // 不然只有引用了卡片那几轮才想得起来摆卡。仍只有一条 system（块 / 记忆 / 摘要 / 说明 /
+  // 状态栏拼在一起）。
+  const sys = [block, memoryBlock(memory), compacted.summary, actionPrompt(), agentStatus]
     .filter((s): s is string => !!s)
     .join('\n\n')
   return [{ role: 'system', content: sys }, ...compacted.kept]

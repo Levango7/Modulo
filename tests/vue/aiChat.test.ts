@@ -610,6 +610,15 @@ describe('组装请求', () => {
     expect(noCtx[1]).toEqual({ role: 'user', content: '你好' })
   })
 
+  it('状态栏只进 system 块：历史消息逐字不变（不落 transcript、不加尾消息）', () => {
+    const status = '<agent_status>\n任务目标：记一笔\n</agent_status>'
+    const out = buildMessages([turn()], [], () => '', [], 8000, status)
+    expect(out[0].role).toBe('system')
+    expect(out[0].content).toContain(status)
+    expect(out[1]).toEqual({ role: 'user', content: '你好' })
+    expect(out).toHaveLength(2)
+  })
+
   it('引用块有预算：超了要明说被截断，不能静默变成"就这些"', () => {
     const block = contextBlock([choice()], () => 'x'.repeat(5000))!
     expect(block.length).toBeLessThanOrEqual(2000 + '（引用内容过长，已截断）'.length + 1)

@@ -14,6 +14,7 @@ import {
   newTask,
   normalizeTasks,
   parseTasksDoc,
+  recordVerification,
   removeTask,
   resumePrompt,
   runDuration,
@@ -235,6 +236,30 @@ describe('状态机：只认显式事件', () => {
     expect(out[0]!.conversationId).toBe('conv-9')
     expect(out[0]!.runs[0]!.conversationId).toBe('conv-9')
     expect(out[0]!.updatedAt).toBe(150)
+  })
+
+  it('recordVerification：只写核验结果，不改 status；读档往返保留', () => {
+    const out = recordVerification([T()], 't1', false, '本次 2 次工具调用全部失败或被拒绝', 210)
+    expect(out[0]!.status, '状态由 settleTask 定，核验不替它下结论').toBe('running')
+    expect(out[0]!.verification).toEqual({
+      ok: false,
+      reason: '本次 2 次工具调用全部失败或被拒绝',
+      at: 210,
+    })
+    const back = parseTasksDoc(serializeTasks(out))[0]!
+    expect(back.verification).toEqual(out[0]!.verification)
+  })
+
+  it('startRun：重新跑一次时清掉上一次核验（旧结论不能挂在新运行上）', () => {
+    const verified = recordVerification([T()], 't1', false, '计划未完成', 210)
+    const next = startRun(verified, 't1', 300)
+    expect(next[0]!.status).toBe('running')
+    expect(next[0]!.verification).toBeUndefined()
+  })
+
+  it('resumePrompt：核验未通过的理由进「继续任务」草稿（自动重试之前先让人决定）', () => {
+    const t = recordVerification([T()], 't1', false, '计划还有 1 步未完成', 210)[0]!
+    expect(resumePrompt(t)).toContain('上次核验未通过：计划还有 1 步未完成')
   })
 
   it('attachConversation：更早的 run 不动；最后一次已挂过会话也不改它', () => {

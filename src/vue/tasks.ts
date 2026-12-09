@@ -89,6 +89,17 @@ export interface TaskArtifact extends ArtifactMeta {
   at: number
 }
 
+/**
+ * 完成前核验的结果（Harness Verify，2026-12-08）。挂在 Task 上而不是 run 上：
+ * 任务页只需回答「这条任务最近一次核验过没有」；历史 run 的计划/工具仍在 `runs[]`。
+ */
+export interface TaskVerification {
+  ok: boolean
+  /** 失败时的人话理由；通过时为 null */
+  reason: string | null
+  at: number
+}
+
 const STEP_STATUSES: readonly TaskStepStatus[] = ['todo', 'doing', 'done']
 
 const STATUSES: readonly TaskStatus[] = ['running', 'done', 'failed', 'cancelled']
@@ -152,6 +163,8 @@ export interface Task {
   plan?: TaskStep[]
   /** C7：任务写入过的产物（只记标签；可选，旧档没有字段 = 空） */
   artifacts?: TaskArtifact[]
+  /** 2026-12-08：最近一次完成前核验（可选，旧档没有字段 = 未核验） */
+  verification?: TaskVerification
   /** 节点权威预留：v1 不写，只做往返保留 */
   owner?: string
   revision?: number
@@ -274,7 +287,13 @@ export function resumePrompt(task: Task): string {
   const tail = steps.length
     ? `；计划 ${steps.length - left.length}/${steps.length} 步已完成${nextTitle ? `，下一步：${nextTitle}` : ''}`
     : ''
-  const text = goal ? `继续完成这个任务：${goal}${tail}` : `继续完成这个任务${tail}`
+  const verify =
+    task.verification && !task.verification.ok && task.verification.reason
+      ? `；上次核验未通过：${resumeOneLine(task.verification.reason)}`
+      : ''
+  const text = goal
+    ? `继续完成这个任务：${goal}${tail}${verify}`
+    : `继续完成这个任务${tail}${verify}`
   const chars = Array.from(text)
   return chars.length <= TASK_RESUME_MAX ? chars.join('') : chars.slice(0, TASK_RESUME_MAX).join('')
 }
@@ -401,6 +420,18 @@ function cleanArtifacts(v: unknown): TaskArtifact[] | undefined {
   return out.length ? out : undefined
 }
 
+/** 读档：核验结果只认 `{ok, reason, at}` 形状；坏值整个丢掉（旧档没有字段 = 未核验）。 */
+function cleanVerification(v: unknown): TaskVerification | undefined {
+  if (!isRec(v) || typeof v.ok !== 'boolean') return undefined
+  const at = num(v.at)
+  if (at === null) return undefined
+  const reason =
+    typeof v.reason === 'string' && v.reason.trim()
+      ? clipArtifact(artifactOneLine(v.reason), TASK_ARTIFACT_LABEL_MAX)
+      : null
+  return { ok: v.ok, reason, at }
+}
+
 /** 读档 / 写盘共用的计划清洗：坏步丢弃、上限、状态只认三值（缺省待办） */
 function cleanPlan(v: unknown): TaskStep[] | undefined {
   if (!Array.isArray(v)) return undefined
@@ -492,6 +523,8 @@ function cleanTask(v: unknown): Task | null {
   if (plan) task.plan = plan
   const artifacts = cleanArtifacts(v.artifacts)
   if (artifacts) task.artifacts = artifacts
+  const verification = cleanVerification(v.verification)
+  if (verification) task.verification = verification
   // 节点权威预留字段：原样往返（只认对形状的），不认识就丢
   if (typeof v.owner === 'string' && v.owner) task.owner = v.owner
   if (typeof v.revision === 'number' && Number.isFinite(v.revision)) task.revision = v.revision
@@ -566,7 +599,7 @@ export function startRun(
         status: 'running' as const,
       },
     ].slice(-TASK_RUNS_MAX)
-    return { ...t, runs, status: 'running', updatedAt: at }
+    return { ...t, runs, status: 'running', verification: undefined, updatedAt: at }
   })
 }
 
@@ -603,6 +636,29 @@ export function settleTask(
     )
     return { ...t, status, runs, updatedAt: at }
   })
+}
+
+/**
+ * 记一次完成前核验（Harness Verify，2026-12-08）。
+ * 只更新任务上的 `verification`，**不改 status** —— 结算由 `settleTask` 单独决定，
+ * 这样「核验结果」与「任务终态」是两个可分别断言的事实。
+ */
+export function recordVerification(
+  tasks: readonly Task[],
+  id: string,
+  ok: boolean,
+  reason: string | null,
+  at: number,
+): Task[] {
+  return tasks.map((t) =>
+    t.id === id
+      ? {
+          ...t,
+          verification: { ok, reason: ok ? null : reason, at },
+          updatedAt: at,
+        }
+      : t,
+  )
 }
 
 /**

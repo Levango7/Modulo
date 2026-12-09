@@ -82,6 +82,12 @@ function drop(id: string): void {
   api?.remove(id)
 }
 
+/** Harness Verify：最近一次完成前核验的未通过理由（通过则不额外打扰） */
+function verifyText(t: Task): string {
+  if (!t.verification || t.verification.ok) return ''
+  return t.verification.reason ? `核验未通过：${t.verification.reason}` : '核验未通过'
+}
+
 /** C4：最近一次运行的工具轨迹摘要（只给次数 / 成功数 / 名字；参数与结果留在会话里） */
 function lastTools(t: Task): string {
   const run = t.runs[t.runs.length - 1]
@@ -237,6 +243,7 @@ async function resume(t: Task): Promise<void> {
           <span class="goal">{{ t.goal }}</span>
           <span class="meta">{{ STATUS_TEXT[t.status] }} · {{ when(t.updatedAt) }}</span>
         </div>
+        <p v-if="verifyText(t)" class="tp-verify" :data-task-verify="t.id">{{ verifyText(t) }}</p>
         <p v-if="lastTools(t)" class="tp-tools" :data-task-tools="t.id">{{ lastTools(t) }}</p>
         <div v-if="t.plan?.length" class="tp-plan" :data-task-plan="t.id">
           <span class="tp-plan-head">
@@ -474,6 +481,12 @@ async function resume(t: Task): Promise<void> {
   margin: 2px 0 0;
   font-size: 11px;
   color: var(--text-3);
+}
+.tp-verify {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--danger, #b54708);
 }
 .tp-plan {
   margin: 4px 0 0;

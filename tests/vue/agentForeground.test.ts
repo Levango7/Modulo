@@ -125,6 +125,7 @@ function makeTasks(): TasksHarness {
     start,
     attachRun,
     settle,
+    recordVerification: vi.fn(),
     findByConversation,
     reopen,
     recordTool: vi.fn(),

@@ -43,6 +43,8 @@ import type { AiSessionsApi } from './useAiSessions'
 import type { TasksApi } from './useTasks'
 import type { TaskQueueApi } from './useTaskQueue'
 import { MCP_TOOL_META, toolEntryOf } from './toolRegistry'
+import { buildAgentStatus } from './agentStatus'
+import { verifyTaskCompletion } from './taskVerify'
 import { toolElapsedMs, type ToolAsk } from './toolExec'
 import { historyCharsOf } from './historyPolicy'
 import type { TraceDecision } from './toolTrace'
@@ -235,7 +237,18 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
         // 先结行再解析：`settleToolSteps` 是整轮 spread，反过来会吃掉刚解出的动作行
         turns.value[idx] = { ...t, tools: settleToolSteps(t.tools) }
         if (t.status !== 'error') deps.attachActions(idx)
-        const failed = t.status === 'error' || ev.reason === 'error'
+        let failed = t.status === 'error' || ev.reason === 'error'
+        // Harness Verify：模型说完成只是「最终答复」；任务这条要按本次运行的
+        // 计划/工具证据核验。没通过就结算 failed 并把原因交给用户（可继续任务）。
+        if (!failed && turnTaskId && deps.tasks) {
+          const fresh = deps.tasks.tasks.value.find((x) => x.id === turnTaskId)
+          const verdict = verifyTaskCompletion(fresh)
+          if (fresh) deps.tasks.recordVerification(fresh.id, verdict.ok, verdict.reason)
+          if (!verdict.ok) {
+            failed = true
+            notice.value = `完成前核验未通过：${verdict.reason}`
+          }
+        }
         deps.settleCurrentTask(failed ? 'failed' : 'done')
         busy.value = false
         streamConv.value = null
@@ -251,12 +264,22 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
 
     try {
       const provider = providers.value.find((x) => x.id === providerId.value)
+      const statusTask =
+        deps.tasks?.tasks.value.find((x) => x.id === turnTaskId) ??
+        (turnTaskId ? undefined : turnTask)
+      const agentStatus = buildAgentStatus({
+        task: statusTask,
+        round,
+        maxRounds: MAX_TOOL_ROUNDS,
+        pendingApprovals: run.pendingApprovals(),
+      })
       const messages = buildMessages(
         turns.value,
         usedChips,
         excerptOf,
         memoryEntries.value,
         historyCharsOf(provider),
+        agentStatus,
       )
       const supportsTools = provider?.supportsTools ?? false
       if (supportsTools && !turnTools) {

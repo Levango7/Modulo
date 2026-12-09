@@ -17,6 +17,7 @@ import {
   normalizeTasks,
   parseTasksDoc,
   appendTaskArtifact,
+  recordVerification,
   removeTask,
   serializeTasks,
   setTaskPlan,
@@ -41,6 +42,8 @@ export interface TasksApi {
   attachRun(id: string, conversationId: string): void
   /** 结算（只在 running 上生效；重复结算幂等） */
   settle(id: string, status: TaskEndStatus): void
+  /** 2026-12-08：记一次完成前核验；只写 verification，不改 status */
+  recordVerification(id: string, ok: boolean, reason: string | null): void
   /** 按会话 id 反查任务（「这条会话属于哪条任务」） */
   findByConversation(conversationId: string): Task | undefined
   /** 同一会话的后续消息：追加一次运行、状态回 running（C3.1，reviewer I-3）；C9 可传 null 覆盖死会话 */
@@ -115,6 +118,9 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     settle(id, status) {
       commit(settleTask(tasks.value, id, status, stamp()))
+    },
+    recordVerification(id, ok, reason) {
+      commit(recordVerification(tasks.value, id, ok, reason, stamp()))
     },
     reopen(id, conversationId) {
       commit(startRun(tasks.value, id, stamp(), conversationId))
