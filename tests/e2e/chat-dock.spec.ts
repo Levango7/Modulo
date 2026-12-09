@@ -2515,6 +2515,53 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
   }, 90_000)
 
   /**
+   * Harness 核验的 UI 回路：核验未通过的理由要在任务页可见，点「继续任务」时随草稿
+   * 带回输入框；点继续本身不发送、不改状态。
+   */
+  it('Harness 核验：任务页显示未通过理由，继续任务把它带回草稿', async () => {
+    const errs: string[] = []
+    const page = await open({}, errs)
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'modulo.__stubdoc.modulo.tasks.v1',
+        JSON.stringify({
+          schemaVersion: 1,
+          tasks: [
+            {
+              id: 't-verify',
+              goal: '整理旅行清单',
+              createdAt: 1,
+              updatedAt: 2,
+              status: 'failed',
+              conversationId: null,
+              runs: [{ conversationId: null, startedAt: 1, endedAt: 2, status: 'failed' }],
+              plan: [
+                { id: 's1', title: '收集景点', status: 'done' },
+                { id: 's2', title: '排日程', status: 'todo' },
+              ],
+              verification: { ok: false, reason: '计划还有 1 步未完成', at: 2 },
+            },
+          ],
+        }),
+      )
+    })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-verify="t-verify"]', { timeout: 15000 })
+    expect(await text(page, '[data-task-verify="t-verify"]')).toContain('计划还有 1 步未完成')
+    await click(page, '[data-task-resume="t-verify"]')
+    await page.waitForSelector('[data-chat-input]', { timeout: 15000 })
+    const draft = await page.evaluate(
+      () => (document.querySelector('[data-chat-input]') as HTMLTextAreaElement).value,
+    )
+    expect(draft).toContain('上次核验未通过：计划还有 1 步未完成')
+    // 点继续不发送、不改状态
+    expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(0)
+    expect((await taskLedger(page))[0]!.status).toBe('failed')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
+
+  /**
    * C9 的正常形态：已停止任务**有会话 id** —— 点「继续」应当打开那次会话（气泡恢复），
    * 草稿仍在，任务仍是已停止（没点发送就不 reopen）。
    */

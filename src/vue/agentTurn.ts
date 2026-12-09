@@ -43,6 +43,8 @@ import type { AiSessionsApi } from './useAiSessions'
 import type { TasksApi } from './useTasks'
 import type { TaskQueueApi } from './useTaskQueue'
 import { MCP_TOOL_META, toolEntryOf } from './toolRegistry'
+import { buildAgentStatus } from './agentStatus'
+import { verifyTaskCompletion } from './taskVerify'
 import { toolElapsedMs, type ToolAsk } from './toolExec'
 import { historyCharsOf } from './historyPolicy'
 import type { TraceDecision } from './toolTrace'
@@ -82,7 +84,7 @@ export interface AgentTurnDeps {
   /** 本轮 task id 的现读值（由 `beginTask` 立、`settleCurrentTask` 清） */
   currentTaskId(): string | null
   beginTask(goal: string): void
-  settleCurrentTask(status: 'done' | 'failed' | 'cancelled'): void
+  settleCurrentTask(status: 'done' | 'failed' | 'cancelled', taskId?: string | null): void
   attachTaskConversation(turnTaskId: string | null, convId: string): void
   /**
    * B2b：当前 token 的这一轮实际落在哪个会话。只在 token 仍有效时回调；
@@ -113,6 +115,8 @@ export interface AgentTurnApi {
     usedChips: CardChoice[],
     usedFiles: MountedFile[],
     origin?: 'user' | 'auto',
+    /** 自动续轮「照做」时带上原任务的 id；没有 currentTaskId 也要能归属/核验 */
+    taskId?: string | null,
   ): Promise<void>
 }
 
@@ -151,17 +155,29 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     deps.endTurnTools()
   }
 
+  /** 用户轮由 currentTaskId 结算（旧调用形状不变）；自动续轮才显式带原任务 id。 */
+  function settleIdArg(taskId: string | null): string | undefined {
+    return deps.currentTaskId() ? undefined : (taskId ?? undefined)
+  }
+
+  function settleTask(status: 'done' | 'failed' | 'cancelled', taskId: string | null): void {
+    const id = settleIdArg(taskId)
+    if (id) deps.settleCurrentTask(status, id)
+    else deps.settleCurrentTask(status)
+  }
+
   async function runTurn(
     text: string,
     usedChips: CardChoice[],
     usedFiles: MountedFile[],
     origin: 'user' | 'auto' = 'user',
+    taskId: string | null = null,
   ): Promise<void> {
     if (!text || busy.value) return
     // 用户又发了话：上一轮的「停止」不再作数（F4c-1 的工具循环读这个标志）
     run.clearAbort()
     endTurnTools()
-    await streamTurn(text, usedChips, usedFiles, 1, origin)
+    await streamTurn(text, usedChips, usedFiles, 1, origin, taskId)
   }
 
   /**
@@ -177,12 +193,13 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     usedFiles: MountedFile[],
     round: number,
     origin: 'user' | 'auto' = 'user',
+    pinnedTaskId: string | null = null,
   ): Promise<void> {
     if (deps.missingProvider()) return
     // C3：只有用户真正发话的第一轮才建 / 复用任务（续跑与自动续轮的 text 是机器拼的）
     if (round === 1 && origin === 'user') deps.beginTask(text)
     /** 本轮的 task id：`done` 可能先于 `ai_chat` 响应，那时全局 id 已被结算清空 */
-    const turnTaskId = deps.currentTaskId()
+    const turnTaskId = deps.currentTaskId() ?? pinnedTaskId
     /**
      * F-16：这一轮运行坐标。自动续轮没有 `currentTaskId`（结算后清空），但仍属于同一任务
      * 的那次运行 —— 用会话反查任务，把 `startedAt` 固化在 turn 上。
@@ -228,22 +245,43 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
           deps.attachActions(idx)
           streamConv.value = null
           stoppable.value = true
-          void runToolPhase(idx, usedChips, round, token, turnTaskId)
+          void runToolPhase(idx, usedChips, round, token, turnTaskId, pinnedTaskId)
           deps.scrollDown()
           continue
         }
         // 先结行再解析：`settleToolSteps` 是整轮 spread，反过来会吃掉刚解出的动作行
         turns.value[idx] = { ...t, tools: settleToolSteps(t.tools) }
         if (t.status !== 'error') deps.attachActions(idx)
-        const failed = t.status === 'error' || ev.reason === 'error'
-        deps.settleCurrentTask(failed ? 'failed' : 'done')
+        const aborted = run.aborted
+        let failed = t.status === 'error' || ev.reason === 'error'
+        // Harness Verify：模型说完成只是「最终答复」；任务这条要按本次运行的
+        // 计划/工具证据核验。没通过就结算 failed 并把原因交给用户（可继续任务）。
+        //
+        // 用户已按停止 / 任务已被别处结算（cancelled）时**不核验**：那不是“模型假完成”，
+        // 也不该给已停止的任务写一条 verification=false。
+        if (aborted) {
+          settleTask('cancelled', turnTaskId)
+        } else if (!failed && turnTaskId && deps.tasks) {
+          const fresh = deps.tasks.tasks.value.find((x) => x.id === turnTaskId)
+          if (fresh && fresh.status === 'running') {
+            const verdict = verifyTaskCompletion(fresh)
+            deps.tasks.recordVerification(fresh.id, verdict.ok, verdict.reason)
+            if (!verdict.ok) {
+              failed = true
+              notice.value = `完成前核验未通过：${verdict.reason}`
+            }
+          }
+        }
+        settleTask(failed ? 'failed' : 'done', turnTaskId)
         busy.value = false
         streamConv.value = null
         stoppable.value = false
         endTurnTools()
         void sessions.refresh()
         // 只有正常结束才自动跑下一条；真实失败暂停；用户停止已由 stop() 暂停
-        if (failed && !run.aborted) taskQueue?.pause()
+        if (aborted) {
+          // stop() 已经 pause；这里不再 dispatch，避免停止后又开下一条
+        } else if (failed) taskQueue?.pause()
         else void deps.dispatchQueuedTask()
       }
       deps.scrollDown()
@@ -251,12 +289,22 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
 
     try {
       const provider = providers.value.find((x) => x.id === providerId.value)
+      const statusTask =
+        deps.tasks?.tasks.value.find((x) => x.id === turnTaskId) ??
+        (turnTaskId ? undefined : turnTask)
+      const agentStatus = buildAgentStatus({
+        task: statusTask,
+        round,
+        maxRounds: MAX_TOOL_ROUNDS,
+        pendingApprovals: run.pendingApprovals(),
+      })
       const messages = buildMessages(
         turns.value,
         usedChips,
         excerptOf,
         memoryEntries.value,
         historyCharsOf(provider),
+        agentStatus,
       )
       const supportsTools = provider?.supportsTools ?? false
       if (supportsTools && !turnTools) {
@@ -293,7 +341,7 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     } catch (err) {
       if (!run.isCurrent(token)) return
       turns.value[idx] = { ...turns.value[idx], status: 'error', error: String(err) }
-      deps.settleCurrentTask('failed')
+      settleTask('failed', turnTaskId)
       busy.value = false
       streamConv.value = null
       stoppable.value = false
@@ -314,6 +362,7 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     round: number,
     token: number,
     turnTaskId: string | null,
+    pinnedTaskId: string | null,
   ): Promise<void> {
     const steps = (turns.value[idx]?.tools?.steps ?? []).filter((s) => s.step === 'running')
     const results: ToolResult[] = []
@@ -411,25 +460,36 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     // 被新对话顶掉：那一轮已经收过尾，这里什么都不许动
     if (!run.isCurrent(token)) return
     if (run.aborted) {
-      finishToolPhase(idx)
+      finishToolPhase(idx, null, turnTaskId)
       return
     }
     if (!results.length) {
       // `done{tool}` 却一条可跑的都没有 ⇒ 工具行已由 ToolEnd 标失败；别空转，任务记失败
-      finishToolPhase(idx, 'failed')
+      finishToolPhase(idx, 'failed', turnTaskId)
       return
     }
     if (round >= MAX_TOOL_ROUNDS) {
       notice.value = `工具已经连续用了 ${round} 轮，到上限了（最多 ${MAX_TOOL_ROUNDS} 轮）—— 先停在这儿，做过的都留着了`
-      finishToolPhase(idx, 'failed')
+      finishToolPhase(idx, 'failed', turnTaskId)
       return
     }
-    await streamTurn(toolResultText(results.map(toolResultLine)), usedChips, [], round + 1)
+    await streamTurn(
+      toolResultText(results.map(toolResultLine)),
+      usedChips,
+      [],
+      round + 1,
+      'user',
+      pinnedTaskId ?? turnTaskId,
+    )
   }
 
   /** 工具阶段收尾（三条「不再续跑」的路共用）：结行、清 busy、刷历史、暂停队列 */
-  function finishToolPhase(idx: number, status: 'failed' | null = null): void {
-    if (status) deps.settleCurrentTask(status)
+  function finishToolPhase(
+    idx: number,
+    status: 'failed' | null = null,
+    taskId: string | null = null,
+  ): void {
+    if (status) settleTask(status as 'done'|'failed'|'cancelled', taskId)
     turns.value[idx] = { ...turns.value[idx], tools: settleToolSteps(turns.value[idx].tools) }
     busy.value = false
     streamConv.value = null

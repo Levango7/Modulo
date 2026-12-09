@@ -73,7 +73,14 @@ export interface AgentForegroundApi {
   attachDock(): void
   /** 启停用户轮 / 当前任务 */
   send(text: string, chips: CardChoice[], files: MountedFile[]): Promise<ForegroundSendResult>
-  runTurn(text: string, chips: CardChoice[], files: MountedFile[], origin?: 'user' | 'auto'): Promise<void>
+  runTurn(
+    text: string,
+    chips: CardChoice[],
+    files: MountedFile[],
+    origin?: 'user' | 'auto',
+    /** 自动续轮接回原任务：优先于 currentTaskId（后者在上一轮 done 后已清空） */
+    taskId?: string | null,
+  ): Promise<void>
   stop(): Promise<void>
   reset(): void
   /** 新对话（含队列暂停与 session.startNew） */
@@ -168,10 +175,13 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     deps.tasks.attachRun(turnTaskId, convId)
   }
 
-  function settleCurrentTask(status: 'done' | 'failed' | 'cancelled'): void {
-    if (!deps.tasks || !currentTaskId) return
-    deps.tasks.settle(currentTaskId, status)
-    currentTaskId = null
+  function settleCurrentTask(
+    status: 'done' | 'failed' | 'cancelled',
+    taskId: string | null = currentTaskId,
+  ): void {
+    if (!deps.tasks || !taskId) return
+    deps.tasks.settle(taskId, status)
+    if (taskId === currentTaskId) currentTaskId = null
   }
   function attachActions(idx: number): void {
     const t = turns.value[idx]
@@ -303,8 +313,12 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     chips: CardChoice[],
     files: MountedFile[],
     origin: 'user' | 'auto' = 'user',
+    taskId: string | null = null,
   ): Promise<void> {
     if (!text || busy.value) return
+    // 自动续轮接回原任务：把它设为 currentTaskId，stop()/reset() 才能立即结算它，
+    // 而不是等流自己发 done（挂死时任务会永远停在 running）。
+    if (taskId) currentTaskId = taskId
     // 本轮开始时的会话（新会话为 null，等 ai_chat 返回后由 attach 补）
     runConversationId = deps.sessions.activeId.value
     const turn = createAgentTurn({
@@ -341,7 +355,7 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
       dispatchQueuedTask,
       missingProvider,
     })
-    await turn.runTurn(text, chips, files, origin)
+    await turn.runTurn(text, chips, files, origin, taskId)
   }
 
   async function send(text: string, chips: CardChoice[], files: MountedFile[]): Promise<ForegroundSendResult> {

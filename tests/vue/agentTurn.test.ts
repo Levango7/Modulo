@@ -14,6 +14,8 @@ import type { AiEvent } from '../../src/vue/aiChat'
 import type { AiProvider } from '../../src/vue/aiSettings'
 import type { ToolResult } from '../../src/vue/aiChat'
 import type { ToolSpecLite } from '../../src/vue/aiActions'
+import { createTasks } from '../../src/vue/useTasks'
+import { memoryStorage } from '../../src/vue/store'
 
 const provider = (supportsTools = false, historyChars?: number): AiProvider => ({
   id: 'p1',
@@ -41,6 +43,7 @@ interface Harness {
   beginTask: ReturnType<typeof vi.fn>
   settle: ReturnType<typeof vi.fn>
   dispatch: ReturnType<typeof vi.fn>
+  tasks: ReturnType<typeof createTasks> | null
 }
 
 function make(
@@ -49,13 +52,19 @@ function make(
     historyChars?: number
     script?: (call: number) => AiEvent[]
     late?: boolean
+    /** 流内模拟用户按停止（done 仍会到达）：核验必须跳过 */
+    abortInRun?: boolean
     runStep?: (id: string) => ToolResult
+    /** Harness 状态栏 / 完成核验用真实任务账本；默认 null 保持旧用例形状 */
+    withTasks?: boolean
+    onBeginTask?: (tasks: ReturnType<typeof createTasks>, id: string) => void
   } = {},
 ): Harness {
   const run = createAgentRunControl()
   const turns = ref<Turn[]>([])
   const calls: AiEvent[][] = []
   const requests: AgentStreamRequest[] = []
+  const tasks = over.withTasks ? createTasks(memoryStorage(), () => 1000) : null
   let taskId: string | null = null
   const runStep = vi.fn(
     async (s: { id: string; name: string }, _ask: unknown) =>
@@ -68,11 +77,19 @@ function make(
         truncated: false,
       },
   )
-  const beginTask = vi.fn((_goal: string) => {
-    taskId = 't1'
+  const beginTask = vi.fn((goal: string) => {
+    if (tasks) {
+      const t = tasks.start(goal)
+      taskId = t.id
+      over.onBeginTask?.(tasks, t.id)
+    } else {
+      taskId = 't1'
+    }
   })
-  const settle = vi.fn((_status: 'done' | 'failed' | 'cancelled') => {
-    taskId = null
+  const settle = vi.fn((status: 'done' | 'failed' | 'cancelled', id?: string | null) => {
+    const target = id ?? taskId
+    if (tasks && target) tasks.settle(target, status)
+    if (target === taskId) taskId = null
   })
   const dispatch = vi.fn()
 
@@ -84,7 +101,10 @@ function make(
       const events = over.script?.(n) ?? [{ t: 'text', delta: 'hi' }, { t: 'done', reason: 'stop' }]
       // 迟到 resolve：先把 token 作废，再交付帧（帧会被 transport 过滤，这里模拟空批）
       if (over.late) control.bump()
-      else emit(events)
+      else {
+        if (over.abortInRun) control.abort()
+        emit(events)
+      }
       return { conversationId: 'c1', streamEnded: true }
     },
   }
@@ -103,7 +123,7 @@ function make(
     memoryEntries: ref([]),
     excerptOf: () => '',
     sessions: { activeId: ref<string | null>(null), refresh: vi.fn() },
-    tasks: null,
+    tasks,
     taskQueue: null,
     agentStream,
     currentTaskId: () => taskId,
@@ -131,6 +151,7 @@ function make(
     beginTask,
     settle,
     dispatch,
+    tasks,
   }
 }
 
@@ -208,5 +229,128 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(h.turns.value.at(-1)?.status).toBe('streaming')
     expect(h.turns.value.at(-1)?.content).toBe('')
     expect(h.run.busy.value).toBe(true)
+  })
+
+  it('Harness 状态栏：有计划时进本次请求的 system 块，历史消息不变', async () => {
+    const h = make({
+      withTasks: true,
+      onBeginTask: (tasks, id) =>
+        tasks.adoptPlan(id, [
+          {
+            n: 1,
+            title: '打开账本',
+            actionType: 'ledger.add',
+            argsText: '',
+            status: 'done',
+            error: null,
+          },
+        ]),
+    })
+    await h.api.runTurn('把开销记上', [], [])
+    expect(h.requests).toHaveLength(1)
+    const sys = h.requests[0]!.messages[0]!
+    expect(sys.role).toBe('system')
+    expect(sys.content).toContain('<agent_status>')
+    expect(sys.content).toContain('任务目标：把开销记上')
+    expect(sys.content).toContain('本批计划：1/1 步已收尾')
+    // 状态只进 system；用户那条消息逐字不变
+    expect(h.requests[0]!.messages.at(-1)).toEqual({ role: 'user', content: '把开销记上' })
+  })
+
+  it('Harness 核验：本次计划未收尾 ⇒ 任务结算 failed，理由落账本并进 notice', async () => {
+    const h = make({
+      withTasks: true,
+      onBeginTask: (tasks, id) =>
+        tasks.adoptPlan(id, [
+          {
+            n: 1,
+            title: '记三笔',
+            actionType: 'ledger.add',
+            argsText: '',
+            status: 'proposed',
+            error: null,
+          },
+        ]),
+    })
+    await h.api.runTurn('把开销记上', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed'))
+    const task = h.tasks!.tasks.value[0]!
+    expect(task.status).toBe('failed')
+    expect(task.verification?.ok).toBe(false)
+    expect(task.verification?.reason).toContain('1 步未完成')
+    expect(h.run.notice.value).toContain('完成前核验未通过')
+  })
+
+  it('Harness 核验：纯聊天没有可核对状态 ⇒ 照常 done，并记一条通过', async () => {
+    const h = make({ withTasks: true })
+    await h.api.runTurn('随便聊聊', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    const task = h.tasks!.tasks.value[0]!
+    expect(task.status).toBe('done')
+    expect(task.verification?.ok).toBe(true)
+  })
+
+  it('自动续轮带 taskId：状态栏/核验/结算都落回原任务，不再被清空的 streamConv 吞掉', async () => {
+    const h = make({ withTasks: true })
+    const task = h.tasks!.start('原任务')
+    h.tasks!.adoptPlan(task.id, [
+      {
+        n: 1,
+        title: '打开账本',
+        actionType: 'ledger.add',
+        argsText: '',
+        status: 'done',
+        error: null,
+      },
+    ])
+    await h.api.runTurn('动作结果回灌', [], [], 'auto', task.id)
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done', task.id))
+    const after = h.tasks!.tasks.value.find((x) => x.id === task.id)!
+    expect(after.status).toBe('done')
+    expect(after.verification?.ok).toBe(true)
+    expect(h.requests[0]!.messages[0]!.content).toContain('<agent_status>')
+    expect(h.requests[0]!.messages[0]!.content).toContain('任务目标：原任务')
+  })
+
+  it('自动续轮的计划未收尾：核验失败并结算原任务 failed', async () => {
+    const h = make({ withTasks: true })
+    const task = h.tasks!.start('原任务')
+    h.tasks!.adoptPlan(task.id, [
+      {
+        n: 1,
+        title: '记三笔',
+        actionType: 'ledger.add',
+        argsText: '',
+        status: 'proposed',
+        error: null,
+      },
+    ])
+    await h.api.runTurn('动作结果回灌', [], [], 'auto', task.id)
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed', task.id))
+    const after = h.tasks!.tasks.value.find((x) => x.id === task.id)!
+    expect(after.status).toBe('failed')
+    expect(after.verification?.ok).toBe(false)
+    expect(h.run.notice.value).toContain('完成前核验未通过')
+  })
+
+  it('停止后的 done 不写核验、不误报“完成前核验未通过”', async () => {
+    const h = make({ withTasks: true, abortInRun: true })
+    const task = h.tasks!.start('被停止的任务')
+    h.tasks!.adoptPlan(task.id, [
+      {
+        n: 1,
+        title: '记三笔',
+        actionType: 'ledger.add',
+        argsText: '',
+        status: 'proposed',
+        error: null,
+      },
+    ])
+    await h.api.runTurn('做一半', [], [], 'auto', task.id)
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('cancelled', task.id))
+    const after = h.tasks!.tasks.value.find((x) => x.id === task.id)!
+    expect(after.status).toBe('cancelled')
+    expect(after.verification).toBeUndefined()
+    expect(h.run.notice.value ?? '').not.toContain('核验未通过')
   })
 })

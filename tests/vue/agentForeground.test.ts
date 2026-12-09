@@ -125,6 +125,7 @@ function makeTasks(): TasksHarness {
     start,
     attachRun,
     settle,
+    recordVerification: vi.fn(),
     findByConversation,
     reopen,
     recordTool: vi.fn(),
@@ -925,6 +926,14 @@ describe('B2b agentForeground：卸载边界', () => {
     h.fg.streamConv.value = 'c9'
     await h.fg.stop()
     expect(h.fg.notice.value).toContain('IPC 断了')
+  })
+
+  it('自动续轮带 task id：runTurn 接管 currentTaskId，done 结算原任务（不依赖 streamConv）', async () => {
+    const h = make()
+    const t = (h.tasks.start as unknown as (goal: string) => Task)('原任务')
+    await h.fg.runTurn('动作结果回灌', [], [], 'auto', t.id)
+    expect(h.tasks.settle).toHaveBeenCalledWith(t.id, 'done')
+    expect(h.tasks.list.value?.find((x) => x.id === t.id)?.status).toBe('done')
   })
 
   it('新对话：清运行态并走 startNew（队列暂停一次以上不算错）', async () => {
