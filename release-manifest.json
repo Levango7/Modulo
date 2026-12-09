@@ -1,6 +1,16 @@
 {
-  "updatedAt": "2026-11-24T07:59:12.340Z",
+  "updatedAt": "2026-12-09T02:51:41.095Z",
   "releases": {
+    "v0.8.16": {
+      "commit": "c2f3091ea6f6d91432a2fcd963adb1aabb99c0ab",
+      "immutable": true,
+      "draft": false,
+      "assets": {
+        "latest.json": "sha256:b4fc785b9cd5e906e195d209af94997432b65807bbfca6d38f61a7fe8e7d799c",
+        "Modulo_0.8.16_x64-setup.exe": "sha256:a4087983d0732324f9455f8ee1296b319891cc412b242bc61cf175b1fb24227b",
+        "Modulo_0.8.16_x64-setup.exe.sig": "sha256:726b11fb3ca603541cb2e713ec2b11ccabef7ef977285e058f7421c0e513bf58"
+      }
+    },
     "v0.8.15": {
       "commit": "b2e895abcb96880547e0f1275c6f55de62655879",
       "immutable": true,
