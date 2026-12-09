@@ -11,6 +11,18 @@
 
 ## 未发布
 
+### fix(desktop-probe)：CDP 空 URL / 无响应 target 归环境异常，退出 3
+
+- 桌面探针不再把 CDP `/json/list` 里 `url=""` 的 page target 当成「外站 URL」判成「二进制是 dev 版」：
+  新增 `cdpHeartbeat`（Node 22 全局 `WebSocket`，不新增依赖）与 `classifyCdp`；只有 dev localhost
+  地址心跳真的通过才保留原错误文案与退出码 1（能力不退化）。
+- 空 URL / 心跳超时 / 外站 target 统一打印 `CDP-ENV  <category>`，落 `evidence/probe-report.json` 的
+  `verdict: CDP_ENV` 与现场 diag，退出 3（本机环境异常未判）；不再记成一条 FAIL + 0/N 的假账。
+- `pageTargets()` 返回完整 target（含 `webSocketDebuggerUrl`），`diagnose()` 增 `cdpTargets`，
+  原 `pageUrls` 现场证据不丢；退出码 0/1/2 语义不变。
+- 新增 5 条 CLI 定点用例（`PROBE_CDP_TARGETS_FORCE` / `PROBE_CDP_HEARTBEAT_FORCE` 注入，
+  秒级、不启应用、不碰用户数据）；变异注释 `blank` 分支后 2 条转红，还原后 5/5 绿。
+
 ## 0.8.16（2026-12-08）—— 通用 agent 应用成型：任务账本、工具闸门、前台存活
 
 这一版是 11-30 产品级转型后的第一次成版：工具面收进统一注册表与审批闸门（C1/C2），

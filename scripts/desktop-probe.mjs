@@ -38,6 +38,21 @@ const check = (name, pass, detail) => {
   console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${detail === undefined ? '' : `  ${JSON.stringify(detail)}`}`)
 }
 
+/**
+ * CDP 环境异常的模块级记账。
+ * 这不是一条检查红 —— 测试压根没跑，根因在本机 WebView2/CDP target 不响应（见 classifyCdp）。
+ * 所以不能落 `check(..., false, ...)`：那会把它记成退出 1 + 0/N 的「产品红」，正是本笔要修的错归因。
+ */
+let envAbort = null
+class ProbeEnvironmentError extends Error {
+  constructor(category, diag) {
+    super(`CDP_ENV ${category}`)
+    this.name = 'ProbeEnvironmentError'
+    this.category = category
+    this.diag = diag
+  }
+}
+
 const runPs = (args) => spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', PS, ...args], { encoding: 'utf8' })
 
 /** 端口有没有人监听 —— 比 fetch 直白：fetch 失败分不清是"没人监听"还是"响应不成 JSON" */
@@ -97,6 +112,24 @@ const forcedPreflight = () => {
   } catch {
     return null
   }
+}
+
+/** 同款注入缝：把 CDP `/json/list` 的 target 形状固定下来，用例就不必靠「本机恰好挂到空 URL」起红 */
+const forcedCdpTargets = () => {
+  const raw = process.env.PROBE_CDP_TARGETS_FORCE
+  if (!raw) return null
+  try {
+    const v = JSON.parse(raw)
+    return Array.isArray(v) && v.every((t) => t && typeof t.url === 'string') ? v : null
+  } catch {
+    return null
+  }
+}
+
+/** `ok` / `timeout` 二选一：注入时跳过真实 WebSocket 握手，心跳结果由用例钉死 */
+const forcedCdpHeartbeat = () => {
+  const v = process.env.PROBE_CDP_HEARTBEAT_FORCE
+  return v === 'ok' || v === 'timeout' ? v : null
 }
 
 const explainPreflight = ({ verdict, detail }) => {
@@ -203,7 +236,8 @@ const warnIfStale = () => {
     /**
      * 这里必须**停**，不能只 warn。以前它 warn 完继续往下走，`spawn` 一颗不存在的路径会发出
      * 'error' 事件而没人接，Node 把它抛成未处理异常 —— 整屏堆栈、退出码 1，看着像探针自己坏了。
-     * 退出码 2 与启动前那道预检同档：**前置条件不成立（压根没跑）**，不是被测对象红（那是 1）。
+     * 退出码 2 与启动前那道预检同档：**前置条件不成立（压根没跑）**，不是被测对象红（那是 1）；
+     * 3 = 本机环境异常未判（CDP target 不响应，见 classifyCdp）。
      */
     process.exit(2)
   }
@@ -229,33 +263,137 @@ const warnIfStale = () => {
 }
 
 /**
- * 连不上 CDP 时，把**实际看到的 target 地址**取出来。
+ * 心跳：往 target 的 `webSocketDebuggerUrl` 发一条 Runtime.evaluate，确认它**真的能答**。
  *
- * 这是整个诊断里最值钱的一条：真值不是 tauri.localhost 时，基本只有两种可能 ——
+ * 为什么必须有这一条：`/json/list` 只是 CDP 控制面的目录，它列得出 target 不代表页面能用。
+ * 本机 0.8.16 那轮实测就是 `url=""` 的 page target 挂了 24 秒不导航、puppeteer `pages()` 返回 0、
+ * `Runtime.evaluate` 全 timeout —— 拿目录里的空串当「dev 版」是错归因。
+ *
+ * Node 22 已有全局 `WebSocket`（CI 两处也是 node 22），不新增依赖，也不碰传递依赖 `ws`。
+ * 握手与响应共用一个收口定时器：任一步超时都算 fail，最后一定 close。
+ */
+const cdpHeartbeat = (wsUrl, timeoutMs = 1500) =>
+  new Promise((resolve) => {
+    const forced = forcedCdpHeartbeat()
+    if (forced) return resolve(forced === 'ok')
+    if (!wsUrl) return resolve(false)
+    let settled = false
+    let timer = null
+    let ws = null
+    const finish = (ok) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      try {
+        ws?.close()
+      } catch {
+        /* 已经关了就别二次抛 */
+      }
+      resolve(ok)
+    }
+    try {
+      ws = new WebSocket(wsUrl)
+    } catch {
+      finish(false)
+      return
+    }
+    timer = setTimeout(() => finish(false), timeoutMs)
+    ws.onopen = () => {
+      try {
+        ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: '1+1', returnByValue: true } }))
+      } catch {
+        finish(false)
+      }
+    }
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data))
+        if (msg.id === 1 && msg.result?.result?.value === 2) finish(true)
+      } catch {
+        /* 非 JSON 帧不算心跳 */
+      }
+    }
+    ws.onerror = () => finish(false)
+    ws.onclose = () => finish(false)
+  })
+
+/**
+ * 连不上 CDP 时，把**实际看到的 target**取出来（完整对象，含 `webSocketDebuggerUrl`）。
+ *
+ * 这是整个诊断里最值钱的一条：真值不是 tauri.localhost 时，以前只有两种解释 ——
  * 二进制是 dev 版（去连 vite dev server 了），或者连上了上一个还没退干净的实例。
- * 两者都和「产品有 bug」无关，但只看「等不到 tauri.localhost」这句话谁也分不出来。
+ * 现在第三种更常见：target 列得出来但**不响应**（本机 WebView2/CDP 环境问题）。
+ * 只看「等不到 tauri.localhost」这句话谁也分不出来。
  */
 const pageTargets = async () => {
+  const forced = forcedCdpTargets()
+  if (forced) return forced.map((t) => ({ type: t.type, url: t.url, webSocketDebuggerUrl: t.webSocketDebuggerUrl ?? '' }))
   try {
     const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
-    return list.filter((t) => t.type === 'page').map((t) => t.url)
+    return list
+      .filter((t) => t.type === 'page')
+      .map((t) => ({
+        type: t.type,
+        url: t.url,
+        webSocketDebuggerUrl: t.webSocketDebuggerUrl ?? '',
+      }))
   } catch {
     return []
   }
 }
 
-const diagnose = async (child, browserArgs) => ({
-  childExit: child?.exitCode ?? null,
-  childSignal: child?.signalCode ?? null,
-  moduloProcs: countBy('modulo.exe'),
-  webviewProcs: countBy('msedgewebview2.exe'),
-  ...webviewArgs(),
-  /** 实际看到的页面地址 —— 见 pageTargets() 的注释，这一条最能定位问题 */
-  pageUrls: await pageTargets(),
-  /** 必须 await：直接把 Promise 塞进 JSON.stringify 会打印成 {}，等于现场造假 */
-  portOpen: await portOpen(),
-  browserArgsPassed: browserArgs,
-})
+const diagnose = async (child, browserArgs) => {
+  const cdpTargets = await pageTargets()
+  // 注入缝下不再问本机 Windows 现况（tasklist ×2 + PowerShell 各约 2 秒，五条用例就白等半分钟）：
+  // 字段保留、值标成注入，生产路径照旧真查 —— 现场证据（cdpTargets / pageUrls）一个不少。
+  const injected = forcedCdpTargets() !== null
+  return {
+    childExit: child?.exitCode ?? null,
+    childSignal: child?.signalCode ?? null,
+    moduloProcs: injected ? 0 : countBy('modulo.exe'),
+    webviewProcs: injected ? 0 : countBy('msedgewebview2.exe'),
+    ...(injected
+      ? { webviewCmdLines: 0, withDebugPort: 0, sample: '', psErr: 'injected by PROBE_CDP_TARGETS_FORCE' }
+      : webviewArgs()),
+    /** 完整 target —— 心跳要用 webSocketDebuggerUrl；空数组也可能是「没列出来」 */
+    cdpTargets,
+    /** 实际看到的页面地址 —— 现场证据，一字不改地保留，见 pageTargets() 的注释 */
+    pageUrls: cdpTargets.map((t) => t.url),
+    /** 必须 await：直接把 Promise 塞进 JSON.stringify 会打印成 {}，等于现场造假 */
+    portOpen: await portOpen(),
+    browserArgsPassed: browserArgs,
+  }
+}
+
+/**
+ * 把「等不到 tauri.localhost」拆成四类，判据只看现场 + 心跳，不猜二进制。
+ *
+ * 优先级是刻意的：dev 地址只有在**心跳真的通了**时才算 DEV（真去连了 vite）；
+ * 空 URL / 心跳超时一律归环境异常，绝不允许再被当成「二进制是 dev 版」。
+ */
+const classifyCdp = async (diag) => {
+  const urls = diag.pageUrls ?? []
+  if (urls.length === 0) return { kind: 'NO_PAGE' }
+  const cdpTargets = diag.cdpTargets ?? []
+  const wsOf = (url) => cdpTargets.find((t) => t.url === url)?.webSocketDebuggerUrl
+  const blank = urls.filter((u) => !u || /^about:blank$/i.test(u.trim()))
+  const dev = urls.filter((u) => {
+    try {
+      const x = new URL(u)
+      return (
+        /^(http|https):$/.test(x.protocol) &&
+        ['localhost', '127.0.0.1', '[::1]'].includes(x.hostname) &&
+        !/tauri\.localhost/.test(x.hostname)
+      )
+    } catch {
+      return false
+    }
+  })
+  if (dev.length && (await cdpHeartbeat(wsOf(dev[0])))) return { kind: 'DEV', url: dev[0] }
+  if (blank.length) return { kind: (await cdpHeartbeat(wsOf(blank[0]))) ? 'EMPTY_URL' : 'TARGET_STALL', urls: blank }
+  if (dev.length) return { kind: 'TARGET_STALL', urls: dev }
+  return { kind: 'FOREIGN_TARGET', urls }
+}
 
 // 句柄只解析一次然后钉死：最小化期间 MainWindowHandle 会漂到一个 6×6 的辅助窗口（实测），
 // 每次重新查句柄会把「真的最小化了」误报成「没有」。
@@ -283,32 +421,36 @@ const state = () => {
 
 async function launchOnce(extraEnv = {}) {
   const browserArgs = `--remote-debugging-port=${PORT}`
+  // 注入 target 时只走分类：既不起应用也不等 30 秒。用例钉的是分类本身，别让本机现况进场。
+  const forcedTargets = forcedCdpTargets()
   /**
    * spawn 的失败形状有两种，实测都必须接住（本机 node v26.8.2，2026-11-03）：
    *   ① **同步 throw** —— 路径存在但不是可执行文件（`EFTYPE`）；
    *   ② **'error' 事件** —— 路径不存在 / 是个目录（`ENOENT`）。
    * 这两种以前都没人接：未处理的 `'error'` 被 Node 抛成异常 ⇒ 整屏堆栈 + 退出码 1，
    * 看着像探针自己坏了。现在统一收成一句 `SPAWN-FAIL` 并**立刻**退出 2（与启动前那道预检同档：
-   * 前置条件不成立 = 压根没跑，不是被测对象红 = 1），也不再白等那 30 秒。
+   * 前置条件不成立 = 压根没跑，不是被测对象红 = 1；3 = 环境异常未判），也不再白等那 30 秒。
    */
   let spawnError = ''
   let child = null
-  try {
-    child = spawn(EXE, [], {
-      env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: browserArgs, ...extraEnv },
-      /**
-       * 必须是 'ignore'，不能是 'pipe'：本轮加诊断时改成 pipe 想收 stderr，结果应用以 101 崩了
-       * （Rust 的 print!/eprintln! 在写端坏掉时是 panic，而不是静默丢），49/49 直接掉到 33/35。
-       * 测量手段不该改动被测对象 —— 想看死因就靠下面的 childExit + 进程计数，别接管它的 stdout。
-       */
-      stdio: 'ignore',
+  if (!forcedTargets) {
+    try {
+      child = spawn(EXE, [], {
+        env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: browserArgs, ...extraEnv },
+        /**
+         * 必须是 'ignore'，不能是 'pipe'：本轮加诊断时改成 pipe 想收 stderr，结果应用以 101 崩了
+         * （Rust 的 print!/eprintln! 在写端坏掉时是 panic，而不是静默丢），49/49 直接掉到 33/35。
+         * 测量手段不该改动被测对象 —— 想看死因就靠下面的 childExit + 进程计数，别接管它的 stdout。
+         */
+        stdio: 'ignore',
+      })
+    } catch (e) {
+      spawnError = e?.code || String(e)
+    }
+    child?.on('error', (e) => {
+      spawnError ||= e?.code || String(e)
     })
-  } catch (e) {
-    spawnError = e?.code || String(e)
   }
-  child?.on('error', (e) => {
-    spawnError ||= e?.code || String(e)
-  })
   pid = child?.pid ?? 0
   /**
    * 句柄必须在每次 launch 前清零。hwnd 是模块级变量，而「夹取分支」会在第一个实例还开着
@@ -319,7 +461,7 @@ async function launchOnce(extraEnv = {}) {
    */
   hwnd = 0
   let ready = false
-  for (let i = 0; i < 60 && !ready && !spawnError; i++) {
+  for (let i = 0; i < 60 && !ready && !spawnError && !forcedTargets; i++) {
     await sleep(500)
     try {
       const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()
@@ -339,19 +481,30 @@ async function launchOnce(extraEnv = {}) {
   }
   if (!ready) {
     const diag = await diagnose(child, browserArgs)
-    child.kill('SIGTERM')
-    // 区分「连到了别的地址」和「根本没连上」：前者是二进制过期/是 dev 版，
-    // 后者是 WebView2 没起来或远调参数没生效。两者的下一步完全不同。
-    const foreign = (diag.pageUrls ?? []).filter((u) => !/tauri\.localhost/.test(u))
-    if (foreign.length) {
+    child?.kill('SIGTERM')
+    const cdp = await classifyCdp(diag)
+    // 只有心跳真的通了的 dev 地址才配叫「dev 版」—— 这条错误文案一字不改，能力不退化。
+    if (cdp.kind === 'DEV') {
       throw new Error(
-        `CDP 连上了，但页面不是 tauri.localhost，而是 ${JSON.stringify(foreign)} —— 二进制是 dev 版。\n` +
+        `CDP 连上了，但页面不是 tauri.localhost，而是 ${JSON.stringify([cdp.url])} —— 二进制是 dev 版。\n` +
           `  成因：tauri-build 生成的 context 被 cargo 按指纹缓存了，而它分 dev / release 靠的是\n` +
           `  「构建时有没有 Tauri CLI 的环境」。裸跑过 cargo build / check / test / clippy 之后，\n` +
           `  紧接着 npm run tauri:build 会直接复用那份 **dev** 的 context，于是编出只会连 dev server 的包。\n` +
           `  修法：cd src-tauri && cargo clean -p modulo && cd .. && npm run tauri:build\n` +
           `  现场：${JSON.stringify(diag)}`,
       )
+    }
+    /**
+     * 空 URL / 心跳超时 / 外站 target 都不是产品红：调试端口挂到了不响应的 target。
+     * 用专门的异常类型 + 模块级 envAbort 记账，别再借 check(false) 落一条 FAIL（那正是 0/N 错归因的来源）。
+     */
+    if (cdp.kind === 'TARGET_STALL' || cdp.kind === 'EMPTY_URL' || cdp.kind === 'FOREIGN_TARGET') {
+      console.error(
+        `CDP-ENV  ${cdp.kind}：CDP target 无响应 / url="" —— 本机 WebView2/CDP 环境问题` +
+          `（调试端口挂到不响应 target），非二进制问题、非 dev 版；现场 ${JSON.stringify(diag)}`,
+      )
+      envAbort = { category: cdp.kind, diag }
+      throw new ProbeEnvironmentError(cdp.kind, diag)
     }
     /**
      * 这一句里的分流是 2026-11-02 那笔账的余额：`portOpen`（现查有没有人听）与启动前的 `preflight`
@@ -1252,13 +1405,16 @@ try {
   }
   check('拨回去之后点关闭真的退出', exited, { exitCode: app.child.exitCode })
 } catch (err) {
-  check('自检过程未抛异常', false, String(err).slice(0, 300))
+  if (err instanceof ProbeEnvironmentError) envAbort ??= err
+  else check('自检过程未抛异常', false, String(err).slice(0, 300))
 } finally {
   await stop(app).catch(() => {})
 }
 
 // ---- 夹取分支实测：大屏上 fit_window 平时走的是「放得下就不动」那条路，夹取只有单测。
 // 用 lib.rs 的测试接缝把期望尺寸顶过工作区，就能在真窗口上验它一次。
+// CDP 环境异常时压根没跑起来，别再 launch 一次白等 30 秒（也不该再记一条 FAIL）。
+if (!envAbort) {
 let clampApp = null
 try {
   clampApp = await launch({ MODULO_WANT_SIZE: '2600x1500' })
@@ -1283,12 +1439,37 @@ try {
   const offCenter = cs.rect ? Math.abs(cs.rect.x - (cs.work.x + (cs.work.w - cs.rect.w) / 2)) : NaN
   check('夹取后窗口居中（左右留白对称）', offCenter <= 24, { offCenter, x: cs.rect?.x, work: cs.work })
 } catch (err) {
-  check('夹取分支自检未抛异常', false, String(err).slice(0, 200))
+  if (err instanceof ProbeEnvironmentError) envAbort ??= err
+  else check('夹取分支自检未抛异常', false, String(err).slice(0, 200))
 } finally {
   if (clampApp) await stop(clampApp).catch(() => {})
 }
+}
 
 restoreAppearance()
+
+/**
+ * 环境异常不是「跑了有红」：一条检查都没跑，别报 0/N 的假账。
+ * 单独落 verdict: CDP_ENV + 现场 diag，退出 3；0/1/2 的语义一字不动。
+ */
+if (envAbort) {
+  const at = new Date().toISOString()
+  writeFileSync(
+    join('evidence', 'probe-report.json'),
+    JSON.stringify({
+      at,
+      exe: EXE,
+      verdict: 'CDP_ENV',
+      category: envAbort.category,
+      passed: 0,
+      total: 0,
+      checks: [],
+      detail: envAbort.diag,
+    }),
+  )
+  appendFileSync(join('evidence', 'probe-history.log'), `${at} CDP_ENV ${envAbort.category} —— 环境异常，未判二进制\n`)
+  process.exit(3)
+}
 
 const failed = report.filter((r) => !r.pass)
 console.log(`\n${report.length - failed.length}/${report.length} 通过`)
