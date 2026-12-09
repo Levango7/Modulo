@@ -11,6 +11,18 @@
 
 ## 未发布
 
+### fix(desktop-probe)：CDP 空 URL / 无响应 target 归环境异常，退出 3
+
+- 桌面探针不再把 CDP `/json/list` 里 `url=""` 的 page target 当成「外站 URL」判成「二进制是 dev 版」：
+  新增 `cdpHeartbeat`（Node 22 全局 `WebSocket`，不新增依赖）与 `classifyCdp`；只有 dev localhost
+  地址心跳真的通过才保留原错误文案与退出码 1（能力不退化）。
+- 空 URL / 心跳超时 / 外站 target 统一打印 `CDP-ENV  <category>`，落 `evidence/probe-report.json` 的
+  `verdict: CDP_ENV` 与现场 diag，退出 3（本机环境异常未判）；不再记成一条 FAIL + 0/N 的假账。
+- `pageTargets()` 返回完整 target（含 `webSocketDebuggerUrl`），`diagnose()` 增 `cdpTargets`，
+  原 `pageUrls` 现场证据不丢；退出码 0/1/2 语义不变。
+- 新增 5 条 CLI 定点用例（`PROBE_CDP_TARGETS_FORCE` / `PROBE_CDP_HEARTBEAT_FORCE` 注入，
+  秒级、不启应用、不碰用户数据）；变异注释 `blank` 分支后 2 条转红，还原后 5/5 绿。
+
 ### Harness Verify / Loop v1：状态栏 + 完成核验（2026-12-08）
 
 - 新增 `src/vue/agentStatus.ts`：每次请求由代码重算 `<agent_status>`（任务目标 / 计划进度 /
