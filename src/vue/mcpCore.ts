@@ -49,9 +49,11 @@ function pointCount(s: string): number {
   return Array.from(s).length
 }
 
-/** 换行 / 回车 / NUL：命令与参数都不许有（见 `mcp.ts` 文件头第 3 条）。 */
+/** 换行 / 回车 / NUL / 行分隔符 / 段分隔符：命令与参数都不许有（见 `mcp.ts` 文件头第 3 条）。
+ *  U+2028/U+2029 在 JS 的 `\s` 里算行终止符，但 splitArgs 只认空格/制表 —— 不放行会让
+ *  「编辑→保存」往返静默改写 argv（F4c B1 的病），且 Rust spawn 侧会原样传，跨层分叉。 */
 function hasControl(s: string): boolean {
-  return s.includes('\n') || s.includes('\r') || s.includes('\0')
+  return s.includes('\n') || s.includes('\r') || s.includes('\0') || s.includes('\u2028') || s.includes('\u2029')
 }
 
 /**

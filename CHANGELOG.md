@@ -11,6 +11,15 @@
 
 ## 未发布
 
+### fix(mcp)：U+2028/U+2029 纳入换行拒收（2026-12-10）
+
+- MCP 名字 / 命令 / 参数三格的换行闸门此前只拒 `\n` / `\r` / `\0`，U+2028（LINE
+  SEPARATOR）与 U+2029（PARAGRAPH SEPARATOR）被放行：JS 的 `\s` 把它们当行终止符，
+  `splitArgs` 只认空格 / 制表，含这两个字符的参数在「编辑 → 保存」往返里会被静默改写，
+  而 Rust `spawn` 侧原样传，跨层语义分叉。
+- TS `hasControl` 与 Rust `has_control` 同步拒收这两个码点；三格调用点与报错文案不变
+  （JS 语境的「换行」已涵盖）。两侧各补 1 条定点用例，注释判据的红 / 绿自证通过。
+
 ### fix(desktop-probe)：CDP 空 URL / 无响应 target 归环境异常，退出 3
 
 - 桌面探针不再把 CDP `/json/list` 里 `url=""` 的 page target 当成「外站 URL」判成「二进制是 dev 版」：
