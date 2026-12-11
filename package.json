@@ -12,6 +12,7 @@
     "build": "vite build",
     "preview": "vite preview --port 1430",
     "test": "vitest run",
+    "eval:agent": "vitest run tests/eval/agentEval.test.ts",
     "cover:engine": "vitest run --coverage",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
     "e2e:ran": "node scripts/e2e-ran.mjs",
