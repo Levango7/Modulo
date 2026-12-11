@@ -81,7 +81,10 @@ export interface EvalCase {
     /** 第一段结束后的预期（未给则不单独断言） */
     expectFirst?: Pick<EvalExpect, 'status' | 'verify' | 'reasonHas'>
   }
-  expect: EvalExpect
+  /** 真实模型模式不按固定期望判分时可省略；脚本模式必须有 */
+  expect?: EvalExpect
+  /** 真实模型模式的真相：期望终态 + 沙箱里最终应有的待办 */
+  taskTruth?: { status?: 'done' | 'failed'; minTodos?: number; maxTodos?: number; todoTextHas?: string[] }
 }
 
 export interface EvalRequestContext {
@@ -124,6 +127,8 @@ export interface EvalObservation {
   runs: number
   tools: { name: string; ok: boolean; risk?: string; decision?: string }[]
   artifacts: number
+  /** 沙箱最终状态（真实模型模式用它判任务真相） */
+  todos: string[]
   requests: OutgoingMsg[][]
   rounds: number
   /** 每轮 system 块是否带状态栏 */
@@ -176,9 +181,11 @@ function makeSessions(activeIdInit: string | null): AiSessionsApi {
   } as unknown as AiSessionsApi
 }
 
-/** 内存工具沙箱：只实现评估集真正用到的两个动作。 */
+/** 内存工具沙箱：只实现评估集真正用到的动作。 */
 interface Sandbox {
   todos: string[]
+  /** 版面实例（默认给一张待办卡；真实应用里用户通常已经摆了卡） */
+  cards: { id: string; module: string }[]
 }
 
 function makeActionExec(
@@ -189,12 +196,12 @@ function makeActionExec(
   const counts = new Map<string, number>()
   const localNames = toolSpecs().map((t) => t.name)
   const ctx = () => ({
-    moduleIds: [] as string[],
+    moduleIds: ['todo', 'ledger', 'sticky', 'countdown', 'habit'],
     today: '2026-12-10',
-    instances: [] as { id: string; module: string }[],
+    instances: sandbox.cards.map((c) => ({ id: c.id, module: c.module })),
     docIds: [] as string[],
     skillIds: [] as string[],
-    titles: [] as { title: string; moduleId: string }[],
+    titles: sandbox.cards.map((c) => ({ title: c.id === 'todo' ? '待办' : c.id, moduleId: c.module })),
   })
   const shouldFail = (name: string): boolean => {
     if (caseDef.faults?.failAlways?.includes(name)) return true
@@ -208,6 +215,11 @@ function makeActionExec(
   const apply = (a: AiAction): string | undefined => {
     const name = toolEntryOfAction(a.type)?.wireName ?? a.type
     if (shouldFail(name)) throw new Error(`模拟失败：${name}`)
+    if (a.type === 'addCard') {
+      const n = sandbox.cards.filter((c) => c.module === a.moduleId).length
+      sandbox.cards.push({ id: n ? `${a.moduleId}:${n + 1}` : a.moduleId, module: a.moduleId })
+      return undefined
+    }
     if (a.type === 'todo.add') {
       sandbox.todos.push(a.text)
       return undefined
@@ -263,7 +275,17 @@ function systemText(req: AgentStreamRequest): string {
 }
 
 /** 跑一条场景，返回观测与逐项断言失败说明。 */
-export async function runEvalCase(caseDef: EvalCase): Promise<EvalCaseResult> {
+export async function runEvalCase(
+  caseDef: EvalCase,
+  opts: {
+    /** 真实模型模式：注入一条与生产事件契约相同的流；缺省用脚本 */
+    makeStream?: (conversationId: string) => AgentStreamApi
+    /** 真实模型模式不按固定期望判分（只取观测） */
+    grade?: boolean
+    /** 真实模型一轮可能要几十秒 */
+    idleTimeoutMs?: number
+  } = {},
+): Promise<EvalCaseResult> {
   const started = Date.now()
   let clock = 1_800_000_000_000
   const clockNow = (): number => clock
@@ -272,25 +294,15 @@ export async function runEvalCase(caseDef: EvalCase): Promise<EvalCaseResult> {
   }
   const tasks = createTasks(memoryStorage(), clockNow)
   const session = makeSessions(`eval-${caseDef.id}`)
-  const sandbox: Sandbox = { todos: [] }
+  const sandbox: Sandbox = { todos: [], cards: [{ id: 'todo', module: 'todo' }] }
   const requests: AgentStreamRequest[] = []
   let foreground: AgentForegroundApi | null = null
   const foregroundRef = (): AgentForegroundApi | null => foreground
   const actionExec = makeActionExec(sandbox, caseDef, foregroundRef)
   let phase: 'first' | 'continue' = 'first'
 
-  const stream: AgentStreamApi = {
+  const scriptedStream: AgentStreamApi = {
     async run(req, _token, control, emit) {
-      requests.push(req)
-      caseDef.onRequest?.({
-        phase,
-        round: req.round,
-        req,
-        foreground: foreground!,
-        tasks,
-        clockMs: clockNow,
-        bumpClock,
-      })
       const script = phase === 'continue' && caseDef.continue ? caseDef.continue.turns : caseDef.turns
       const turn = script[req.round - 1]
       // 脚本没写到的轮次按「收尾」兜底，避免脚本写短了把用例挂死
@@ -310,6 +322,23 @@ export async function runEvalCase(caseDef: EvalCase): Promise<EvalCaseResult> {
     },
   }
 
+  const inner = opts.makeStream?.(`eval-${caseDef.id}`) ?? scriptedStream
+  // 无论脚本还是真模型，都用同一个记录器：轮数 / 状态栏断言靠它，不能只在脚本路径上记
+  const stream: AgentStreamApi = {
+    run(req, token, control, emit) {
+      requests.push(req)
+      caseDef.onRequest?.({
+        phase,
+        round: req.round,
+        req,
+        foreground: foreground!,
+        tasks,
+        clockMs: clockNow,
+        bumpClock,
+      })
+      return inner.run(req, token, control, emit)
+    },
+  }
   const taskId = caseDef.preTask?.(tasks, clockNow, session.activeId.value ?? '') ?? null
   // 预置任务与本次运行必须落在不同的秒级时间戳上，否则「旧产物不作证」测不出来
   if (taskId) bumpClock(1000)
@@ -331,10 +360,10 @@ export async function runEvalCase(caseDef: EvalCase): Promise<EvalCaseResult> {
   foreground.attachDock()
 
   await foreground.runTurn(caseDef.goal, [], [], 'user')
-  await waitIdle(foreground)
+  await waitIdle(foreground, opts.idleTimeoutMs ?? 4000)
   let firstFailure: string[] = []
   if (caseDef.continue) {
-    const first = summarize(foreground, tasks, requests)
+    const first = summarize(foreground, tasks, requests, sandbox.todos)
     firstFailure = grade(first, caseDef.continue.expectFirst)
     const running = tasks.tasks.value.find((t) => t.id === (taskId ?? firstTaskId(foreground, tasks)))
     if (running) {
@@ -342,14 +371,15 @@ export async function runEvalCase(caseDef: EvalCase): Promise<EvalCaseResult> {
       tasks.reopen(running.id)
       phase = 'continue'
       await foreground.runTurn(caseDef.continue.text, [], [], 'auto', running.id)
-      await waitIdle(foreground)
+      await waitIdle(foreground, opts.idleTimeoutMs ?? 4000)
     } else {
       firstFailure.push('续轮前找不到第一段任务')
     }
   }
 
-  const observation = summarize(foreground, tasks, requests)
-  const failures = [...firstFailure, ...grade(observation, caseDef.expect)]
+  const observation = summarize(foreground, tasks, requests, sandbox.todos)
+  const failures =
+    opts.grade === false ? [] : [...firstFailure, ...grade(observation, caseDef.expect)]
   return {
     id: caseDef.id,
     title: caseDef.title,
@@ -371,6 +401,7 @@ function summarize(
   fg: AgentForegroundApi,
   tasks: TasksApi,
   requests: AgentStreamRequest[],
+  todos: readonly string[],
 ): EvalObservation {
   const task =
     tasks.tasks.value.find((t) => t.conversationId === fg.currentConversationId()) ?? tasks.tasks.value[0]
@@ -389,6 +420,7 @@ function summarize(
       ...(t.decision ? { decision: t.decision } : {}),
     })),
     artifacts: task?.artifacts?.length ?? 0,
+    todos: [...todos],
     requests: requests.map((r) => r.messages),
     rounds: requests.length,
     statusBars: requests.map((r) => systemText(r).includes('<agent_status>')),
