@@ -11,6 +11,24 @@
 
 ## 未发布
 
+### E1.1 真模型基线：本机环境变量适配器（2026-12-11）
+
+- 决策（用户授权拍板）：E1.1 走本机环境变量 + OpenAI 兼容适配器，不进 CI、不复用生产
+  Rust 传输；应用内「评估运行」入口留到评估变成产品功能时再做。
+- 新增 `tests/eval/realModel.ts`：每轮一次非流式 `POST /chat/completions`，把
+  `message.content` / `tool_calls[]` 转成生产同形的 `AiEvent`；429/5xx 重试 2 次，4xx 不重试；
+  密钥只读环境变量，不落盘、不打印，错误文本脱敏。工具仍由真实 `createToolExecutor` 执行。
+- 新增 `tests/eval/agentEvalRealCases.ts` + `agentEvalReal.test.ts`：5 条短任务（纯问答 /
+  写一条待办 / 先读再加 / 一次写两条 / 写工具始终失败应诚实失败），沙箱补 `add_card` 与
+  默认待办卡；默认套件无 `MODULO_EVAL_REAL=1` / 模型 / 密钥时跳过（双闸），CI 不发网络。
+- `npm run eval:agent:real` 本机跑；报告 `evidence/eval/agent-harness-e1-real.json`（gitignored）。
+- 基线（三次跑，n=5）：`nvidia/nemotron-3-ultra-550b-a55b:free` 任务成功 5/5、4/5、4/5；
+  判定一致 5/5、4/5、4/5；假阳 0、1、1。第 2/3 轮假阳：模型没写待办就声称完成，且本次
+  无计划/无工具 ⇒ 核验 fail-open（纯聊天规则）；**「不调工具直接说做完」仍能穿过核验**，
+  登记为任务级验收条件的下一刀候选。`real-write-fail` 由轮次上限拦下（非核验抓住）。
+- **边界**：单模型、单轮、n=5，不是排行榜，不证明任务成功率达标；适配器不是生产传输；
+  自动重试仍关闭。设计见 `docs/design/AGENT-EVAL.md` §六。
+
 ### fix(mcp)：U+2028/U+2029 纳入换行拒收（2026-12-10）
 
 - MCP 名字 / 命令 / 参数三格的换行闸门此前只拒 `\n` / `\r` / `\0`，U+2028（LINE
