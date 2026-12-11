@@ -31,7 +31,7 @@ import type { McpExecutionApi } from './useMcpExecution'
 import type { TasksApi } from './useTasks'
 import type { TaskQueueApi } from './useTaskQueue'
 import type { AiSessionsApi } from './useAiSessions'
-import type { TaskResumeRequest } from './tasks'
+import { acceptanceText, sameAcceptance, type Task, type TaskAcceptance, type TaskResumeRequest } from './tasks'
 import { queueGate, TASK_QUEUE_MAX } from './taskQueue'
 import { isDesktop } from './useShell'
 import type { ToolAsk } from './toolExec'
@@ -71,8 +71,8 @@ export interface AgentForegroundApi {
   /** B2a：复刻旧 ChatDock 的卸载语义；B2b 会换成真正的跨页存活 */
   detachDock(): void
   attachDock(): void
-  /** 启停用户轮 / 当前任务 */
-  send(text: string, chips: CardChoice[], files: MountedFile[]): Promise<ForegroundSendResult>
+  /** 启停用户轮 / 当前任务；F-19 的 accept 只在新建任务时写入 */
+  send(text: string, chips: CardChoice[], files: MountedFile[], accept?: TaskAcceptance): Promise<ForegroundSendResult>
   runTurn(
     text: string,
     chips: CardChoice[],
@@ -80,6 +80,7 @@ export interface AgentForegroundApi {
     origin?: 'user' | 'auto',
     /** 自动续轮接回原任务：优先于 currentTaskId（后者在上一轮 done 后已清空） */
     taskId?: string | null,
+    accept?: TaskAcceptance,
   ): Promise<void>
   stop(): Promise<void>
   reset(): void
@@ -137,7 +138,22 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     actTaskId,
   })
 
-  function beginTask(goal: string): void {
+  /**
+   * 复用已有任务时的验收声明：只补空位，绝不覆盖已有条件；条件冲突时明确告知用户
+   * 「本次选择未覆盖」，不让下拉选择变成静默丢弃（F-19 审查发现）。
+   */
+  function adoptAcceptance(task: Task, accept?: TaskAcceptance): void {
+    if (!accept || !deps.tasks) return
+    if (!task.accept) {
+      deps.tasks.declareAcceptance(task.id, accept)
+      return
+    }
+    if (!sameAcceptance(task.accept, accept)) {
+      notice.value = `这条任务已声明验收条件：${acceptanceText(task.accept)}；本次选择未覆盖`
+    }
+  }
+
+  function beginTask(goal: string, accept?: TaskAcceptance): void {
     if (!deps.tasks) return
     const conv = deps.sessions.activeId.value
     if (conv) {
@@ -148,10 +164,11 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
       resumeConvId = null
       const found = deps.tasks.findByConversation(conv)
       if (found) {
+        adoptAcceptance(found, accept)
         deps.tasks.reopen(found.id)
         currentTaskId = found.id
       } else {
-        currentTaskId = deps.tasks.start(goal).id
+        currentTaskId = (accept ? deps.tasks.start(goal, accept) : deps.tasks.start(goal)).id
       }
       return
     }
@@ -162,12 +179,13 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
       resumeConvId = null
       if (target) {
         if (resumedConv !== null) notice.value = '原会话未能打开，将在新会话继续'
+        adoptAcceptance(target, accept)
         deps.tasks.reopen(target.id, null)
         currentTaskId = target.id
         return
       }
     }
-    currentTaskId = deps.tasks.start(goal).id
+    currentTaskId = (accept ? deps.tasks.start(goal, accept) : deps.tasks.start(goal)).id
   }
 
   function attachTaskConversation(turnTaskId: string | null, convId: string): void {
@@ -291,6 +309,7 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
           goal: taken.goal,
           providerId: taken.providerId,
           thinking: taken.thinking,
+          accept: taken.accept,
         })
         deps.taskQueue.pause()
         notice.value = '队列已暂停：这条任务的模型服务不存在了；请在队列条删除后重新发送'
@@ -300,7 +319,7 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
       thinking.value = taken.thinking
       const left = deps.taskQueue.items.value.length
       notice.value = left ? `队列执行中，还有 ${left} 条` : null
-      await runTurn(taken.goal, [], [], 'user')
+      await runTurn(taken.goal, [], [], 'user', null, taken.accept)
     } finally {
       // 旧 continuation 只复位自己那一闩；隐藏时绝不替新坞补调度
       if (seq === dispatchSeq) queueDispatching = false
@@ -314,6 +333,7 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     files: MountedFile[],
     origin: 'user' | 'auto' = 'user',
     taskId: string | null = null,
+    accept?: TaskAcceptance,
   ): Promise<void> {
     if (!text || busy.value) return
     // 自动续轮接回原任务：把它设为 currentTaskId，stop()/reset() 才能立即结算它，
@@ -339,7 +359,8 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
       taskQueue: deps.taskQueue,
       agentStream,
       currentTaskId: () => currentTaskId,
-      beginTask,
+      // 续轮不会新建任务；accept 只随用户首轮进入，复用任务时保留原条件
+      beginTask: (goal) => beginTask(goal, accept),
       settleCurrentTask,
       attachTaskConversation,
       noteConversation: (convId, token) => {
@@ -358,7 +379,12 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     await turn.runTurn(text, chips, files, origin, taskId)
   }
 
-  async function send(text: string, chips: CardChoice[], files: MountedFile[]): Promise<ForegroundSendResult> {
+  async function send(
+    text: string,
+    chips: CardChoice[],
+    files: MountedFile[],
+    accept?: TaskAcceptance,
+  ): Promise<ForegroundSendResult> {
     const goal = text.trim()
     if (!goal) return 'ignored'
     if (busy.value || deps.sessions.loadingConversation.value) {
@@ -370,7 +396,7 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
         notice.value = '排队暂不支持引用卡片或附件：等当前任务结束再发'
         return 'ignored'
       }
-      if (!deps.taskQueue.enqueue({ goal, providerId: providerId.value, thinking: thinking.value })) {
+      if (!deps.taskQueue.enqueue({ goal, providerId: providerId.value, thinking: thinking.value, accept })) {
         notice.value = `队列已满（最多 ${TASK_QUEUE_MAX} 条）：等前面跑完再排`
         return 'ignored'
       }
@@ -382,7 +408,7 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     }
     notice.value = ''
     // 启动即返回：调用方要马上清草稿/候选；runTurn 在后台跑（与旧 send 的时序一致）
-    void runTurn(goal, chips.slice(), files.slice(), 'user')
+    void runTurn(goal, chips.slice(), files.slice(), 'user', null, accept)
     return 'started'
   }
 

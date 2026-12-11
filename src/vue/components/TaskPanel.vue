@@ -21,6 +21,7 @@ import {
   TASK_STATUS_LABEL as STATUS_TEXT,
   TASK_STEP_STATUS_LABEL as STEP_TEXT,
   TASK_ARTIFACTS_MAX,
+  acceptanceText,
   canResume,
   formatRunTools,
   resumePrompt,
@@ -243,6 +244,7 @@ async function resume(t: Task): Promise<void> {
           <span class="goal">{{ t.goal }}</span>
           <span class="meta">{{ STATUS_TEXT[t.status] }} · {{ when(t.updatedAt) }}</span>
         </div>
+        <p v-if="t.accept" class="tp-tools" :data-task-accept="t.id">验收条件：{{ acceptanceText(t.accept) }}</p>
         <p v-if="verifyText(t)" class="tp-verify" :data-task-verify="t.id">{{ verifyText(t) }}</p>
         <p v-if="lastTools(t)" class="tp-tools" :data-task-tools="t.id">{{ lastTools(t) }}</p>
         <div v-if="t.plan?.length" class="tp-plan" :data-task-plan="t.id">

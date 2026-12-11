@@ -71,7 +71,7 @@ import ChatTimeline from './ChatTimeline.vue'
 import { toolElapsedMs } from '../toolExec'
 import { toolEntryOfAction } from '../toolRegistry'
 import type { TasksApi } from '../useTasks'
-import type { TaskResumeRequest, ToolTrace } from '../tasks'
+import type { TaskAcceptance, TaskResumeRequest, ToolTrace } from '../tasks'
 import {
   planStatusOf,
   planStepDraft,
@@ -105,6 +105,8 @@ const foreground = inject<AgentForegroundApi>('agentForeground')!
  */
 
 const draft = ref('')
+/** F-19：本次发送声明的最低完成证据；发送成功后回默认，避免误带到下一条任务 */
+const acceptKind = ref('none')
 const turns = foreground.turns
 const run = foreground.run
 const streamConv = foreground.streamConv
@@ -375,6 +377,13 @@ function dismissReadOnlyLane(id: string): void {
   agentRuntime?.dismissLane(id)
 }
 
+/** v1 只暴露两个稳定选项；tool / artifact 的完整类型仍可由任务 API 声明。 */
+function selectedAcceptance(): TaskAcceptance | undefined {
+  if (acceptKind.value === 'any_tool') return { kind: 'any_tool' }
+  if (acceptKind.value === 'todo_add') return { kind: 'tool', tool: 'todo_add' }
+  return undefined
+}
+
 /**
  * 发送（B2a）：排队判定、provider 缺失、任务创建全在 App 级宿主里；这里只交草稿与
  * 本次引用/附件，并在宿主接受后清输入态（`ignored` 时保留原样，错误已写 notice）。
@@ -382,16 +391,19 @@ function dismissReadOnlyLane(id: string): void {
 async function send(): Promise<void> {
   const text = draft.value.trim()
   if (!text) return
+  // 没有可用服务：先让宿主写 notice 并保留草稿/验收选择，别清掉一个根本没发出去的声明
+  if (foreground.missingProvider()) return
   // C9：宿主 beginTask 消费掉交接后拿不到 UI 的 resumeText；这里按同一条件补清
   // （无会话 + 交接已 arm + 确实建/接上了任务 = 宿主走过了消费分支）
   const hadConv = sessions.activeId.value !== null
   const resumeArmed = foreground.resumeArmed()
-  const r = await foreground.send(text, chips.value.slice(), files.value.slice())
+  const r = await foreground.send(text, chips.value.slice(), files.value.slice(), selectedAcceptance())
   if (r === 'ignored') return
   if (r === 'started' && resumeArmed && !hadConv && foreground.currentTaskId() !== null) {
     resumeText = ''
   }
   draft.value = ''
+  acceptKind.value = 'none'
   chips.value = []
   picker.value = []
 }
@@ -795,6 +807,7 @@ onBeforeUnmount(() => {
         :busy="busy"
         :stoppable="stoppable"
         :thinking="thinking"
+        :accept-kind="acceptKind"
         :provider-model="providerModel"
         :usage="usage"
         :history-note="historyNote"
@@ -806,6 +819,7 @@ onBeforeUnmount(() => {
         :queue-paused="taskQueue?.paused.value ?? true"
         @update:draft="draft = $event"
         @update:thinking="thinking = $event"
+        @update:accept-kind="acceptKind = $event"
         @input="onInput"
         @keydown="onKey"
         @pick="choose"

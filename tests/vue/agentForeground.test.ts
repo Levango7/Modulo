@@ -86,6 +86,7 @@ interface TasksHarness {
   attachRun: ReturnType<typeof vi.fn>
   settle: ReturnType<typeof vi.fn>
   reopen: ReturnType<typeof vi.fn>
+  declareAcceptance: ReturnType<typeof vi.fn>
   findByConversation: ReturnType<typeof vi.fn>
 }
 
@@ -120,6 +121,7 @@ function makeTasks(): TasksHarness {
     const t = list.value.find((x) => x.id === id)
     if (t) t.conversationId = conversationId
   })
+  const declareAcceptance = vi.fn()
   const api = {
     tasks: list,
     start,
@@ -128,6 +130,7 @@ function makeTasks(): TasksHarness {
     recordVerification: vi.fn(),
     findByConversation,
     reopen,
+    declareAcceptance,
     recordTool: vi.fn(),
     recordToolForTask: vi.fn(),
     setPlan: vi.fn(),
@@ -137,7 +140,7 @@ function makeTasks(): TasksHarness {
     remove: vi.fn(),
     clear: vi.fn(),
   } as unknown as TasksApi
-  return { api, list, start, attachRun, settle, reopen, findByConversation }
+  return { api, list, start, attachRun, settle, reopen, declareAcceptance, findByConversation }
 }
 
 interface QueueHarness {
@@ -166,6 +169,7 @@ function makeQueue(): QueueHarness {
       providerId: input.providerId,
       thinking: input.thinking,
       createdAt: 0,
+      ...(input.accept ? { accept: input.accept } : {}),
     }
     items.value = [...items.value, q]
     return true
@@ -351,14 +355,51 @@ describe('B2b agentForeground：发送与排队', () => {
     expect(h.queue.enqueue).not.toHaveBeenCalled()
   })
 
+  it('F-19：发送时声明验收条件，新建任务收到同一份；缺省不改变旧调用形状', async () => {
+    const h = make()
+    const accept = { kind: 'tool', tool: 'todo_add' } as const
+    expect(await h.fg.send('加一条', [], [], accept)).toBe('started')
+    await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('done'))
+    expect(h.tasks.start).toHaveBeenCalledWith('加一条', accept)
+  })
+
+  it('F-19：复用同一会话的任务时，空验收条件补写、已有条件不被覆盖', async () => {
+    const h = make()
+    h.sessions.activeId.value = 'c1'
+    h.tasks.list.value = [
+      {
+        id: 't9',
+        goal: '旧任务',
+        createdAt: 0,
+        updatedAt: 0,
+        status: 'done',
+        conversationId: 'c1',
+        runs: [{ conversationId: 'c1', startedAt: 1, endedAt: 2, status: 'done' }],
+      },
+    ]
+    const accept = { kind: 'any_tool' } as const
+    expect(await h.fg.send('补充要求', [], [], accept)).toBe('started')
+    await vi.waitFor(() => expect(h.tasks.declareAcceptance).toHaveBeenCalledWith('t9', accept))
+    expect(h.tasks.reopen).toHaveBeenCalledWith('t9')
+
+    await vi.waitFor(() => expect(h.fg.busy.value).toBe(false))
+    h.tasks.declareAcceptance.mockClear()
+    h.tasks.list.value[0]!.accept = { kind: 'tool', tool: 'todo_add' }
+    expect(await h.fg.send('再补充', [], [], { kind: 'any_tool' })).toBe('started')
+    await vi.waitFor(() => expect(h.tasks.reopen).toHaveBeenCalledTimes(2))
+    expect(h.tasks.declareAcceptance).not.toHaveBeenCalled()
+  })
+
   it('忙且可停：入队；引用 / 附件不进队列；满员保留草稿语义（返回 ignored）', async () => {
     const h = make()
     h.fg.run.busy.value = true
     h.fg.run.stoppable.value = true
     expect(await h.fg.send('带引用', [chip()], [])).toBe('ignored')
     expect(h.fg.notice.value).toContain('排队暂不支持引用')
-    expect(await h.fg.send('先排着', [], [])).toBe('queued')
+    const accept = { kind: 'any_tool' } as const
+    expect(await h.fg.send('先排着', [], [], accept)).toBe('queued')
     expect(h.queue.items.value).toHaveLength(1)
+    expect(h.queue.items.value?.[0]?.accept).toEqual(accept)
     expect(h.fg.notice.value).toContain('已排队')
     h.queue.full.value = true
     expect(await h.fg.send('再排', [], [])).toBe('ignored')
@@ -519,11 +560,13 @@ describe('B2b agentForeground：停止 / 卸载 / 新对话', () => {
 describe('B2b agentForeground：队列调度', () => {
   it('成功取队首：新会话 + 用入队时的 provider / thinking 跑', async () => {
     const h = make()
+    const accept = { kind: 'any_tool' } as const
     h.queue.items.value = [
-      { id: 'q1', goal: '排队任务', providerId: 'p1', thinking: 'high', createdAt: 0 },
+      { id: 'q1', goal: '排队任务', providerId: 'p1', thinking: 'high', createdAt: 0, accept },
     ]
     await h.fg.dispatchQueuedTask()
     await vi.waitFor(() => expect(h.fg.turns.value.at(-1)?.status).toBe('done'))
+    expect(h.tasks.start).toHaveBeenCalledWith('排队任务', accept)
     expect(h.startNew).toHaveBeenCalledTimes(1)
     expect(h.queue.takeNext).toHaveBeenCalledTimes(1)
     expect(h.queue.items.value).toEqual([])
@@ -551,6 +594,32 @@ describe('B2b agentForeground：队列调度', () => {
     await h.fg.dispatchQueuedTask()
     expect(h.queue.pause).toHaveBeenCalled()
     expect(h.queue.takeNext).not.toHaveBeenCalled()
+    expect(h.fg.notice.value).toContain('模型服务不存在')
+  })
+
+  it('F-19：取项后 provider 才消失，回队仍保留验收条件', async () => {
+    const h = make()
+    const accept = { kind: 'any_tool' } as const
+    h.queue.items.value = [
+      { id: 'q1', goal: '排队任务', providerId: 'p1', thinking: 'off', createdAt: 0, accept },
+    ]
+    // peek 看到 p1 还在；takeNext 返回一条 provider 已消失的快照（极小竞态窗口）
+    h.queue.takeNext.mockReturnValueOnce({
+      id: 'q1',
+      goal: '排队任务',
+      providerId: 'gone',
+      thinking: 'off',
+      createdAt: 0,
+      accept,
+    })
+    await h.fg.dispatchQueuedTask()
+    expect(h.queue.enqueue).toHaveBeenCalledWith({
+      goal: '排队任务',
+      providerId: 'gone',
+      thinking: 'off',
+      accept,
+    })
+    expect(h.queue.pause).toHaveBeenCalled()
     expect(h.fg.notice.value).toContain('模型服务不存在')
   })
 

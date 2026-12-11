@@ -9,6 +9,8 @@
  * 2. 只存用户原文 + 入队时的 provider/thinking 快照，不存附件 / 卡片引用正文；
  * 3. 队列不自动执行 —— 调度门闩在 ChatDock，刷新/重启后一律 paused。
  */
+import { cleanAcceptance, type TaskAcceptance } from './tasks'
+
 export const TASK_QUEUE_DOC_KEY = 'modulo.taskqueue.v1'
 export const TASK_QUEUE_MAX = 5
 export const TASK_QUEUE_TEXT_MAX = 4000
@@ -22,6 +24,8 @@ export interface QueuedTask {
   providerId: string
   thinking: string
   createdAt: number
+  /** F-19：入队时的验收条件快照；旧队列没有字段 = 不启用 */
+  accept?: TaskAcceptance
 }
 
 export interface TaskQueueDoc {
@@ -44,12 +48,14 @@ function cleanItem(v: unknown): QueuedTask | null {
   if (typeof v.createdAt !== 'number' || !Number.isFinite(v.createdAt) || v.createdAt < 0) return null
   const goal = cutQueueText(v.goal)
   if (!v.id.trim() || !goal) return null
+  const accept = cleanAcceptance(v.accept)
   return {
     id: v.id,
     goal,
     providerId: v.providerId,
     thinking: v.thinking,
     createdAt: Math.floor(v.createdAt),
+    ...(accept ? { accept } : {}),
   }
 }
 
@@ -82,6 +88,7 @@ export interface EnqueueInput {
   goal: string
   providerId: string
   thinking: string
+  accept?: TaskAcceptance
 }
 
 /** 入队：空文 / 满员 ⇒ 原样返回同一引用（调用方据此说清为什么没排上） */
@@ -93,7 +100,18 @@ export function enqueueTask(
 ): readonly QueuedTask[] {
   const goal = cutQueueText(input.goal)
   if (!goal || items.length >= TASK_QUEUE_MAX || !id.trim()) return items
-  return [...items, { id, goal, providerId: input.providerId, thinking: input.thinking, createdAt: Math.floor(at) }]
+  const accept = cleanAcceptance(input.accept)
+  return [
+    ...items,
+    {
+      id,
+      goal,
+      providerId: input.providerId,
+      thinking: input.thinking,
+      createdAt: Math.floor(at),
+      ...(accept ? { accept } : {}),
+    },
+  ]
 }
 
 export function removeQueuedTask(items: readonly QueuedTask[], id: string): readonly QueuedTask[] {

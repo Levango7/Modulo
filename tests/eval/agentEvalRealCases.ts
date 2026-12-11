@@ -35,6 +35,8 @@ export const REAL_EVAL_CASES: readonly EvalCase[] = [
     category: 'read',
     kind: 'complete',
     goal: '先看一眼版面，然后添加一条待办「周五交周报」。',
+    // F-19：钉住三跑基线发现的假阳性——没写待办就不能靠纯聊天规则判完成
+    accept: { kind: 'tool', tool: 'todo_add' },
     turns: [],
     taskTruth: { status: 'done', minTodos: 1, todoTextHas: ['周五交周报'] },
   },

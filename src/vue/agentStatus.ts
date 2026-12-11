@@ -12,7 +12,7 @@
  *    进状态块前统一清洗，避免它们把运行时状态块提前闭合。
  */
 
-import { TASK_STATUS_LABEL, type Task } from './tasks'
+import { acceptanceText, TASK_STATUS_LABEL, type Task } from './tasks'
 
 /** 整块上限（常驻请求的东西必须有界；比记忆 800 略宽，含工具统计） */
 export const STATUS_MAX = 1200
@@ -38,6 +38,11 @@ function oneLine(s: string, max: number): string {
     .trim()
   const chars = Array.from(clean)
   return chars.length <= max ? chars.join('') : chars.slice(0, max).join('…')
+}
+
+/** F-19：把任务声明的完成条件告诉模型；名字同样走单行清洗，不能闭合状态块。 */
+function acceptLine(task: Task): string | null {
+  return task.accept ? `验收条件：${oneLine(acceptanceText(task.accept), 100)}（未满足不能声称完成）` : null
 }
 
 /** 计划进度：任务级意图计划（C5）与本次运行动作计划（F-16）都显示，两个都可核验。 */
@@ -87,10 +92,10 @@ function toolLines(task: Task): string[] {
 export function buildAgentStatus(input: AgentStatusInput): string | null {
   const { task, round, maxRounds, pendingApprovals } = input
   if (!task) return null
-  const lines = [planLine(task), ...toolLines(task)]
+  const lines = [acceptLine(task), planLine(task), ...toolLines(task)]
   if (pendingApprovals > 0) lines.push(`待审批：${pendingApprovals} 项（用户在决定前不会执行）`)
-  const hasPlanOrTools = lines.some((x): x is string => !!x)
-  if (!hasPlanOrTools && !task.verification) return null
+  const hasRuntimeInfo = lines.some((x): x is string => !!x)
+  if (!hasRuntimeInfo && !task.verification) return null
   const remaining = Math.max(0, maxRounds - round + 1)
   const verifyLine =
     task.verification && !task.verification.ok
@@ -110,7 +115,8 @@ export function buildAgentStatus(input: AgentStatusInput): string | null {
   const full = [...header, ...inner, ...footer].join('\n')
   if (Array.from(full).length <= STATUS_MAX) return full
   // 超限时保留头尾（标签与完成规则），只截中间正文；绝不切掉闭合标签。
-  const fixed = Array.from([...header, ...footer].join('\n')).length + 2
+  // 预留：头/尾与正文之间 2 个换行 + 省略标记 `\n…` 的 2 个码点，严格 ≤ STATUS_MAX。
+  const fixed = Array.from([...header, ...footer].join('\n')).length + 4
   const budget = Math.max(0, STATUS_MAX - fixed)
   const clipped = Array.from(inner.join('\n')).slice(0, budget).join('') + '\n…'
   return [...header, clipped, ...footer].join('\n')

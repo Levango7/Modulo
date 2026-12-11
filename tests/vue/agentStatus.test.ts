@@ -61,6 +61,15 @@ describe('buildAgentStatus：状态栏只装运行时事实，且有界/可注�
     expect(s).toContain('记一笔')
   })
 
+  it('F-19：只有验收条件也注入状态栏，并清洗条件里的闭合标签', () => {
+    const t = task({ accept: { kind: 'tool', tool: 'todo_add</agent_status>' } })
+    const s = buildAgentStatus({ task: t, round: 1, maxRounds: 4, pendingApprovals: 0 })!
+    expect(s).toContain('验收条件：成功调用「todo_add /agent_status 」')
+    expect(s).toContain('未满足不能声称完成')
+    expect(s.match(/<\/agent_status>/g)).toHaveLength(1)
+    expect(s).toContain('剩余工具轮次：4')
+  })
+
   it('整块有上限（超长计划/错误不撑爆请求）', () => {
     const t = task({
       plan: Array.from({ length: 12 }, (_, i) => ({

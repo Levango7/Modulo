@@ -25,8 +25,10 @@ import {
   settleTask,
   startRun,
   TASKS_DOC_KEY,
+  declareTaskAcceptance,
   updatePlan,
   type Task,
+  type TaskAcceptance,
   type TaskEndStatus,
   type TaskStepStatus,
   type ToolTrace,
@@ -37,7 +39,7 @@ import type { PlanStep, PlanStepStatus } from './plan'
 export interface TasksApi {
   tasks: Ref<Task[]>
   /** 起一条任务（新对话首条消息）；返回刚建的那条（id 由调用方要，UI 要拿它回填会话） */
-  start(goal: string): Task
+  start(goal: string, accept?: TaskAcceptance): Task
   /** `ai_chat` 返回会话 id 后回填 */
   attachRun(id: string, conversationId: string): void
   /** 结算（只在 running 上生效；重复结算幂等） */
@@ -46,6 +48,10 @@ export interface TasksApi {
   recordVerification(id: string, ok: boolean, reason: string | null): void
   /** 按会话 id 反查任务（「这条会话属于哪条任务」） */
   findByConversation(conversationId: string): Task | undefined
+  /**
+   * F-19：给已有任务**补写**验收条件；已有条件时不覆盖（调用方负责提示未生效）。
+   */
+  declareAcceptance(id: string, accept: TaskAcceptance): void
   /** 同一会话的后续消息：追加一次运行、状态回 running（C3.1，reviewer I-3）；C9 可传 null 覆盖死会话 */
   reopen(id: string, conversationId?: string | null): void
   /** C4：把一步工具轨迹记到「当前会话最近一次运行」（找不到任务/会话就静默跳过） */
@@ -105,11 +111,11 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
 
   return {
     tasks,
-    start(goal) {
+    start(goal, accept) {
       const at = stamp()
       // 秒级时间戳 + 自增序 + 随机后缀：同秒内连建两条不会撞，两个实例同秒也不会撞
       const id = `t${at.toString(36)}${(seq++).toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
-      const t = newTask(goal, id, at)
+      const t = newTask(goal, id, at, accept)
       commit([t, ...tasks.value])
       return t
     },
@@ -124,6 +130,10 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     reopen(id, conversationId) {
       commit(startRun(tasks.value, id, stamp(), conversationId))
+    },
+    declareAcceptance(id, accept) {
+      const next = declareTaskAcceptance(tasks.value, id, accept, stamp())
+      if (next !== tasks.value) commit([...next])
     },
     recordTool(conversationId, trace) {
       const next = appendToolTrace(tasks.value, conversationId, trace, stamp())
