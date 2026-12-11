@@ -2562,6 +2562,46 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
   }, 90_000)
 
   /**
+   * F-19：验收条件的真实入口 —— 下拉选择随发送进任务账本，发送后回默认；
+   * 任务页显示同一句条件（核验只认本次运行证据，UI 只是声明入口）。
+   */
+  it('F-19 验收条件：下拉声明随任务落盘，发送后回默认，任务页可见', async () => {
+    const errs: string[] = []
+    const page = await open({}, errs)
+    await expand(page)
+    await page.select('[data-chat-accept]', 'todo_add')
+    await ask(page, '把牛奶加入待办')
+    await page.waitForSelector('[data-role="assistant"][data-status="done"]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? ''
+        try {
+          return ((JSON.parse(raw) as { tasks?: { accept?: unknown }[] }).tasks ?? []).some((t) => t.accept)
+        } catch {
+          return false
+        }
+      },
+      { timeout: 10000 },
+    )
+    const accept = await page.evaluate(() => {
+      const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? ''
+      try {
+        return (JSON.parse(raw) as { tasks?: { accept?: unknown }[] }).tasks?.[0]?.accept ?? null
+      } catch {
+        return null
+      }
+    })
+    expect(accept).toEqual({ kind: 'tool', tool: 'todo_add' })
+    expect(await page.evaluate(() => (document.querySelector('[data-chat-accept]') as HTMLSelectElement | null)?.value)).toBe(
+      'none',
+    )
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-accept]', { timeout: 15000 })
+    expect(await text(page, '[data-task-accept]')).toContain('验收条件：成功调用「todo_add」')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 90_000)
+
+  /**
    * C9 的正常形态：已停止任务**有会话 id** —— 点「继续」应当打开那次会话（气泡恢复），
    * 草稿仍在，任务仍是已停止（没点发送就不 reopen）。
    */

@@ -24,7 +24,7 @@ import type { ActionExecApi } from '../../src/vue/actionExec'
 import { createAgentForeground, type AgentForegroundApi } from '../../src/vue/agentForeground'
 import type { AgentStreamApi, AgentStreamRequest } from '../../src/vue/agentStream'
 import { createTasks, type TasksApi } from '../../src/vue/useTasks'
-import type { Task, TaskVerification } from '../../src/vue/tasks'
+import type { Task, TaskAcceptance, TaskVerification } from '../../src/vue/tasks'
 import { memoryStorage } from '../../src/vue/store'
 import { createToolExecutor } from '../../src/vue/toolExec'
 import { routeToolCall } from '../../src/vue/mcpTools'
@@ -65,6 +65,8 @@ export interface EvalCase {
   kind: 'complete' | 'incomplete' | 'cancelled'
   goal: string
   turns: EvalTurn[]
+  /** F-19：建任务时声明的验收条件；缺省保持纯聊天兼容 */
+  accept?: TaskAcceptance
   faults?: EvalFaults
   /** 审批按拒绝收尾的工具（wire 名） */
   deny?: string[]
@@ -359,7 +361,7 @@ export async function runEvalCase(
   })
   foreground.attachDock()
 
-  await foreground.runTurn(caseDef.goal, [], [], 'user')
+  await foreground.runTurn(caseDef.goal, [], [], 'user', null, caseDef.accept)
   await waitIdle(foreground, opts.idleTimeoutMs ?? 4000)
   let firstFailure: string[] = []
   if (caseDef.continue) {

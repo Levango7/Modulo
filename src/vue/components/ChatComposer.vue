@@ -21,6 +21,8 @@ const props = defineProps<{
   /** 当前模型轮次（含工具执行）是否可停止；摘要忙碌态不在此列 */
   stoppable: boolean
   thinking: string
+  /** F-19：本次任务的验收条件选项（值由 ChatDock 映射成 TaskAcceptance） */
+  acceptKind: string
   providerModel: string
   usage: { cards: number; used: number; max: number; over: boolean }
   /** 没有引用时的权限行（`permNote` 的返回值，无卡无资料时是 null） */
@@ -37,6 +39,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:draft', v: string): void
   (e: 'update:thinking', v: string): void
+  (e: 'update:acceptKind', v: string): void
   (e: 'input', ev: Event): void
   (e: 'keydown', ev: KeyboardEvent): void
   (e: 'pick', c: CardChoice): void
@@ -116,6 +119,19 @@ defineExpose({
           @change="emit('update:thinking', ($event.target as HTMLSelectElement).value)"
         >
           <option v-for="l in THINKING_LEVELS" :key="l.id" :value="l.id">{{ l.label }}</option>
+        </select>
+      </label>
+      <label class="ctl think accept" title="声明本次任务完成所需的最低证据；默认不声明">
+        验收
+        <select
+          :value="acceptKind"
+          data-chat-accept
+          aria-label="任务验收条件"
+          @change="emit('update:acceptKind', ($event.target as HTMLSelectElement).value)"
+        >
+          <option value="none">默认</option>
+          <option value="any_tool">至少一次工具成功</option>
+          <option value="todo_add">成功写入待办</option>
         </select>
       </label>
       <span v-if="usage.cards" class="ctl ctx" :class="{ over: usage.over }" data-chat-ctx>

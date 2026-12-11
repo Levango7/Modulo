@@ -51,6 +51,20 @@ describe('start：建任务并落盘', () => {
   })
 })
 
+describe('F-19 declareAcceptance：复用任务只补空位并落盘', () => {
+  it('空条件补写后重开可见；已有条件时不再改写', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    const t = api.start('整理待办')
+    api.declareAcceptance(t.id, { kind: 'any_tool' })
+    expect(api.tasks.value[0]!.accept).toEqual({ kind: 'any_tool' })
+    const reopened = createTasks(storage, at(100))
+    expect(reopened.tasks.value[0]!.accept).toEqual({ kind: 'any_tool' })
+    reopened.declareAcceptance(t.id, { kind: 'tool', tool: 'todo_add' })
+    expect(reopened.tasks.value[0]!.accept).toEqual({ kind: 'any_tool' })
+  })
+})
+
 describe('attachRun / settle：状态与链接都落盘', () => {
   it('回填会话 id 后重开可见（任务 + 最近一次 run）', () => {
     const storage = memoryStorage()

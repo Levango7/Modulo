@@ -65,6 +65,19 @@ describe('C10 任务队列纯层：解析与封顶', () => {
     const text = '  长'.repeat(1) + '长'.repeat(TASK_QUEUE_TEXT_MAX + 10)
     expect(Array.from(cutQueueText(text))).toHaveLength(TASK_QUEUE_TEXT_MAX)
   })
+
+  it('F-19：验收条件随队列落盘往返，坏形状不启用', () => {
+    const accept = { kind: 'any_tool' } as const
+    const queued = enqueueTask([], { goal: '加待办', providerId: 'p1', thinking: 'off', accept }, 'q1', 10)
+    expect(queued[0]?.accept).toEqual(accept)
+    const [loaded] = parseTaskQueueDoc(serializeTaskQueue(queued))
+    expect(loaded.accept).toEqual(accept)
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      items: [{ ...item('q2'), accept: { kind: 'tool', tool: '' } }],
+    })
+    expect(parseTaskQueueDoc(raw)[0]?.accept).toBeUndefined()
+  })
 })
 
 describe('C10 任务队列纯层：入队 / 删除 / 取队首', () => {

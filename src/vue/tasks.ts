@@ -30,6 +30,8 @@ export const TASKS_MAX = 50
 export const TASK_RUNS_MAX = 10
 /** 单次运行最多留多少条工具轨迹（环形保留最近） */
 export const TASK_RUN_TOOLS_MAX = 20
+/** 单次运行记住多少个成功工具名（环形轨迹被挤掉后，验收仍有证据；去重后封顶） */
+export const TASK_RUN_OK_TOOLS_MAX = 32
 /** 读取旧台账时的扫描上限：损坏文件塞十万条也只走最后 200 条 */
 const TOOL_TRACE_SCAN_MAX = 200
 /** 工具名 / 参数摘要的展示上限（摘要只用于审计，不存结果正文） */
@@ -138,6 +140,62 @@ export interface ToolTrace {
   error?: string
 }
 
+/**
+ * 任务级验收条件（F-19，2026-12-11）。
+ *
+ * 为什么要有：完成核验只看得见「计划 / 工具 / 产物」。如果模型**一个工具都不调**、
+ * 直接回一句「做完了」，就没有任何证据可核，核验按纯聊天规则 fail-open。
+ * 这条字段让调用方在**建任务时**声明「这条任务算完成的最低证据」，核验按它判。
+ *
+ * v1 三种（都只看本次运行）：
+ * - `any_tool`：至少一次成功工具调用；
+ * - `tool`：指定的 wire 名工具成功调用过；
+ * - `artifact`：产生了指定 kind 的产物（`todo.add` 等）。
+ *
+ * 纪律：只声明证据，不解析模型自然语言；不改变审批语义；旧档没有字段 = 不启用。
+ */
+export type TaskAcceptance =
+  | { kind: 'any_tool' }
+  | { kind: 'tool'; tool: string }
+  | { kind: 'artifact'; artifact: string }
+
+/** 验收条件里的人话名字上限（与工具 wire 名 / 产物 kind 同一量级） */
+export const ACCEPT_NAME_MAX = 64
+
+/** 验收条件 → 一句人话（任务页、状态栏、核验理由共用） */
+export function acceptanceText(a: TaskAcceptance): string {
+  if (a.kind === 'any_tool') return '至少一次成功的工具调用'
+  if (a.kind === 'tool') return `成功调用「${a.tool}」`
+  return `产生「${a.artifact}」产物`
+}
+
+/**
+ * 盘上 / 调用方给的验收条件 → 合法值；坏形状丢成 undefined（旧档兼容）。
+ *
+ * 名字按**安全标识符**收窄（wire 名 / 产物 kind 的实际字符集）：任务页与核验理由会
+ * 原样展示这个名字，不能让盘上/未来调用方借换行、bidi、零宽字符伪装验收条件。
+ * `kind` 只看自己那个字段，**不跨字段猜**（`{kind:'tool', artifact:'x'}` 是坏形状）。
+ */
+const ACCEPT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/
+
+export function cleanAcceptance(v: unknown): TaskAcceptance | undefined {
+  if (!isRec(v)) return undefined
+  if (v.kind === 'any_tool') return { kind: 'any_tool' }
+  if (v.kind !== 'tool' && v.kind !== 'artifact') return undefined
+  const raw = v.kind === 'tool' ? v.tool : v.artifact
+  if (typeof raw !== 'string') return undefined
+  const name = raw.trim()
+  if (!name || name.length > ACCEPT_NAME_MAX || !ACCEPT_NAME_RE.test(name)) return undefined
+  return v.kind === 'tool' ? { kind: 'tool', tool: name } : { kind: 'artifact', artifact: name }
+}
+
+/** 两份验收条件是否同一份（复用任务时用来区分「重复选择」与「想改条件」）。 */
+export function sameAcceptance(a: TaskAcceptance | undefined, b: TaskAcceptance | undefined): boolean {
+  if (!a || !b || a.kind !== b.kind) return false
+  if (a.kind === 'any_tool') return true
+  return a.kind === 'tool' ? (b.kind === 'tool' && a.tool === b.tool) : b.kind === 'artifact' && a.artifact === b.artifact
+}
+
 export interface TaskRun {
   conversationId: string | null
   startedAt: number
@@ -145,6 +203,11 @@ export interface TaskRun {
   status: TaskStatus
   /** C4：这次运行里执行过的工具轨迹（可选；旧档没有字段 = 空，逐字兼容） */
   tools?: ToolTrace[]
+  /**
+   * F-19：本次运行成功过的工具 wire 名（去重、封顶；旧档没有 = 只从 `tools` 推）。
+   * 环形轨迹只留最近 20 条，成功证据被挤出后这里仍能替验收作证。
+   */
+  okTools?: string[]
   /** F-16：这次运行里被采纳的动作计划（可选；旧档没有字段 = 无计划） */
   plan?: PlanStep[]
 }
@@ -165,6 +228,8 @@ export interface Task {
   artifacts?: TaskArtifact[]
   /** 2026-12-08：最近一次完成前核验（可选，旧档没有字段 = 未核验） */
   verification?: TaskVerification
+  /** F-19：任务级验收条件（可选，旧档没有字段 = 不启用） */
+  accept?: TaskAcceptance
   /** 节点权威预留：v1 不写，只做往返保留 */
   owner?: string
   revision?: number
@@ -372,12 +437,20 @@ function cleanRun(v: unknown): TaskRun | null {
   }
   // F-16：坏步骤丢它自己、序号重排；旧档没有 plan 键 = 无计划（不是坏 run）
   const plan = sanitizePlan(v.plan)
+  const okTools: string[] = []
+  for (const x of Array.isArray(v.okTools) ? v.okTools.slice(-TOOL_TRACE_SCAN_MAX) : []) {
+    if (typeof x !== 'string') continue
+    const name = x.trim()
+    if (name && name.length <= TOOL_TRACE_NAME_MAX && ACCEPT_NAME_RE.test(name)) okTools.push(name)
+  }
+  const okUnique = [...new Set(okTools)].slice(-TASK_RUN_OK_TOOLS_MAX)
   return {
     conversationId: conv,
     startedAt,
     endedAt,
     status,
     ...(tools.length ? { tools: tools.slice(-TASK_RUN_TOOLS_MAX) } : {}),
+    ...(okUnique.length ? { okTools: okUnique } : {}),
     ...(plan.length ? { plan } : {}),
   }
 }
@@ -528,6 +601,8 @@ function cleanTask(v: unknown): Task | null {
   if (artifacts) task.artifacts = artifacts
   const verification = cleanVerification(v.verification)
   if (verification) task.verification = verification
+  const accept = cleanAcceptance(v.accept)
+  if (accept) task.accept = accept
   // 节点权威预留字段：原样往返（只认对形状的），不认识就丢
   if (typeof v.owner === 'string' && v.owner) task.owner = v.owner
   if (typeof v.revision === 'number' && Number.isFinite(v.revision)) task.revision = v.revision
@@ -566,7 +641,8 @@ export function serializeTasks(tasks: readonly Task[]): string {
 }
 
 /** 新任务：`running` + 一条还没挂上会话的 run（会话 id 由 `ai_chat` 返回后回填） */
-export function newTask(goal: string, id: string, at: number): Task {
+export function newTask(goal: string, id: string, at: number, accept?: TaskAcceptance): Task {
+  const clean = cleanAcceptance(accept)
   return {
     id,
     goal: cutGoal(goal),
@@ -575,7 +651,31 @@ export function newTask(goal: string, id: string, at: number): Task {
     status: 'running',
     conversationId: null,
     runs: [{ conversationId: null, startedAt: at, endedAt: null, status: 'running' }],
+    ...(clean ? { accept: clean } : {}),
   }
+}
+
+/**
+ * F-19：给一条**已有任务**补写验收条件。
+ *
+ * 只补空位，**绝不覆盖**已有条件 —— 复用任务时用户新选的条件若是独立的声明面，
+ * 覆盖可能把更强的条件悄悄换成更弱的（审查发现的反向绕过面）。已有条件时返回原引用，
+ * 由调用方把「本次选择未生效」说给用户听。
+ */
+export function declareTaskAcceptance(
+  tasks: readonly Task[],
+  id: string,
+  accept: TaskAcceptance,
+  at: number,
+): readonly Task[] {
+  const clean = cleanAcceptance(accept)
+  if (!clean || !id) return tasks
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  if (task.accept) return tasks
+  const next: Task = { ...task, accept: clean, updatedAt: at }
+  return tasks.map((t, i) => (i === idx ? next : t))
 }
 
 /**
@@ -593,11 +693,15 @@ export function startRun(
 ): Task[] {
   return tasks.map((t) => {
     if (t.id !== id) return t
+    // 运行坐标必须在本任务内严格单调：秒级 `at` 在同一秒重开时会让两次 run 撞键，
+    // 旧产物就能替本次运行作证（F-19 审查发现）。往未来借 1 秒，时长口径不变。
+    const last = t.runs[t.runs.length - 1]
+    const startedAt = last ? Math.max(at, last.startedAt + 1) : at
     const runs = [
       ...t.runs,
       {
         conversationId: conversationId === undefined ? t.conversationId : conversationId,
-        startedAt: at,
+        startedAt,
         endedAt: null,
         status: 'running' as const,
       },
@@ -686,6 +790,13 @@ export function findTaskByConversation(tasks: readonly Task[], conversationId: s
   return tasks.find((t) => t.conversationId === conversationId || t.runs.some((r) => r.conversationId === conversationId))
 }
 
+/** 成功工具名滚动汇总：去重后只留最近 N 个；失败/拒绝不入账。 */
+function rollOkTools(run: TaskRun, one?: ToolTrace): string[] {
+  const names = [...(run.okTools ?? [])]
+  if (one?.ok && ACCEPT_NAME_RE.test(one.name)) names.push(one.name)
+  return [...new Set(names)].slice(-TASK_RUN_OK_TOOLS_MAX)
+}
+
 /**
  * 向「当前会话最近一次运行」追加一条工具轨迹（C4）。
  * 找不到任务 / 会话没有对应 run ⇒ **原样返回同一引用**（调用方据此跳过落盘）。
@@ -705,7 +816,10 @@ export function appendToolTrace(
   const runIdx = task.runs.map((r) => r.conversationId).lastIndexOf(conversationId)
   const run = task.runs[runIdx]!
   const tools = [...(run.tools ?? []), one].slice(-TASK_RUN_TOOLS_MAX)
-  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, tools } : r))
+  const okTools = rollOkTools(run, one)
+  const runs = task.runs.map((r, i) =>
+    i === runIdx ? { ...r, tools, ...(okTools.length ? { okTools } : {}) } : r,
+  )
   return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
 }
 
@@ -731,7 +845,10 @@ export function appendToolTraceToTask(
   const runIdx = task.runs.length - 1
   const run = task.runs[runIdx]!
   const tools = [...(run.tools ?? []), one].slice(-TASK_RUN_TOOLS_MAX)
-  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, tools } : r))
+  const okTools = rollOkTools(run, one)
+  const runs = task.runs.map((r, i) =>
+    i === runIdx ? { ...r, tools, ...(okTools.length ? { okTools } : {}) } : r,
+  )
   return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
 }
 

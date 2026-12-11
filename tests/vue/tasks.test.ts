@@ -2,13 +2,18 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  ACCEPT_NAME_MAX,
+  acceptanceText,
   adoptPlan,
   appendTaskArtifact,
   appendToolTrace,
   appendToolTraceToTask,
   attachConversation,
   canResume,
+  cleanAcceptance,
   cutGoal,
+  declareTaskAcceptance,
+  sameAcceptance,
   findTaskByConversation,
   formatRunTools,
   newTask,
@@ -70,6 +75,62 @@ describe('newTask：起一条 running + 一次未挂会话的 run', () => {
 
   it('cutGoal 去首尾空白（目标就是用户那句话，不存两头的空气）', () => {
     expect(cutGoal('  你好  ')).toBe('你好')
+  })
+
+  it('F-19：验收条件随任务序列化往返；旧任务没有字段就不启用', () => {
+    const accept = { kind: 'tool', tool: 'todo_add' } as const
+    const t = newTask('加一条待办', 't-accept', 7, accept)
+    expect(t.accept).toEqual(accept)
+    expect(acceptanceText(t.accept!)).toBe('成功调用「todo_add」')
+    const [loaded] = parseTasksDoc(serializeTasks([t]))
+    expect(loaded.accept).toEqual(accept)
+    expect(newTask('纯聊天', 't-chat', 7).accept).toBeUndefined()
+  })
+
+  it('F-19：盘上坏验收条件丢成 undefined；合法三种保留并trim', () => {
+    expect(cleanAcceptance(null)).toBeUndefined()
+    expect(cleanAcceptance({ kind: 'unknown' })).toBeUndefined()
+    expect(cleanAcceptance({ kind: 'unknown', tool: 'x' })).toBeUndefined()
+    expect(cleanAcceptance({ kind: 'tool', tool: '' })).toBeUndefined()
+    expect(cleanAcceptance({ kind: 'tool', artifact: 'todo.add' })).toBeUndefined()
+    expect(cleanAcceptance({ kind: 'artifact', tool: 'todo_add' })).toBeUndefined()
+    expect(cleanAcceptance({ kind: 'tool', tool: 'todo_add\n伪造' })).toBeUndefined()
+    expect(cleanAcceptance({ kind: 'tool', tool: 'todo\u202e_add' })).toBeUndefined()
+    expect(cleanAcceptance({ kind: 'artifact', artifact: 'x'.repeat(ACCEPT_NAME_MAX + 1) })).toBeUndefined()
+    expect(cleanAcceptance({ kind: 'any_tool' })).toEqual({ kind: 'any_tool' })
+    expect(cleanAcceptance({ kind: 'tool', tool: '  todo_add  ' })).toEqual({ kind: 'tool', tool: 'todo_add' })
+    expect(cleanAcceptance({ kind: 'artifact', artifact: ' todo.add ' })).toEqual({
+      kind: 'artifact',
+      artifact: 'todo.add',
+    })
+    expect(acceptanceText({ kind: 'any_tool' })).toContain('至少一次')
+    expect(acceptanceText({ kind: 'artifact', artifact: 'todo.add' })).toContain('todo.add')
+    expect(sameAcceptance({ kind: 'any_tool' }, { kind: 'any_tool' })).toBe(true)
+    expect(sameAcceptance({ kind: 'tool', tool: 'todo_add' }, { kind: 'tool', tool: 'todo_add' })).toBe(true)
+    expect(sameAcceptance({ kind: 'tool', tool: 'todo_add' }, { kind: 'any_tool' })).toBe(false)
+    expect(sameAcceptance({ kind: 'artifact', artifact: 'todo.add' }, { kind: 'artifact', artifact: 'todo.add' })).toBe(true)
+    expect(sameAcceptance({ kind: 'artifact', artifact: 'todo.add' }, { kind: 'artifact', artifact: 'memory.add' })).toBe(
+      false,
+    )
+    expect(sameAcceptance(undefined, { kind: 'any_tool' })).toBe(false)
+  })
+
+  it('F-19：复用任务只补空位，已有验收条件绝不覆盖；startRun 的同秒重开坐标必须单调', () => {
+    const list = [T(), T({ id: 't2', accept: { kind: 'tool', tool: 'todo_add' } })]
+    const filled = declareTaskAcceptance(list, 't1', { kind: 'any_tool' }, 200)
+    expect(filled[0]!.accept).toEqual({ kind: 'any_tool' })
+    expect(filled[0]!.updatedAt).toBe(200)
+    expect(declareTaskAcceptance(filled, 't2', { kind: 'any_tool' }, 200)).toBe(filled)
+    expect(declareTaskAcceptance(filled, 'nope', { kind: 'any_tool' }, 200)).toBe(filled)
+    expect(declareTaskAcceptance(filled, '', { kind: 'any_tool' }, 200)).toBe(filled)
+    expect(declareTaskAcceptance(filled, 't1', { kind: 'tool', tool: 'x'.repeat(ACCEPT_NAME_MAX + 1) }, 200)).toBe(filled)
+
+    const first = startRun([T()], 't1', 100) // 原 run 也是 100：同秒不能撞键
+    expect(first[0]!.runs.map((r) => r.startedAt)).toEqual([100, 101])
+    const second = startRun(first, 't1', 101)
+    expect(second[0]!.runs.map((r) => r.startedAt)).toEqual([100, 101, 102])
+    const noRuns = startRun([T({ runs: [] })], 't1', 100)
+    expect(noRuns[0]!.runs[0]!.startedAt).toBe(100)
   })
 })
 
@@ -176,6 +237,28 @@ describe('parseTasksDoc：坏档逐条丢弃', () => {
     expect(badOwner.owner).toBeUndefined()
     expect(badOwner.revision).toBeUndefined()
     expect(badOwner.externalRunId).toBeUndefined()
+  })
+
+  it('F-19：okTools 读档逐项清洗（非字符串/空/超长/非法名丢弃、去重）', () => {
+    const raw = JSON.stringify({
+      schemaVersion: 1,
+      tasks: [
+        {
+          ...T(),
+          runs: [
+            {
+              conversationId: 'c1',
+              startedAt: 1,
+              endedAt: null,
+              status: 'running',
+              okTools: ['todo_add', 'todo_add', '', 'bad name', 'x'.repeat(65), 42, 'todo_done'],
+            },
+          ],
+        },
+      ],
+    })
+    const [t] = parseTasksDoc(raw)
+    expect(t.runs[0]!.okTools).toEqual(['todo_add', 'todo_done'])
   })
 
   it('节点权威预留字段原样往返（owner / revision / externalRunId）', () => {
@@ -360,7 +443,8 @@ describe('同一条任务再跑一次（1 任务 : N runs）', () => {
     let tasks: Task[] = [T()]
     for (let i = 0; i < TASK_RUNS_MAX + 3; i++) tasks = startRun(tasks, 't1', 100 + i)
     expect(tasks[0]!.runs).toHaveLength(TASK_RUNS_MAX)
-    expect(tasks[0]!.runs.at(-1)!.startedAt).toBe(100 + TASK_RUNS_MAX + 2)
+    // 同秒重开按 1 秒借位（运行坐标必须在本任务内严格单调），最后一条比传入的 at 大 1
+    expect(tasks[0]!.runs.at(-1)!.startedAt).toBe(100 + TASK_RUNS_MAX + 3)
   })
 })
 
@@ -482,6 +566,20 @@ describe('C4：工具轨迹（toolTrace）', () => {
     expect(tools).toHaveLength(TASK_RUN_TOOLS_MAX)
     expect(tools[0]!.name).toBe('t5')
     expect(tools.at(-1)!.name).toBe(`t${TASK_RUN_TOOLS_MAX + 4}`)
+  })
+
+  it('F-19：成功工具名另有滚动汇总，被轨迹环挤出后仍能替验收作证', () => {
+    let list: readonly Task[] = [T({ conversationId: 'c1', runs: [run('c1')] })]
+    list = appendToolTrace(list, 'c1', { name: 'todo_add', argsHint: '', ok: true, ms: 1 }, 1)
+    for (let i = 0; i < TASK_RUN_TOOLS_MAX; i++) {
+      list = appendToolTrace(list, 'c1', { name: `fail${i}`, argsHint: '', ok: false, ms: 1 }, i + 2)
+    }
+    const one = list[0]!.runs[0]!
+    expect(one.tools).toHaveLength(TASK_RUN_TOOLS_MAX)
+    expect(one.tools?.some((t) => t.ok)).toBe(false) // 成功轨迹已被挤出
+    expect(one.okTools).toEqual(['todo_add']) // 汇总还记着
+    const unsafe = appendToolTrace(list, 'c1', { name: 'bad name', argsHint: '', ok: true, ms: 1 }, 99)
+    expect(unsafe[0]!.runs[0]!.okTools).toEqual(['todo_add']) // 不安全名字不进汇总（与读档同一口径）
   })
 
   it('读档：坏轨迹逐条丢弃、旧档没有 tools 字段照常读', () => {

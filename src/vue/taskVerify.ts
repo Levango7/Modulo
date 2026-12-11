@@ -12,13 +12,14 @@
  * 四条纪律：
  * 1. 纯函数、只读任务账本；不碰存储 / 界面 / 网络。
  * 2. **只认本次运行**：旧运行的计划/产物不能替本次运行作证。
- * 3. 宁可不判：纯聊天（无计划、无工具）直接通过 —— 没有状态可核验，不制造假失败。
+ * 3. 宁可不判：未声明验收条件的纯聊天（无计划、无工具）直接通过，不制造假失败；
+ *    声明了验收条件就必须见到对应证据，不能再按纯聊天放行（F-19）。
  * 4. 理由必须是人话，且只含任务账本里的脱敏字段（工具名 / 计划标题），不带本机路径。
  */
 
-import type { Task } from './tasks'
+import type { Task, TaskAcceptance, TaskRun } from './tasks'
 
-export type TaskVerifyCode = 'ok' | 'plan_open' | 'write_failed' | 'tools_all_failed'
+export type TaskVerifyCode = 'ok' | 'accept_missing' | 'plan_open' | 'write_failed' | 'tools_all_failed'
 
 export interface TaskVerifyResult {
   ok: boolean
@@ -37,11 +38,31 @@ function hasWriteEvidence(task: Task, runStartedAt: number): boolean {
   return tools.some((t) => t.ok && (t.risk === 'write' || t.risk === 'unknown'))
 }
 
+/** 验收条件缺哪一句证据；满足返回 null。只认本次运行，旧运行不能替本次作证。 */
+function acceptanceGap(task: Task, run: TaskRun, accept: TaskAcceptance): string | null {
+  const tools = run.tools ?? []
+  // okTools 是成功工具名的滚动汇总：环形轨迹只留最近 20 条，成功证据被挤出后仍能作证
+  const okNames = new Set([...(run.okTools ?? []), ...tools.filter((t) => t.ok).map((t) => t.name)])
+  if (accept.kind === 'any_tool') {
+    return okNames.size ? null : '本次运行没有一次成功的工具调用'
+  }
+  if (accept.kind === 'tool') {
+    if (okNames.has(accept.tool)) return null
+    return tools.some((t) => t.name === accept.tool)
+      ? `工具「${accept.tool}」本次调用都失败或被拒绝`
+      : `还没有调用「${accept.tool}」`
+  }
+  return (task.artifacts ?? []).some((a) => a.kind === accept.artifact && a.runStartedAt === run.startedAt)
+    ? null
+    : `本次运行还没有产生「${accept.artifact}」产物`
+}
+
 /**
  * 判定一次运行结束时任务是否真的完成。
  *
  * 规则（保守，先钉住最常见的“假完成”）：
  * - 本次运行动作计划还有 `proposed` / `failed` 步 ⇒ 未完成；
+ * - 声明了验收条件但本次运行没有对应成功工具 / 产物 ⇒ 未完成；
  * - 本次有写/外部工具失败/被拒，且没有成功写入/产物 ⇒ 未完成（成功只读不能抵）；
  * - 本次工具全部失败/被拒，且无写成功/产物 ⇒ 未完成；
  * - 其余（纯聊天、只读成功、至少一个成功写、有计划且已收尾）⇒ 通过。
@@ -49,7 +70,13 @@ function hasWriteEvidence(task: Task, runStartedAt: number): boolean {
 export function verifyTaskCompletion(task: Task | null | undefined): TaskVerifyResult {
   if (!task) return OK
   const run = task.runs[task.runs.length - 1]
-  if (!run) return OK
+  if (!run) {
+    // 没有运行记录就没有任何本次证据；声明了验收条件时不能按纯聊天放行
+    if (task.accept) {
+      return { ok: false, code: 'accept_missing', reason: '验收条件未满足：没有本次运行记录' }
+    }
+    return OK
+  }
   const plan = run.plan ?? []
   const open = plan.filter((s) => s.status === 'proposed' || s.status === 'failed')
   if (open.length) {
@@ -60,10 +87,17 @@ export function verifyTaskCompletion(task: Task | null | undefined): TaskVerifyR
       reason: `本次计划还有 ${open.length} 步未完成${first ? `（「${first.title}」）` : ''}`,
     }
   }
+  // F-19：声明了验收条件时，「没调工具直接说完成」不再走纯聊天 fail-open。
+  // 计划未收尾仍优先报 plan_open；这里只补「完成所需的最低证据」。
+  if (task.accept) {
+    const gap = acceptanceGap(task, run, task.accept)
+    if (gap) return { ok: false, code: 'accept_missing', reason: `验收条件未满足：${gap}` }
+  }
   const tools = run.tools ?? []
   if (!tools.length) return OK
   if (hasWriteEvidence(task, run.startedAt)) return OK
-  if (!tools.some((t) => t.ok)) {
+  const anyToolOk = tools.some((t) => t.ok) || (run.okTools?.length ?? 0) > 0
+  if (!anyToolOk) {
     return {
       ok: false,
       code: 'tools_all_failed',
