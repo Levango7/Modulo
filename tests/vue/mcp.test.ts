@@ -120,6 +120,20 @@ describe('validateDraft：同一道字段闸门', () => {
     if (!r.ok) expect(r.error).toContain('换行')
   })
 
+  it('U+2028/U+2029 在名字、命令、参数三格都被拒收（JS \\s 与 splitArgs 口径分叉）', () => {
+    for (const sep of ['\u2028', '\u2029']) {
+      for (const one of [
+        draft({ name: `文件${sep}二` }),
+        draft({ command: `npx${sep}whoami` }),
+        draft({ args: `-y${sep}server-filesystem` }),
+      ]) {
+        const r = validateDraft(one)
+        expect(r.ok).toBe(false)
+        if (!r.ok) expect(r.error).toContain('换行')
+      }
+    }
+  })
+
   it('命令上限 260 码点', () => {
     expect(validateDraft(draft({ command: 'c'.repeat(260) })).ok).toBe(true)
     expect(validateDraft(draft({ command: 'c'.repeat(261) })).ok).toBe(false)

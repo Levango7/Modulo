@@ -30,9 +30,12 @@ fn point_count(s: &str) -> usize {
     s.chars().count()
 }
 
-/// 换行 / 回车 / NUL 一律拒收：命令要交给进程执行，静默改写 argv 比报错更危险。
+/// 换行 / 回车 / NUL / U+2028（行分隔符）/ U+2029（段分隔符）一律拒收：命令要交给进程执行，
+/// 静默改写 argv 比报错更危险。U+2028/U+2029 在 JS 的 `\s` 里算行终止符，但 splitArgs 只认
+/// 空格/制表 —— 不放行会让「编辑→保存」往返静默改写 argv，且 Rust spawn 侧会原样传，跨层分叉。
 fn has_control(s: &str) -> bool {
-    s.chars().any(|c| c == '\n' || c == '\r' || c == '\0')
+    s.chars()
+        .any(|c| c == '\n' || c == '\r' || c == '\0' || c == '\u{2028}' || c == '\u{2029}')
 }
 
 /// `s` + 数字且首位非 0（TS 侧 `/^s[1-9][0-9]*$/`）。
@@ -224,6 +227,13 @@ mod tests {
     fn 未确认即拒() {
         assert!(require_confirmed(false, "甲").is_err());
         assert!(require_confirmed(true, "甲").is_ok());
+    }
+
+    #[test]
+    fn 行分隔符与段分隔符也判控制字符() {
+        assert!(has_control("a\u{2028}b"));
+        assert!(has_control("a\u{2029}b"));
+        assert!(!has_control("普通串"));
     }
 }
 
