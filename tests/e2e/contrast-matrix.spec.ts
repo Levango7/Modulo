@@ -3,7 +3,7 @@
  * ----------------------------------------------------------------------------
  * 从 Interaction 的 visual-kit 移植（corps 试点之后的第三站，puppeteer 适配层）。
  * 守护的是**渲染层不变量**（不依赖像素基线，本机与 CI 结果一致）：
- *   ① 三皮肤（aurora/ink/candy）× 明暗两主题的令牌配对对比度 ≥ 实测基线 × 0.9
+ *   ① 四皮肤（aurora/ink/candy/glass）× 明暗两主题的令牌配对对比度 ≥ 实测基线 × 0.9
  *   ② 令牌本身有值（缺失会让皮肤静默退化）
  *   ③ 默认皮肤无横向溢出
  *
@@ -36,7 +36,7 @@ import { CONTRAST_INJECT, ABS_FLOOR, TOLERANCE, applySkin, readPairs, dumpReport
 const EXE = chromePath()
 const skip = !EXE
 
-const SKINS = ['aurora', 'ink', 'candy']
+const SKINS = ['aurora', 'ink', 'candy', 'glass']
 const THEMES = ['light', 'dark']
 
 /** 关键前景/背景令牌配对（Modulo 特定：text-1..3 文字档 / accent / c-red × bg-page/bg-card-solid）。 */
@@ -52,6 +52,8 @@ const PAIRS: Record<string, [string, string]> = {
      （实测 text-1/brand-50 = aurora 1.04 / ink 1.01 / candy 1.01，全部低于
      ABS_FLOOR 1.5）从门禁底下溜了过去。补上这一对，把那条路径钉住。 */
   'text-1/brand-50': ['--text-1', '--brand-50'],
+  /* 选中态实底：按钮 / 设置皮肤卡用 --on-accent 压字，浅品牌色皮肤（雾璃暗色）靠它兜底 */
+  'on-accent/accent': ['--on-accent', '--accent'],
 }
 
 /** 基线表（2026-10-14 probe.mjs 实测；键与 PAIRS 同集）。
@@ -82,6 +84,7 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 4.76,
       'c-red/bg-page': 3.13,
       'text-1/brand-50': 14.49,
+      'on-accent/accent': 5.72,
     },
     dark: {
       'text-1/bg-page': 14.6,
@@ -91,6 +94,7 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 6.84,
       'c-red/bg-page': 4.67,
       'text-1/brand-50': 10.4,
+      'on-accent/accent': 2.57,
     },
   },
   ink: {
@@ -102,6 +106,7 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 4.52,
       'c-red/bg-page': 3.35,
       'text-1/brand-50': 15.39,
+      'on-accent/accent': 5.07,
     },
     dark: {
       'text-1/bg-page': 17.65,
@@ -111,6 +116,7 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 7.54,
       'c-red/bg-page': 5.17,
       'text-1/brand-50': 13.31,
+      'on-accent/accent': 2.58,
     },
   },
   candy: {
@@ -122,6 +128,7 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 2.68,
       'c-red/bg-page': 3.43,
       'text-1/brand-50': 14.11,
+      'on-accent/accent': 2.94,
     },
     dark: {
       'text-1/bg-page': 16.13,
@@ -131,11 +138,37 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 6.26,
       'c-red/bg-page': 4.89,
       'text-1/brand-50': 11.97,
+      'on-accent/accent': 2.94,
+    },
+  },
+  /* 2026-12-13 新增「雾璃」：环境光底 + 雾面卡。基线为同一探针实测；
+     亮色 accent/bg-page 4.44 略低于 AA 4.5，只用于局部强调（不承担正文），
+     text-3 3.95 是弱化档 —— 两者都由 PAIRS 里的下限守住回归，不冒充正文色。 */
+  glass: {
+    light: {
+      'text-1/bg-page': 13.35,
+      'text-2/bg-page': 5.95,
+      'text-3/bg-page': 3.95,
+      'text-1/bg-card-solid': 15.83,
+      'accent/bg-page': 4.44,
+      'c-red/bg-page': 3.05,
+      'text-1/brand-50': 13.9,
+      'on-accent/accent': 5.47,
+    },
+    dark: {
+      'text-1/bg-page': 17.6,
+      'text-2/bg-page': 10.98,
+      'text-3/bg-page': 6.53,
+      'text-1/bg-card-solid': 15.93,
+      'accent/bg-page': 13.01,
+      'c-red/bg-page': 5.11,
+      'text-1/brand-50': 11.6,
+      'on-accent/accent': 11.2,
     },
   },
 }
 
-describe.skipIf(skip)('渲染层对比度矩阵（三皮肤 × 明暗）', () => {
+describe.skipIf(skip)('渲染层对比度矩阵（四皮肤 × 明暗）', () => {
   it('每套皮肤/主题的配对对比度不低于实测基线，且令牌非空、无横向溢出', async () => {
     const browser = await puppeteer.launch({
       executablePath: EXE!,

@@ -59,6 +59,9 @@ const disk = computed(() => {
   if (!d) return null
   return { mount: d.mount, frac: barFrac(d.used, d.total), used: formatSize(d.used), total: formatSize(d.total) }
 })
+/** 环形变体：r=17、周长 2πr；dasharray 直接给「已用弧长 + 整圈」。 */
+const RING_LEN = 2 * Math.PI * 17
+const ringDash = (frac: number): string => `${Math.max(0, Math.min(1, frac)) * RING_LEN} ${RING_LEN}`
 
 onMounted(() => {
   if (!isDesktop) return
@@ -78,34 +81,67 @@ onBeforeUnmount(() => {
       </template>
 
       <template v-else-if="stats">
-        <div class="row" title="CPU">
-          <Cpu :size="12" class="ico" />
-          <div class="meter">
-            <i :style="{ width: `${barFrac(stats.cpuPercent, 100) * 100}%` }" />
+        <div v-if="variant === 'ring'" class="rings">
+          <div class="ring" title="CPU">
+            <svg viewBox="0 0 44 44" aria-hidden="true">
+              <circle class="track" cx="22" cy="22" r="17" />
+              <circle
+                class="fill"
+                cx="22"
+                cy="22"
+                r="17"
+                :stroke-dasharray="ringDash(barFrac(stats.cpuPercent, 100))"
+              />
+            </svg>
+            <span class="ring-txt">
+              <b>{{ cpuReady ? `${Math.round(stats.cpuPercent)}%` : '…' }}</b>
+              <em>CPU</em>
+            </span>
           </div>
-          <span class="val">
-            <template v-if="cpuReady">{{ Math.round(stats.cpuPercent) }}%</template>
-            <template v-else>采样中</template>
-          </span>
-        </div>
-        <div class="row" title="内存">
-          <MemoryStick :size="12" class="ico" />
-          <div class="meter">
-            <i v-if="mem" :style="{ width: `${mem.frac * 100}%` }" />
+          <div class="ring" title="内存">
+            <svg viewBox="0 0 44 44" aria-hidden="true">
+              <circle class="track" cx="22" cy="22" r="17" />
+              <circle class="fill mem" cx="22" cy="22" r="17" :stroke-dasharray="ringDash(mem?.frac ?? 0)" />
+            </svg>
+            <span class="ring-txt">
+              <b>{{ mem ? `${Math.round(mem.frac * 100)}%` : '—' }}</b>
+              <em>内存</em>
+            </span>
           </div>
-          <span class="val">{{ mem ? `${mem.used} / ${mem.total}` : '—' }}</span>
         </div>
-        <div v-if="variant !== 'mini'" class="row" :title="disk?.mount ?? '磁盘'">
-          <HardDrive :size="12" class="ico" />
-          <div class="meter">
-            <i v-if="disk" :style="{ width: `${disk.frac * 100}%` }" />
+        <template v-else>
+          <div class="row" title="CPU">
+            <Cpu :size="12" class="ico" />
+            <div class="meter">
+              <i :style="{ width: `${barFrac(stats.cpuPercent, 100) * 100}%` }" />
+            </div>
+            <span class="val">
+              <template v-if="cpuReady">{{ Math.round(stats.cpuPercent) }}%</template>
+              <template v-else>采样中</template>
+            </span>
           </div>
-          <span class="val">{{ disk ? `${disk.used} / ${disk.total}` : '—' }}</span>
-        </div>
-        <div v-if="variant !== 'mini'" class="row" title="网速（下 / 上）">
-          <ArrowDownUp :size="12" class="ico" />
-          <span class="val wide">{{ formatSize(rate.rx) }}/s ↓ · {{ formatSize(rate.tx) }}/s ↑</span>
-        </div>
+          <div class="row" title="内存">
+            <MemoryStick :size="12" class="ico" />
+            <div class="meter">
+              <i v-if="mem" :style="{ width: `${mem.frac * 100}%` }" />
+            </div>
+            <span class="val">{{ mem ? `${mem.used} / ${mem.total}` : '—' }}</span>
+          </div>
+          <div v-if="variant !== 'mini'" class="row" :title="disk?.mount ?? '磁盘'">
+            <HardDrive :size="12" class="ico" />
+            <div class="meter">
+              <i v-if="disk" :style="{ width: `${disk.frac * 100}%` }" />
+            </div>
+            <span class="val">{{ disk ? `${disk.used} / ${disk.total}` : '—' }}</span>
+          </div>
+          <div v-if="variant !== 'mini'" class="row" title="网速（下 / 上）">
+            <ArrowDownUp :size="12" class="ico" />
+            <span class="val wide">{{ formatSize(rate.rx) }}/s ↓ · {{ formatSize(rate.tx) }}/s ↑</span>
+          </div>
+        </template>
+        <p v-if="variant === 'ring'" class="cap">
+          <template v-if="disk">磁盘 {{ disk.used }} / {{ disk.total }} · </template>↓ {{ formatSize(rate.rx) }}/s · ↑ {{ formatSize(rate.tx) }}/s
+        </p>
       </template>
 
       <template v-else>
@@ -168,5 +204,62 @@ onBeforeUnmount(() => {
   font-size: clamp(11px, 2.2cqw, 12px);
   color: var(--text-3);
   line-height: 1.5;
+}
+.rings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(6px, 2cqw, 16px);
+  align-items: center;
+}
+.ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+}
+.ring svg {
+  width: min(100%, 96px);
+  aspect-ratio: 1;
+  transform: rotate(-90deg);
+}
+.ring circle {
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.ring .track {
+  stroke: color-mix(in srgb, var(--text-3) 20%, transparent);
+}
+.ring .fill {
+  stroke: var(--mod, var(--brand-500));
+  transition: stroke-dasharray var(--dur-pop) var(--ease-out);
+}
+.ring .fill.mem {
+  stroke: color-mix(in srgb, var(--mod, var(--brand-500)) 70%, var(--c-purple, #8b5cf6));
+}
+.ring-txt {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  line-height: 1.1;
+}
+.ring-txt b {
+  font-size: clamp(14px, 4.2cqw, 20px);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+}
+.ring-txt em {
+  font-style: normal;
+  font-size: clamp(9px, 2cqw, 11px);
+  color: var(--text-3);
+}
+.cap {
+  margin: 0;
+  font-size: clamp(10px, 2cqw, 11px);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 </style>

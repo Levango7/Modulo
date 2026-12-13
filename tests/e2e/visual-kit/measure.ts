@@ -3,7 +3,7 @@
  * ----------------------------------------------------------------------------
  * 与 Interaction/corps 的 Playwright 版同源，差异在 driver：
  *   · applySkin(page, { skin, theme }) —— 切皮肤（data-skin）+ 主题（data-theme）。
- *     Modulo 的皮肤是 data-skin（aurora/ink/candy），主题是 data-theme（light 默认/dark）。
+ *     Modulo 的皮肤是 data-skin（aurora/ink/candy/glass），主题是 data-theme（light 默认/dark）。
  *   · readPairs(page, pairs, baseToken) —— 读令牌配对的对比度。
  *     **Modulo 特有一层：半透明令牌合成** —— 皮肤的 --bg-card / --frost-surface 等是
  *     rgba 半透明，直接当不透明色算对比度会用错底；先按 baseToken（默认 --bg-page，

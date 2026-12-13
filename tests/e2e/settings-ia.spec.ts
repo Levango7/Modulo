@@ -110,9 +110,9 @@ describe.skipIf(skip)('F-10 设置分组（桌面形态）', () => {
 
     expect(await navTitles(page)).toEqual(['外观', '版面与方案', '数据', '提醒', '桌面', '实验室', '关于'])
 
-    // 外观：三张皮肤卡
+    // 外观：四张皮肤卡（aurora / ink / candy / glass）
     await clickGroup(page, 'appearance')
-    expect(await page.evaluate(() => document.querySelectorAll('.panel .skin').length)).toBe(3)
+    expect(await page.evaluate(() => document.querySelectorAll('.panel .skin').length)).toBe(4)
     expect(await groupText(page)).toContain('强调色')
 
     // 版面与方案：模板入口 + 方案册

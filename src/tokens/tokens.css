@@ -11,6 +11,8 @@
    ③ 强调色只用一个（深林绿），不与「蓝紫渐变」那代 AI 产品撞脸。 */
 :root {
   --accent: #3a7062;
+  /* 选中态实底上的文字色（品牌色很浅时由皮肤改深，例如雾璃暗色的薄荷绿） */
+  --on-accent: #fff;
   /* 2026-11-23 第三十八笔（用户反馈「界面亮度太高、各区域和底布区别不明显」）：
      表面梯度重排 —— 页面底加深一档与卡面拉开、次级表面居中、发丝线可见化、阴影微强。
      原值（2026-11-05 起）：--bg-page #faf9f7 / --bg-card-soft #f3f1ed /
@@ -174,7 +176,7 @@ button:active {
 button[data-active='true'] {
   background: var(--brand-500);
   border-color: var(--brand-600);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 :focus-visible {
@@ -429,6 +431,85 @@ input[type='checkbox'] {
 }
 [data-skin='candy'] button {
   border-radius: var(--radius-pill);
+}
+
+/* ---- skin: glass 雾璃 —— 雾面玻璃 + 环境光底（2026-12-13，自 X-Hub 观感收敛）
+   为什么单独给亮暗两档写全量：`[data-skin='glass']`（0,1,0）与 `[data-theme='dark']`
+   同特异性，后写的块会把暗色值盖掉；两档都带 `[data-theme=…]`（0,2,0）才互不污染。
+   边界：**默认仍是 aurora 素纸**；这一档只在用户主动切皮肤时生效。卡面用半透明 +
+   backdrop-filter，`--bg-card-solid` 仍是实色语义（对比度矩阵量它，不量雾面）。
+   玻璃只加在 .card / Dock 这类大面，不给每个伪元素再叠 blur。 */
+[data-skin='glass']:not([data-theme='dark']) {
+  --accent: #0f766e;
+  --bg-page: #dfe9ef;
+  --app-bg:
+    radial-gradient(900px 520px at 8% -10%, rgba(94, 234, 212, 0.28), transparent 60%),
+    radial-gradient(820px 520px at 96% 2%, rgba(96, 165, 250, 0.22), transparent 58%),
+    radial-gradient(760px 520px at 50% 112%, rgba(251, 191, 36, 0.12), transparent 62%),
+    var(--bg-page);
+  --bg-card: rgba(255, 255, 255, 0.82);
+  --bg-card-solid: #f8fbfd;
+  --bg-card-soft: rgba(255, 255, 255, 0.56);
+  --input-bg: rgba(255, 255, 255, 0.72);
+  --frost-surface: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(243, 249, 252, 0.74));
+  --frost-edge: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --bg-glass: rgba(255, 255, 255, 0.58);
+  --glass-blur: 18px;
+  --text-1: #12212a;
+  --text-2: #425969;
+  --text-3: #5f7484;
+  --text-4: #6c7f8e;
+  --border-soft: rgba(18, 33, 42, 0.13);
+  --border-strong: rgba(18, 33, 42, 0.22);
+  --scrim: rgba(9, 20, 28, 0.35);
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --shadow-card: 0 1px 2px rgba(16, 40, 55, 0.06), 0 14px 34px rgba(16, 40, 55, 0.12);
+  --shadow-hover: 0 2px 6px rgba(16, 40, 55, 0.09), 0 20px 44px rgba(16, 40, 55, 0.18);
+  color-scheme: light;
+}
+[data-skin='glass'][data-theme='dark'] {
+  --accent: #5eead4;
+  /* 薄荷绿实底上白字只有 ~1.48:1；选中态改用深墨绿字 */
+  --on-accent: #06231f;
+  --bg-page: #0a0f14;
+  --app-bg:
+    radial-gradient(900px 520px at 8% -10%, rgba(45, 212, 191, 0.18), transparent 60%),
+    radial-gradient(820px 520px at 96% 2%, rgba(59, 130, 246, 0.2), transparent 58%),
+    radial-gradient(760px 520px at 50% 112%, rgba(251, 191, 36, 0.08), transparent 62%),
+    var(--bg-page);
+  --bg-card: rgba(17, 27, 36, 0.72);
+  --bg-card-solid: #111b24;
+  --bg-card-soft: rgba(255, 255, 255, 0.055);
+  --input-bg: #0f1821;
+  --frost-surface: linear-gradient(180deg, rgba(24, 37, 48, 0.84), rgba(13, 22, 30, 0.72));
+  --frost-edge: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --bg-glass: rgba(20, 34, 44, 0.55);
+  --glass-blur: 18px;
+  --text-1: #eef6fb;
+  --text-2: #b4c6d5;
+  --text-3: #8499ab;
+  --text-4: #91a5b6;
+  --border-soft: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.22);
+  --scrim: rgba(0, 0, 0, 0.55);
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 18px 44px rgba(0, 0, 0, 0.35);
+  --shadow-hover: 0 2px 8px rgba(0, 0, 0, 0.5), 0 24px 56px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}
+[data-skin='glass'] .card {
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
+}
+[data-skin='glass'] .card-head {
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-soft) 70%, transparent);
 }
 
 /* ---- 卡组件懒加载占位（2026-10-17 #11/#12）----

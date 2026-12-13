@@ -43,6 +43,7 @@ export const REGISTRY: ModuleRegistry = [
     variants: [
       { id: 'bars', name: '三条进度', minW: 3, minH: 2, idealW: 4, idealH: 3 },
       { id: 'year', name: '只报今年', minW: 2, minH: 2, idealW: 3, idealH: 2 },
+      { id: 'rings', name: '三环', minW: 3, minH: 3, idealW: 4, idealH: 4 },
     ],
   },
   {
@@ -341,6 +342,7 @@ export const REGISTRY: ModuleRegistry = [
     variants: [
       { id: 'panel', name: '全指标', minW: 3, minH: 3, idealW: 4, idealH: 4 },
       { id: 'mini', name: '精简', minW: 2, minH: 2, idealW: 3, idealH: 3 },
+      { id: 'ring', name: '双环', minW: 3, minH: 3, idealW: 4, idealH: 4 },
     ],
   },
   {

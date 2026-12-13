@@ -444,6 +444,9 @@ section h3 {
 .dot[data-s='candy'] {
   background: linear-gradient(135deg, #ffd9a0, #ff5c8a);
 }
+.dot[data-s='glass'] {
+  background: linear-gradient(135deg, rgba(94, 234, 212, 0.9), rgba(59, 130, 246, 0.75));
+}
 .tick {
   position: absolute;
   top: 6px;
@@ -454,7 +457,7 @@ section h3 {
 .skin[data-active='true'] .name,
 .skin[data-active='true'] .desc,
 .skin[data-active='true'] .tick {
-  color: #fff;
+  color: var(--on-accent);
 }
 .skin[data-active='true'] .desc {
   opacity: 0.82;
