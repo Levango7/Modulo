@@ -457,7 +457,7 @@ section h3 {
 .skin[data-active='true'] .name,
 .skin[data-active='true'] .desc,
 .skin[data-active='true'] .tick {
-  color: #fff;
+  color: var(--on-accent);
 }
 .skin[data-active='true'] .desc {
   opacity: 0.82;

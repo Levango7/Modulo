@@ -11,6 +11,8 @@
    ③ 强调色只用一个（深林绿），不与「蓝紫渐变」那代 AI 产品撞脸。 */
 :root {
   --accent: #3a7062;
+  /* 选中态实底上的文字色（品牌色很浅时由皮肤改深，例如雾璃暗色的薄荷绿） */
+  --on-accent: #fff;
   /* 2026-11-23 第三十八笔（用户反馈「界面亮度太高、各区域和底布区别不明显」）：
      表面梯度重排 —— 页面底加深一档与卡面拉开、次级表面居中、发丝线可见化、阴影微强。
      原值（2026-11-05 起）：--bg-page #faf9f7 / --bg-card-soft #f3f1ed /
@@ -174,7 +176,7 @@ button:active {
 button[data-active='true'] {
   background: var(--brand-500);
   border-color: var(--brand-600);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 :focus-visible {
@@ -470,6 +472,8 @@ input[type='checkbox'] {
 }
 [data-skin='glass'][data-theme='dark'] {
   --accent: #5eead4;
+  /* 薄荷绿实底上白字只有 ~1.48:1；选中态改用深墨绿字 */
+  --on-accent: #06231f;
   --bg-page: #0a0f14;
   --app-bg:
     radial-gradient(900px 520px at 8% -10%, rgba(45, 212, 191, 0.18), transparent 60%),

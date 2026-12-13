@@ -52,6 +52,8 @@ const PAIRS: Record<string, [string, string]> = {
      （实测 text-1/brand-50 = aurora 1.04 / ink 1.01 / candy 1.01，全部低于
      ABS_FLOOR 1.5）从门禁底下溜了过去。补上这一对，把那条路径钉住。 */
   'text-1/brand-50': ['--text-1', '--brand-50'],
+  /* 选中态实底：按钮 / 设置皮肤卡用 --on-accent 压字，浅品牌色皮肤（雾璃暗色）靠它兜底 */
+  'on-accent/accent': ['--on-accent', '--accent'],
 }
 
 /** 基线表（2026-10-14 probe.mjs 实测；键与 PAIRS 同集）。
@@ -82,6 +84,7 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 4.76,
       'c-red/bg-page': 3.13,
       'text-1/brand-50': 14.49,
+      'on-accent/accent': 5.72,
     },
     dark: {
       'text-1/bg-page': 14.6,
@@ -91,6 +94,7 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 6.84,
       'c-red/bg-page': 4.67,
       'text-1/brand-50': 10.4,
+      'on-accent/accent': 2.57,
     },
   },
   ink: {
@@ -102,6 +106,7 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 4.52,
       'c-red/bg-page': 3.35,
       'text-1/brand-50': 15.39,
+      'on-accent/accent': 5.07,
     },
     dark: {
       'text-1/bg-page': 17.65,
@@ -111,6 +116,7 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 7.54,
       'c-red/bg-page': 5.17,
       'text-1/brand-50': 13.31,
+      'on-accent/accent': 2.58,
     },
   },
   candy: {
@@ -122,6 +128,7 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 2.68,
       'c-red/bg-page': 3.43,
       'text-1/brand-50': 14.11,
+      'on-accent/accent': 2.94,
     },
     dark: {
       'text-1/bg-page': 16.13,
@@ -131,6 +138,7 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 6.26,
       'c-red/bg-page': 4.89,
       'text-1/brand-50': 11.97,
+      'on-accent/accent': 2.94,
     },
   },
   /* 2026-12-13 新增「雾璃」：环境光底 + 雾面卡。基线为同一探针实测；
@@ -145,6 +153,7 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 4.44,
       'c-red/bg-page': 3.05,
       'text-1/brand-50': 13.9,
+      'on-accent/accent': 5.47,
     },
     dark: {
       'text-1/bg-page': 17.6,
@@ -154,6 +163,7 @@ const BASELINE: Record<string, Record<string, Record<string, number>>> = {
       'accent/bg-page': 13.01,
       'c-red/bg-page': 5.11,
       'text-1/brand-50': 11.6,
+      'on-accent/accent': 11.2,
     },
   },
 }

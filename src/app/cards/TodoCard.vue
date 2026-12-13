@@ -127,6 +127,9 @@ function submit(e: KeyboardEvent) {
    展开钮的热区 ::after 外扩 6px 也吃不满这个缝，不会盖到计数上）。 */
 .head-right {
   margin-left: auto;
+  /* 卡头最右是 GridLayout 的 26×26 detach 热区；计数 tab 也是可点元素，
+     必须整体让开 —— 否则点最右侧 tab 的右缘会拆卡而不是切段。 */
+  padding-right: 26px;
   display: flex;
   align-items: center;
   gap: var(--space-3);
