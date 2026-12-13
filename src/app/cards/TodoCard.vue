@@ -26,8 +26,9 @@ const done = computed(() => mine.value.filter((t) => t.done))
  * 避免停在空段上找不到输入框。
  */
 const doneOpen = ref(false)
-const showDone = computed(() => props.variant !== 'compact' && doneOpen.value)
-const showOpen = computed(() => props.variant === 'compact' || !doneOpen.value)
+// chromeless（产物预览等）没有卡头可切段：保持旧行为，未完成与已完成都显示
+const showDone = computed(() => props.chromeless || (props.variant !== 'compact' && doneOpen.value))
+const showOpen = computed(() => props.chromeless || props.variant === 'compact' || !doneOpen.value)
 watch(done, (v) => {
   if (!v.length) doneOpen.value = false
 })
@@ -64,7 +65,7 @@ function submit(e: KeyboardEvent) {
         <button v-if="expand" class="expand" data-card-expand title="展开详情" aria-label="展开待办详情" @click="requestExpand">
           <Maximize2 :size="12" />
         </button>
-        <template v-if="variant !== 'compact'">
+        <template v-if="variant !== 'compact' && !chromeless">
           <button
             type="button"
             class="tab"
