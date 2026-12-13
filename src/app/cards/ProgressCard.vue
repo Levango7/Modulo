@@ -21,6 +21,9 @@ const rows = computed(() => [
   { key: 'month', label: '本月', value: p.value.month },
   { key: 'year', label: '今年', value: p.value.year },
 ])
+/** 环形变体：r=17、周长 2πr；与 SysMon 的双环同一口径。 */
+const RING_LEN = 2 * Math.PI * 17
+const ringDash = (frac: number): string => `${Math.max(0, Math.min(1, frac)) * RING_LEN} ${RING_LEN}`
 </script>
 
 <template>
@@ -30,6 +33,21 @@ const rows = computed(() => [
         <div class="big">{{ formatPct(p.year) }}</div>
         <div class="bar"><i :style="{ width: formatPct(p.year) }" /></div>
         <p class="cap">今年第 {{ p.dayOfYear }} 天 · 还剩 {{ p.daysLeftYear }} 天</p>
+      </template>
+      <template v-else-if="variant === 'rings'">
+        <div class="rings">
+          <div v-for="r in rows" :key="r.key" class="ring">
+            <svg viewBox="0 0 44 44" aria-hidden="true">
+              <circle class="track" cx="22" cy="22" r="17" />
+              <circle class="fill" cx="22" cy="22" r="17" :stroke-dasharray="ringDash(r.value)" />
+            </svg>
+            <span class="ring-txt">
+              <b>{{ formatPct(r.value) }}</b>
+              <em>{{ r.label }}</em>
+            </span>
+          </div>
+        </div>
+        <p class="cap">今天还剩 {{ p.hoursLeftToday }} 小时 · 今年还剩 {{ p.daysLeftYear }} 天</p>
       </template>
       <template v-else>
         <div v-for="r in rows" :key="r.key" class="row">
@@ -90,6 +108,51 @@ const rows = computed(() => [
 .cap {
   margin: 0;
   font-size: clamp(11px, 2.2cqw, 11px);
+  color: var(--text-3);
+}
+.rings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(4px, 1.4cqw, 10px);
+  align-items: center;
+}
+.ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+}
+.ring svg {
+  width: min(100%, 78px);
+  aspect-ratio: 1;
+  transform: rotate(-90deg);
+}
+.ring circle {
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.ring .track {
+  stroke: color-mix(in srgb, var(--text-3) 20%, transparent);
+}
+.ring .fill {
+  stroke: var(--mod, var(--brand-500));
+  transition: stroke-dasharray var(--dur-pop) var(--ease-out);
+}
+.ring-txt {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  line-height: 1.1;
+}
+.ring-txt b {
+  font-size: clamp(10px, 2.8cqw, 14px);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+}
+.ring-txt em {
+  font-style: normal;
+  font-size: clamp(9px, 1.9cqw, 10px);
   color: var(--text-3);
 }
 </style>

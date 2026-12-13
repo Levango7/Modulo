@@ -247,6 +247,28 @@ describe.skipIf(skip)('多实例内容（F-01 阶段 2）：两张卡各写各�
     expect(now[1], '勾掉的从第二张的未完成清单里消失').not.toContain('只有第二张有')
     expect(now[0], '第一张里同名的那条还在未完成清单里（没被连坐勾掉）').toContain('两张都叫这条')
 
+    // 计数分段（2026-12-13）：完成段能切过去看见刚勾掉的那条，切回待办段输入框回来
+    const clickTodoTab = (tab: string) =>
+      page.evaluate((t) => {
+        const cells = [...document.querySelectorAll<HTMLElement>('.cell[data-module="todo"]')]
+        const btn = cells[1]?.querySelector<HTMLElement>(`[data-todo-tab="${t}"]`)
+        btn?.click()
+        return !!btn
+      }, tab)
+    expect(await clickTodoTab('done'), '卡头应有「完成 N」分段').toBe(true)
+    await wait(200)
+    const doneText = await page.evaluate(() => {
+      const cells = [...document.querySelectorAll<HTMLElement>('.cell[data-module="todo"]')]
+      return cells[1]?.querySelector<HTMLElement>('[data-todo-list="done"]')?.textContent ?? ''
+    })
+    expect(doneText).toContain('只有第二张有')
+    expect(await clickTodoTab('open')).toBe(true)
+    await wait(200)
+    expect(
+      await page.evaluate(() => !!document.querySelector('.cell[data-module="todo"] input.add')),
+      '切回待办段后输入框应回来',
+    ).toBe(true)
+
     // 刷新：写入必须落在对的那份上
     await page.reload({ waitUntil: 'networkidle2' })
     await enterWorkbench(page)

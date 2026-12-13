@@ -47,7 +47,7 @@ const PAIRS = {
   'c-red/bg-page': ['--c-red', '--bg-page'],
   'text-1/brand-50': ['--text-1', '--brand-50'],
 }
-const SKINS = ['aurora', 'ink', 'candy']
+const SKINS = ['aurora', 'ink', 'candy', 'glass']
 const THEMES = ['light', 'dark']
 
 const browser = await puppeteer.launch({

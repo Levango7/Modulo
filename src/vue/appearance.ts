@@ -8,6 +8,7 @@ export const SKINS: readonly SkinDef[] = [
   { id: 'ink', label: '墨纸', desc: '高对比、无渐变、等宽数字，工具感' },
   { id: 'aurora', label: '素纸', desc: '中性纸面、发丝线分层、单一强调（默认）' },
   { id: 'candy', label: '亮彩', desc: '暖底饱和、大圆角、厚实落影' },
+  { id: 'glass', label: '雾璃', desc: '雾面玻璃、环境光底、环形仪表' },
 ]
 
 export type ThemeMode = 'light' | 'dark' | 'system'

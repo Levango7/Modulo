@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import { ListChecks, Maximize2 } from 'lucide-vue-next'
 import type { CardDataApi } from '../../vue/cardData'
 import { todosOf } from '../../vue/instanceData'
@@ -20,7 +20,17 @@ const draft = ref('')
 const mine = computed(() => todosOf(cards.state, props.moduleId, props.instanceId))
 const open = computed(() => mine.value.filter((t) => !t.done))
 const done = computed(() => mine.value.filter((t) => t.done))
-const showDone = computed(() => props.variant !== 'compact')
+/**
+ * 卡头两段：默认看待办；点「完成 N」切到已完成段（X-Hub 的计数 tab 语言）。
+ * `compact` 形态没有分段（空间不够），保持只列未完成。已完成清空时自动切回待办，
+ * 避免停在空段上找不到输入框。
+ */
+const doneOpen = ref(false)
+const showDone = computed(() => props.variant !== 'compact' && doneOpen.value)
+const showOpen = computed(() => props.variant === 'compact' || !doneOpen.value)
+watch(done, (v) => {
+  if (!v.length) doneOpen.value = false
+})
 
 /**
  * 「展开」通道（视觉刀 1·四）：GridLayout provide `cardExpand`，这里 inject 后把
@@ -54,11 +64,34 @@ function submit(e: KeyboardEvent) {
         <button v-if="expand" class="expand" data-card-expand title="展开详情" aria-label="展开待办详情" @click="requestExpand">
           <Maximize2 :size="12" />
         </button>
-        <span class="muted count">{{ open.length }} 项</span>
+        <template v-if="variant !== 'compact'">
+          <button
+            type="button"
+            class="tab"
+            :data-active="!doneOpen"
+            data-todo-tab="open"
+            :aria-pressed="!doneOpen"
+            @click="doneOpen = false"
+          >
+            待办 {{ open.length }}
+          </button>
+          <button
+            v-if="done.length"
+            type="button"
+            class="tab done-tab"
+            :data-active="doneOpen"
+            data-todo-tab="done"
+            :aria-pressed="doneOpen"
+            @click="doneOpen = true"
+          >
+            完成 {{ done.length }}
+          </button>
+        </template>
+        <span v-else class="muted count">{{ open.length }} 项</span>
       </span>
     </div>
     <div class="card-body">
-      <ul class="list">
+      <ul v-if="showOpen" class="list" data-todo-list="open">
         <li v-for="t in open" :key="t.id">
           <label>
             <input type="checkbox" :checked="t.done" @change="cards.toggleTodo(t.id, moduleId, instanceId)" />
@@ -67,15 +100,22 @@ function submit(e: KeyboardEvent) {
           <button class="del" :aria-label="`删除待办：${t.text}`" title="删除" @click="cards.removeTodo(t.id, moduleId, instanceId)">×</button>
         </li>
       </ul>
+      <p v-if="showOpen && !open.length" class="muted empty">还没有待办</p>
       <template v-if="showDone && done.length">
-        <p class="done-title muted">已完成 {{ done.length }}</p>
-        <ul class="list done">
+        <ul class="list done" data-todo-list="done">
           <li v-for="t in done" :key="t.id">
             <label><input type="checkbox" checked @change="cards.toggleTodo(t.id, moduleId, instanceId)" /><span>{{ t.text }}</span></label>
           </li>
         </ul>
       </template>
-      <input v-model="draft" class="add" placeholder="添加待办，回车确认" aria-label="添加待办" @keydown="submit" />
+      <input
+        v-if="showOpen"
+        v-model="draft"
+        class="add"
+        placeholder="添加待办，回车确认"
+        aria-label="添加待办"
+        @keydown="submit"
+      />
     </div>
   </div>
 </template>
@@ -92,6 +132,30 @@ function submit(e: KeyboardEvent) {
 }
 .card-head .count {
   font-size: 12px;
+}
+/* 计数分段：只染底与边，不染正文；active 用卡片身份色，未选保持弱化 */
+.tab {
+  border: 1px solid color-mix(in srgb, var(--border-soft) 80%, transparent);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 18px;
+  padding: 0 7px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tab:hover {
+  color: var(--text-1);
+}
+.tab[data-active='true'] {
+  color: var(--text-1);
+  border-color: color-mix(in srgb, var(--mod, var(--brand-500)) 42%, transparent);
+  background: color-mix(in srgb, var(--mod, var(--brand-500)) 16%, transparent);
+}
+.done-tab[data-active='true'] {
+  color: var(--text-2);
 }
 /* 「展开」钮：计数左侧的一枚小图标钮（视觉刀 1·四，2026-11-28 reviewer 必须修 #3
    从卡头最右挪过来躲 detach 热区）。视觉 12×12，热区外扩与 .del 同一做法 ——
@@ -143,9 +207,9 @@ function submit(e: KeyboardEvent) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.done-title {
-  margin: 0 0 var(--space-1);
-  font-size: 11px;
+.empty {
+  margin: 0 0 var(--space-2);
+  font-size: 12px;
 }
 .done {
   opacity: 0.55;

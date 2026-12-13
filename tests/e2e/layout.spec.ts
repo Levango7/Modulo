@@ -469,6 +469,10 @@ it.skipIf(skip)('外观设置页：换皮肤会持久化，换强调色会写进
   expect(await page.evaluate(() => !!document.querySelector('[role=dialog]'))).toBe(true)
 
   expect(
+    await page.evaluate(() => !!document.querySelector<HTMLElement>('[data-skin-option=glass]')),
+    '外观里应有「雾璃」皮肤',
+  ).toBe(true)
+  expect(
     await page.evaluate(() => {
       const el = document.querySelector<HTMLElement>('[data-skin-option=candy]')
       el?.click()
