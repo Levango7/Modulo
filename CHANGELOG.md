@@ -17,15 +17,18 @@
   顶栏分段器与工具按钮统一吃 `--bg-glass`、设置面板 / `PageSheet` / 命令面板换
   `--frost-surface` + 磨砂。全部规则以 `html[data-skin='glass']` 限定，默认素纸与另外
   两套皮肤零改动。
-- 修掉一个构建级静默缺陷：esbuild 会把「同值不同前缀」的两条声明并成一条并保留后写项，
-  原写法 standard 在前 ⇒ 产物只剩 `-webkit-backdrop-filter`，本机 Chrome 159 实测不认，
-  雾璃的 blur（含上一版卡面）在构建版里一直没生效。三处声明改为 `-webkit-` 在前、
-  standard 在后，产物两条都在。
+- 修掉一个构建级静默缺陷：Vite 8 默认用 lightningcss 压缩，同值不同前缀的
+  `backdrop-filter` 两条声明在 standard 在前时会被压成只剩 `-webkit-`；本机 Chrome 159
+  实测不认这条前缀形态，雾璃的 blur（含上一版卡面）在构建版里一直没生效。三处声明改为
+  `-webkit-` 在前、standard 在后，产物两条都在。
+- 规则全部锁在宿主钩子上（`[data-appsidebar]` / `[data-apptoolbar]` / `[data-settings-panel]` /
+  `[data-pagesheet]` / `.p-scrim`），避免 `:global` 外溢到设置分组导航、卡片工具钮与
+  ChatDock 面板；E2E 补两条负向断言。
 - E2E 新增一条钉壳层接线：非 active 导航行背景 alpha 为 0、分段器/工具按钮等于
   `--bg-glass` 解析值、设置面板与命令面板等于 `--frost-surface` 解析值、设置面板带
   `blur`；另开默认皮肤页断言同一条导航行仍是实底。变异自证两次均转红。
 - 全量 3189 单测 / 175 文件、E2E 227 → **228**、受测层分支 95.06%、
-  JS 797.50 kB、CSS 209.21 → **210.23 kB**、Rust 265 条。
+  JS 797.55 kB、CSS 209.21 → **210.57 kB**、Rust 265 条。
 
 ### 组件层 E2E 第一批：MCP 配置面（2026-12-13）
 

@@ -205,8 +205,9 @@ onBeforeUnmount(() => {
   padding: 18px 18px 20px;
   animation: sheet-rise 200ms cubic-bezier(0.34, 1.2, 0.64, 1);
 }
-/* 雾璃：浮层也用雾面，否则打开页面选择器时整块实底像贴了张纸 */
-:global(html[data-skin='glass'] .sheet) {
+/* 雾璃：浮层也用雾面，否则打开页面选择器时整块实底像贴了张纸。
+   锁在 `[data-pagesheet]`，别让 `.sheet` 这类泛类名外溢。 */
+:global(html[data-skin='glass'] [data-pagesheet]) {
   background: var(--frost-surface);
   /* 前缀顺序见 tokens.css 的雾璃卡面：standard 必须写在 -webkit- 之后 */
   -webkit-backdrop-filter: blur(22px);

@@ -892,8 +892,9 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
           segBg: document.querySelector('.bar .seg')
             ? getComputedStyle(document.querySelector('.bar .seg')!).backgroundColor
             : '',
-          toolBg: document.querySelector('.bar .tools button')
-            ? getComputedStyle(document.querySelector('.bar .tools button')!).backgroundColor
+          toolBg: document.querySelector('.bar .tools button:not(:disabled):not(.primary)')
+            ? getComputedStyle(document.querySelector('.bar .tools button:not(:disabled):not(.primary)')!)
+                .backgroundColor
             : '',
         }
       })
@@ -924,6 +925,37 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     expect(menuAlpha, '雾璃：下拉菜单项不被刷成玻璃底').toBe(0)
     await glassPage.keyboard.press('Escape')
     await glassPage.waitForFunction(() => !document.querySelector('.add-menu'), { timeout: 5000 })
+    // 作用域隔离（reviewer I-1）：:global 没有组件作用域。用三枚合成节点直接验证
+    // 规则只认宿主钩子 —— 侧栏透明行 / 顶栏玻璃底 / 设置面板雾面都不许外溢。
+    const isolation = await glassPage.evaluate(() => {
+      const alpha = (raw: string): number => {
+        const m = raw.match(/rgba?\(([^)]+)\)/)
+        if (!m) return -1
+        const parts = m[1].split(',').map((s) => Number.parseFloat(s.trim()))
+        return parts.length === 4 ? parts[3] : 1
+      }
+      const nav = document.createElement('button')
+      nav.className = 'nav'
+      document.body.appendChild(nav)
+      const navAlpha = alpha(getComputedStyle(nav).backgroundColor)
+      nav.remove()
+      const wrap = document.createElement('div')
+      wrap.className = 'tools'
+      const tool = document.createElement('button')
+      wrap.appendChild(tool)
+      document.body.appendChild(wrap)
+      const toolBg = getComputedStyle(tool).backgroundColor
+      wrap.remove()
+      const panel = document.createElement('section')
+      panel.className = 'panel'
+      document.body.appendChild(panel)
+      const panelImg = getComputedStyle(panel).backgroundImage
+      panel.remove()
+      return { navAlpha, toolBg, panelImg }
+    })
+    expect(isolation.navAlpha, '侧栏透明行规则不外溢到普通 .nav 按钮').toBeGreaterThan(0)
+    expect(isolation.toolBg, '顶栏玻璃底不外溢到普通 .tools 按钮').not.toBe(glass.glassBg)
+    expect(isolation.panelImg, '设置面板雾面不外溢到普通 .panel').toBe('none')
     // 浮层（设置 / 命令面板）也吃同一套雾面，而不是实底
     const frosted = async (sel: string): Promise<{ probe: string; real: string; blur: string }> =>
       glassPage.evaluate((s: string) => {
@@ -937,8 +969,8 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
         return {
           probe: probeImg,
           real: cs ? cs.backgroundImage : '',
-          // 构建链只保留 -webkit- 前缀（lightningcss 按目标浏览器降级），Chrome 两个
-          // 访问器不一定同时有值 —— 两路都读，别把「前缀形态」误判成「没磨砂」。
+          // 产物现在 -webkit- 与 standard 两条都在；不同引擎暴露的访问器仍可能只有一种
+          // —— 两路都读，别把「前缀形态」误判成「没磨砂」。
           blur: cs
             ? `${cs.backdropFilter} ${cs.getPropertyValue('-webkit-backdrop-filter')}`.trim()
             : '',
@@ -954,7 +986,7 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     const panel = await frosted('.scrim .panel')
     expect(panel.probe, '--frost-surface 解析得出渐变').toContain('gradient')
     expect(panel.real, '设置面板吃的是 --frost-surface').toBe(panel.probe)
-    expect(panel.blur, '设置面板带磨砂').toContain('blur')
+    expect(panel.blur, '设置面板带磨砂').toContain('blur(22px)')
     await glassPage.click('.scrim .x')
     await glassPage.waitForFunction(() => !document.querySelector('.scrim .panel'), { timeout: 5000 })
     await glassPage.keyboard.down('Control')
@@ -963,6 +995,16 @@ describe.skipIf(skip)('视觉刀 2·二 AppShell（桌面形态）', () => {
     await glassPage.waitForSelector('.palette', { timeout: 10000 })
     const palette = await frosted('.palette')
     expect(palette.real, '命令面板吃的是 --frost-surface').toBe(palette.probe)
+    expect(palette.blur, '命令面板沿用 12px 磨砂').toContain('blur(12px)')
+    await glassPage.keyboard.press('Escape')
+    await glassPage.waitForFunction(() => !document.querySelector('.palette'), { timeout: 5000 })
+    // 设置面板的规则必须锁在 [data-settings-panel]：ChatDock 的面板不能跟着变雾面
+    await glassPage.evaluate(() => {
+      document.querySelector<HTMLElement>('.rail button[data-mode="chat"]')?.click()
+    })
+    await glassPage.waitForSelector('[data-chat-panel]', { timeout: 10000 })
+    const chatPanel = await frosted('[data-chat-panel]')
+    expect(chatPanel.real, 'ChatDock 面板不被设置面板的规则外溢成雾面').not.toBe(chatPanel.probe)
     // 素纸：同一条导航行仍是实底 —— 钉住「雾璃规则只在雾璃生效」
     const aurora = await read(await open({}, errs))
     expect(aurora.skin, '默认仍是素纸').toBe('aurora')

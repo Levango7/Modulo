@@ -237,8 +237,9 @@ onMounted(() => {
   box-shadow: var(--shadow-hover);
   overflow: hidden;
 }
-/* 雾璃：命令面板跟着雾面走，保留 blur 才有意义 */
-:global(html[data-skin='glass'] .palette) {
+/* 雾璃：命令面板跟着雾面走，保留 blur 才有意义。用 `.p-scrim` 限定，
+   不给未来的同名 `.palette` 外溢。 */
+:global(html[data-skin='glass'] .p-scrim .palette) {
   background: var(--frost-surface);
   border-color: var(--border-soft);
 }

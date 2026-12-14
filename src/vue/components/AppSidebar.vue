@@ -381,7 +381,8 @@ onBeforeUnmount(() => {
   padding: 0 4px;
   border-radius: 999px;
   background: var(--accent);
-  color: #fff;
+  /* 雾璃暗色的 accent 是薄荷实底，白字只有 1.48:1；默认皮肤仍是白（--on-accent 的出厂值） */
+  color: var(--on-accent);
   font-size: 10px;
   line-height: 16px;
   text-align: center;
@@ -464,14 +465,16 @@ onBeforeUnmount(() => {
 }
 /* 雾璃：导航行不画实底。按钮基类会给每行一块 --bg-card-soft 的圆角底，
    十二行叠起来就是一列「玻璃砖」；这一档只留选中胶囊一个实体，
-   其余行透明、悬停才浮出一层薄雾。其他皮肤保持原样。 */
-:global(html[data-skin='glass'] .foldbtn),
-:global(html[data-skin='glass'] .nav) {
+   其余行透明、悬停才浮出一层薄雾。其他皮肤保持原样。
+   必须用 `[data-appsidebar]` 把规则锁在本栏：`:global(html[data-skin=glass] .nav)`
+   没有组件作用域，会连设置面板的分组 nav 与日历卡的翻页按钮一起刷（reviewer I-1）。 */
+:global(html[data-skin='glass'] [data-appsidebar] .foldbtn),
+:global(html[data-skin='glass'] [data-appsidebar] .nav) {
   background: transparent;
   border-color: transparent;
 }
-:global(html[data-skin='glass'] .foldbtn:hover),
-:global(html[data-skin='glass'] .nav:not(.on):hover) {
+:global(html[data-skin='glass'] [data-appsidebar] .foldbtn:hover),
+:global(html[data-skin='glass'] [data-appsidebar] .nav:not(.on):hover) {
   background: color-mix(in srgb, var(--bg-card) 52%, transparent);
 }
 </style>
