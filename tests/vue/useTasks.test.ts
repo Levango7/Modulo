@@ -386,6 +386,9 @@ describe('F-20：markSelfCorrected 落盘', () => {
     api.markSelfCorrected(t.id)
     expect(JSON.parse(storage.get(TASKS_DOC_KEY) ?? '{}').tasks[0].correctionUsed).toBe(true)
     expect(createTasks(storage, at(200)).tasks.value[0]!.correctionUsed).toBe(true)
+    // 重开任务（继续任务）不清额度：startRun 是整条 spread，correctionUsed 跟着原任务走
+    api.reopen(t.id)
+    expect(api.tasks.value[0]!.correctionUsed).toBe(true)
     const before = storage.get(TASKS_DOC_KEY)
     api.markSelfCorrected(t.id)
     api.markSelfCorrected('missing')

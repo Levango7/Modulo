@@ -18,9 +18,12 @@
 
 import { resumePrompt, type Task } from './tasks'
 import type { TaskVerifyResult } from './taskVerify'
+import { oneLine } from './agentStatus'
 
-/** 可自动补一次的核验码 */
-export const SELF_CORRECT_CODES = ['accept_missing', 'plan_open'] as const
+/** 可自动补一次的核验码。`plan_open` 不在内：计划层只有用户「照做 / 重新采纳」才会变，
+ *  补跑一轮改不了 run.plan，必然再次 plan_open；把它列为可补只会白烧一轮。
+ *  `write_failed` / `tools_all_failed` 也不在内（见下方写证据判据）。 */
+export const SELF_CORRECT_CODES = ['accept_missing'] as const
 
 export interface SelfCorrectInput {
   /** 用户是否显式打开了开关 */
@@ -37,8 +40,26 @@ export interface SelfCorrectInput {
 export function shouldSelfCorrect({ enabled, task, verdict }: SelfCorrectInput): boolean {
   if (!enabled) return false
   if (!task || task.status !== 'running') return false
+  // 节点权威任务（v1 不写，但防御性对齐 canResume）：不替远端节点自动重跑
+  if (task.owner || task.externalRunId) return false
   if (task.correctionUsed === true) return false
-  return (SELF_CORRECT_CODES as readonly string[]).includes(verdict.code)
+  if (!(SELF_CORRECT_CODES as readonly string[]).includes(verdict.code)) return false
+  const run = task.runs[task.runs.length - 1]
+  const tools = run?.tools ?? []
+  const artifactInRun = (task.artifacts ?? []).some((a) => a.runStartedAt === run?.startedAt)
+  const anyOk = artifactInRun || (run?.okTools?.length ?? 0) > 0 || tools.some((t) => t.ok)
+  // 核验码可能先报 accept_missing（验收条件没满足），但本次工具其实全军覆没。
+  // 那属于 tools_all_failed 的范畴，不该再烧一轮；成功工具被 20 条轨迹环挤出时
+  // 用 `okTools` 汇总补证，已有本次产物也算有证据（与核验同口径）。
+  if (tools.length > 0 && !anyOk) return false
+  // 写失败 / 被拒的写：与 `verifyTaskCompletion` 的 write_failed 同一判据 ——
+  // 有写/未知风险（旧轨迹缺 risk 按写处理）工具失败，且没有本次写证据（成功写或产物）
+  // ⇒ 不补。成功只读不能抵一次失败/被拒的写；用户拒绝过的审批不该被自动再弹一遍。
+  const write = (risk: string | undefined): boolean => risk === undefined || risk === 'write' || risk === 'unknown'
+  const failedWrite = tools.some((t) => !t.ok && write(t.risk))
+  const writeEvidence = artifactInRun || tools.some((t) => t.ok && write(t.risk))
+  if (failedWrite && !writeEvidence) return false
+  return true
 }
 
 /**
@@ -48,9 +69,10 @@ export function shouldSelfCorrect({ enabled, task, verdict }: SelfCorrectInput):
 export function selfCorrectPrompt(task: Task, reason: string | null): string {
   const base = resumePrompt(task)
   const head = '自动纠正（只补一次，不要重复已经成功的步骤）'
-  // 理由里可能有工具名 / 计划标题（模型可控），先折单行再封顶 —— 不让换行或超长文本
-  // 在自动补的 user 消息里另起一段“指令”。
-  const why = Array.from((reason ?? '').replace(/\s+/g, ' ').trim()).slice(0, 200).join('')
+  // 理由里可能有工具名 / 计划标题（模型可控）。走与状态栏同一个 `oneLine`：
+  // 去控制符 / bidi / 零宽 / Tag 区、把尖括号换成空格、折单行、封顶 200 码点 ——
+  // 不让它借自动补的 user 消息另起一段“指令”。
+  const why = oneLine(reason ?? '', 200)
   // resumePrompt 已经带过 verification.reason；这里只在它没带上时补一句，避免同一理由说两遍
   const tail = why && !base.includes(why) ? `；上次核验未通过：${why}` : ''
   return `${head}：${base}${tail}`

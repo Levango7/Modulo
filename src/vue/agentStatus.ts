@@ -27,8 +27,8 @@ export interface AgentStatusInput {
   pendingApprovals: number
 }
 
-/** 折单行 + 去控制符 / bidi / 尖括号；尖括号替换是为了不让内容提前闭合状态标签。 */
-function oneLine(s: string, max: number): string {
+/** 折单行 + 去控制符 / bidi / 零宽 / Tag 区 / 尖括号；尖括号替换是为了不让内容提前闭合状态标签。 */
+export function oneLine(s: string, max: number): string {
   const clean = s
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
     .replace(/[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]/g, '')
@@ -37,7 +37,9 @@ function oneLine(s: string, max: number): string {
     .replace(/\s+/g, ' ')
     .trim()
   const chars = Array.from(clean)
-  return chars.length <= max ? chars.join('') : chars.slice(0, max).join('…')
+  // 截断只在末尾放一个省略号：原先的 `slice(0, max).join('…')` 会在**每个字之间**插省略号，
+  // 状态栏 / 自纠理由被截断时读起来像乱码（F-20 审查时发现）。
+  return chars.length <= max ? chars.join('') : chars.slice(0, max).join('') + '…'
 }
 
 /** F-19：把任务声明的完成条件告诉模型；名字同样走单行清洗，不能闭合状态块。 */

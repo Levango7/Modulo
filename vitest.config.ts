@@ -101,6 +101,9 @@ const GATED_VUE_MODULES = [
   // C11.3 运行循环：流 → 工具 → 回灌 → 续跑。用 fake deps 钉住 done{tool} 交棒、
   // 无步骤失败结算、origin:auto 不建任务、迟到 resolve；浏览器路径仍由 E2E。
   'src/vue/agentTurn.ts',
+  // F-20（2026-12-15）：该不该自动补一轮的纯判定 —— 核验码 / 盖章 / 工具与写证据边界
+  // 全是不碰 IO 的纯函数；补跑时序留在 agentTurn 的 fake deps 测试，浏览器路径留 E2E。
+  'src/vue/selfCorrect.ts',
   // 只读旁路（C11.4a）：App 级 lane 宿主 + 一次性只读 runner。结构上不持任务/队列/执行器，
   // 单测覆盖启动校验、单 lane、停止/取消隔离与无 tools 请求；首版分支 81/94，按实测定地板。
   'src/vue/agentLane.ts',
@@ -325,6 +328,9 @@ export default defineConfig({
         // C11.3 运行循环：首版单测覆盖主路径（实测分支 60.43%），地板按实测取 60；
         // 审批 / 轮次用尽 / 停止等边角仍由 chat-dock E2E 兜底，后续补测再抬地板。
         'src/vue/agentTurn.ts': { branches: 60 },
+        // F-20 纯层：两类核验码 / 默认关 / 盖章 / 非 running / 工具全失败 / 写证据边界
+        // 全表驱动，锁 100（加一条没测到的触发条件，当场红）。
+        'src/vue/selfCorrect.ts': { branches: 100 },
         // C11.4a 只读旁路：启动/终态/工具越界/停止取消与宿主校验均有用例，按实测定地板。
         'src/vue/agentLane.ts': { branches: 81 },
         'src/vue/agentRuntime.ts': { branches: 94 },
