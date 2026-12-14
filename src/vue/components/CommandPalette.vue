@@ -237,6 +237,11 @@ onMounted(() => {
   box-shadow: var(--shadow-hover);
   overflow: hidden;
 }
+/* 雾璃：命令面板跟着雾面走，保留 blur 才有意义 */
+:global(html[data-skin='glass'] .palette) {
+  background: var(--frost-surface);
+  border-color: var(--border-soft);
+}
 .p-input {
   display: flex;
   align-items: center;

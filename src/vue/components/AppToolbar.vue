@@ -554,4 +554,20 @@ const emit = defineEmits<{
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+/* 雾璃：顶栏按钮与分段器统一成一层薄雾底，避免一排实心「白班章」压在玻璃上。
+   主 CTA 仍用描边+淡底（实心只属于分段器当前项），置灰态不吃这条。
+   菜单项显式排除：`.add-menu [role='menuitem']` 目前靠 0,3,0 压得住这条 0,2,2，
+   但别把胜负交给未来的特异性变化；`:not` 让「菜单永远是透明行」写在选择器上。 */
+:global(html[data-skin='glass'] .seg),
+:global(html[data-skin='glass'] .tools button:not([role='menuitem'])) {
+  background: var(--bg-glass);
+  border-color: var(--border-soft);
+}
+:global(html[data-skin='glass'] .tools button.primary:not(:disabled)) {
+  background: var(--brand-50);
+  border-color: var(--brand-500);
+}
+:global(html[data-skin='glass'] .tools button:disabled:not([role='menuitem'])) {
+  background: var(--bg-glass);
+}
 </style>

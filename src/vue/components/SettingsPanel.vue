@@ -328,6 +328,14 @@ onBeforeUnmount(stopRecord)
   gap: var(--space-4);
   overflow: hidden;
 }
+/* 雾璃：设置面板自己也用雾面 —— 挑皮肤的窗口如果还是实底，雾璃就只是卡片上的一层滤镜 */
+:global(html[data-skin='glass'] .panel) {
+  background: var(--frost-surface);
+  /* 前缀顺序见 tokens.css 的雾璃卡面：standard 必须写在 -webkit- 之后 */
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+  border-color: var(--border-soft);
+}
 .head {
   display: flex;
   align-items: center;

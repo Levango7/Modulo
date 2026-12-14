@@ -462,4 +462,16 @@ onBeforeUnmount(() => {
     transition: none;
   }
 }
+/* 雾璃：导航行不画实底。按钮基类会给每行一块 --bg-card-soft 的圆角底，
+   十二行叠起来就是一列「玻璃砖」；这一档只留选中胶囊一个实体，
+   其余行透明、悬停才浮出一层薄雾。其他皮肤保持原样。 */
+:global(html[data-skin='glass'] .foldbtn),
+:global(html[data-skin='glass'] .nav) {
+  background: transparent;
+  border-color: transparent;
+}
+:global(html[data-skin='glass'] .foldbtn:hover),
+:global(html[data-skin='glass'] .nav:not(.on):hover) {
+  background: color-mix(in srgb, var(--bg-card) 52%, transparent);
+}
 </style>

@@ -504,8 +504,12 @@ input[type='checkbox'] {
   color-scheme: dark;
 }
 [data-skin='glass'] .card {
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
+  /* 顺序有讲究：esbuild 的 CSS 压缩会把「同值、不同前缀」的两条并成一条，
+     保留**后写**那条。standard 放最后，产物才既有 -webkit- 又有无前缀版；
+     反过来写（standard 在前）会把无前缀版压掉，Chrome 就只剩一条不认识的
+     -webkit-backdrop-filter，磨砂静默失效（2026-12-14 实测 Chrome 159）。 */
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
 }
 [data-skin='glass'] .card-head {
   padding-bottom: var(--space-2);
