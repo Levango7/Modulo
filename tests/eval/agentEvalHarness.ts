@@ -67,6 +67,8 @@ export interface EvalCase {
   turns: EvalTurn[]
   /** F-19：建任务时声明的验收条件；缺省保持纯聊天兼容 */
   accept?: TaskAcceptance
+  /** F-20：打开「核验未通过自动补一轮」；缺省 = 关（与出厂设置同态） */
+  autoCorrect?: boolean
   faults?: EvalFaults
   /** 审批按拒绝收尾的工具（wire 名） */
   deny?: string[]
@@ -120,6 +122,8 @@ export interface EvalExpect {
   noStatusBarRound?: number
   /** 最后一条助手气泡的工具时间线里应有这句错误（审批/停止的可见性） */
   turnStepErrorHas?: string
+  /** F-20：任务账本上的「已自动纠正一次」章 */
+  correctionUsed?: boolean
 }
 
 export interface EvalObservation {
@@ -138,6 +142,8 @@ export interface EvalObservation {
   notice: string | null
   /** 最后一条助手气泡的工具时间线（审批被拒 / 没等到允许都应看得见） */
   turnSteps: { name: string; step: string; error: string | null }[]
+  /** F-20：这条任务是否盖过「已自动纠正一次」章 */
+  correctionUsed: boolean
 }
 
 export interface EvalCaseResult {
@@ -350,6 +356,7 @@ export async function runEvalCase(
     taskQueue: null,
     overlayOpen: ref(false),
     providers: () => [provider],
+    autoCorrect: () => caseDef.autoCorrect === true,
     memoryEntries: ref([]),
     excerptOf: () => '',
     actionExec,
@@ -432,6 +439,7 @@ function summarize(
       step: s.step,
       error: s.error,
     })),
+    correctionUsed: task?.correctionUsed === true,
   }
 }
 
@@ -479,6 +487,9 @@ function grade(obs: EvalObservation, expect: Partial<EvalExpect> | undefined): s
   if (expect.turnStepErrorHas) {
     const hit = obs.turnSteps.some((s) => (s.error ?? '').includes(expect.turnStepErrorHas!))
     if (!hit) out.push(`工具时间线里找不到「${expect.turnStepErrorHas}」`)
+  }
+  if (expect.correctionUsed !== undefined && obs.correctionUsed !== expect.correctionUsed) {
+    out.push(`correctionUsed=${obs.correctionUsed}，期望 ${expect.correctionUsed}`)
   }
   for (const piece of expect.statusBarHas ?? []) {
     const any = obs.requests.some((messages) =>

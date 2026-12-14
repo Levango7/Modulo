@@ -230,6 +230,8 @@ export interface Task {
   verification?: TaskVerification
   /** F-19：任务级验收条件（可选，旧档没有字段 = 不启用） */
   accept?: TaskAcceptance
+  /** F-20：这条任务已经自动纠正过一次（只写 true；旧档缺省 = 没纠过） */
+  correctionUsed?: boolean
   /** 节点权威预留：v1 不写，只做往返保留 */
   owner?: string
   revision?: number
@@ -603,6 +605,8 @@ function cleanTask(v: unknown): Task | null {
   if (verification) task.verification = verification
   const accept = cleanAcceptance(v.accept)
   if (accept) task.accept = accept
+  // F-20：只认 true；false / 缺省都不写字段（旧档形状不变）
+  if (v.correctionUsed === true) task.correctionUsed = true
   // 节点权威预留字段：原样往返（只认对形状的），不认识就丢
   if (typeof v.owner === 'string' && v.owner) task.owner = v.owner
   if (typeof v.revision === 'number' && Number.isFinite(v.revision)) task.revision = v.revision
@@ -675,6 +679,20 @@ export function declareTaskAcceptance(
   const task = tasks[idx]!
   if (task.accept) return tasks
   const next: Task = { ...task, accept: clean, updatedAt: at }
+  return tasks.map((t, i) => (i === idx ? next : t))
+}
+
+/**
+ * F-20：给任务盖上「已自动纠正一次」的章。**只写 true、永不清除** ——
+ * 纠正额度是每任务一次，重开任务 / 继续任务都不发第二张。
+ * 找不到 / 已盖过 ⇒ 返回原引用（调用方据此不空写盘）。
+ */
+export function markSelfCorrected(tasks: readonly Task[], id: string, at: number): readonly Task[] {
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  if (task.correctionUsed) return tasks
+  const next: Task = { ...task, correctionUsed: true, updatedAt: at }
   return tasks.map((t, i) => (i === idx ? next : t))
 }
 

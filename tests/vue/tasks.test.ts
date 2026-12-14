@@ -26,6 +26,7 @@ import {
   runListLabel,
   serializeTasks,
   setTaskPlan,
+  markSelfCorrected,
   settleStaleTask,
   settleTask,
   startRun,
@@ -1432,10 +1433,38 @@ describe('F-16：界面接线守卫', () => {
 
   it('任务页：只读展示动作计划与执行链（不采纳、不写回）', () => {
     const panel = read('src/vue/components/TaskPanel.vue')
-    for (const mark of ['data-run-plan', 'data-plan-step', 'data-plan-status', 'PLAN_STATUS_LABEL', 'data-run-trace']) {
+    for (const mark of ['data-run-plan', 'data-plan-step', 'data-plan-status', 'PLAN_STATUS_LABEL', 'data-run-trace', 'data-task-corrected']) {
       expect(panel, `任务页应渲染 ${mark}`).toContain(mark)
     }
     expect(panel).not.toContain('adoptPlan(')
     expect(panel).not.toContain('updatePlan(')
+  })
+
+  it('F-20 correctionUsed 往返：只认 true，旧档不写字段', () => {
+    const t = newTask('加一条待办', 't1', 1000, { kind: 'any_tool' })
+    expect(JSON.parse(serializeTasks([t])).tasks[0]).not.toHaveProperty('correctionUsed')
+    const stamped = markSelfCorrected([t], 't1', 2000) as Task[]
+    expect(stamped[0]!.correctionUsed).toBe(true)
+    expect(parseTasksDoc(serializeTasks(stamped))[0]!.correctionUsed).toBe(true)
+    // 非 true 的坏值不认（与 accept / verification 同一条清洗纪律）
+    const dirty = JSON.parse(serializeTasks([t]))
+    dirty.tasks[0].correctionUsed = 'yes'
+    expect(parseTasksDoc(JSON.stringify(dirty))[0]!.correctionUsed).toBeUndefined()
+  })
+
+  it('F-20 盖章幂等：已盖过 / 找不到任务都返回原引用（不空写盘）', () => {
+    const t: Task = { ...newTask('加一条待办', 't1', 1000), correctionUsed: true, updatedAt: 500 }
+    const arr = [t]
+    expect(markSelfCorrected(arr, 't1', 999)).toBe(arr)
+    expect(markSelfCorrected(arr, 'nope', 999)).toBe(arr)
+  })
+
+  it('F-20 盖章只动目标那条：同表其它任务原对象不被替换', () => {
+    const a = newTask('第一条', 't1', 1000)
+    const b = newTask('第二条', 't2', 1100)
+    const next = markSelfCorrected([a, b], 't2', 2000)
+    expect(next[0]).toBe(a)
+    expect(next[1]!.correctionUsed).toBe(true)
+    expect(next[1]!.updatedAt).toBe(2000)
   })
 })

@@ -376,3 +376,19 @@ describe('F-16：adoptPlan / updatePlan', () => {
     expect(doc.tasks).toHaveLength(0)
   })
 })
+
+describe('F-20：markSelfCorrected 落盘', () => {
+  it('盖章写盘、重开读得到；已盖过 / 找不到任务不重写盘', () => {
+    const storage = memoryStorage()
+    const api = createTasks(storage, at(100))
+    const t = api.start('加一条待办')
+    api.recordVerification(t.id, false, '验收条件未满足')
+    api.markSelfCorrected(t.id)
+    expect(JSON.parse(storage.get(TASKS_DOC_KEY) ?? '{}').tasks[0].correctionUsed).toBe(true)
+    expect(createTasks(storage, at(200)).tasks.value[0]!.correctionUsed).toBe(true)
+    const before = storage.get(TASKS_DOC_KEY)
+    api.markSelfCorrected(t.id)
+    api.markSelfCorrected('missing')
+    expect(storage.get(TASKS_DOC_KEY), '幂等路径不空写盘').toBe(before)
+  })
+})

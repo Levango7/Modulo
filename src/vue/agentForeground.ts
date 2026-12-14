@@ -42,6 +42,8 @@ export interface AgentForegroundDeps {
   taskQueue: TaskQueueApi | null
   overlayOpen: Ref<boolean> | null
   providers: () => AiProvider[]
+  /** F-20：核验未通过自动补一轮的开关（读盘，实时） */
+  autoCorrect: () => boolean
   memoryEntries: Ref<MemoryEntry[]>
   excerptOf: (c: CardChoice) => string
   actionExec: ActionExecApi
@@ -375,6 +377,7 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
       scrollDown: () => scrollDown(),
       dispatchQueuedTask,
       missingProvider,
+      autoCorrect: () => deps.autoCorrect(),
     })
     await turn.runTurn(text, chips, files, origin, taskId)
   }

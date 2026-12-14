@@ -246,6 +246,9 @@ async function resume(t: Task): Promise<void> {
         </div>
         <p v-if="t.accept" class="tp-tools" :data-task-accept="t.id">验收条件：{{ acceptanceText(t.accept) }}</p>
         <p v-if="verifyText(t)" class="tp-verify" :data-task-verify="t.id">{{ verifyText(t) }}</p>
+        <p v-if="t.correctionUsed" class="tp-tools" :data-task-corrected="t.id">
+          已自动纠正 1 次{{ t.verification?.ok ? '，随后通过核验' : '' }}
+        </p>
         <p v-if="lastTools(t)" class="tp-tools" :data-task-tools="t.id">{{ lastTools(t) }}</p>
         <div v-if="t.plan?.length" class="tp-plan" :data-task-plan="t.id">
           <span class="tp-plan-head">

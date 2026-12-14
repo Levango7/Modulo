@@ -25,6 +25,7 @@ import {
   keySaveOutcome,
   makeProviderId,
   mergeProbe,
+  parseAiAutoCorrect,
   parseAiDoc,
   PROVIDER_KINDS,
   providerHost,
@@ -80,6 +81,8 @@ function askRemove(id: string): void {
   pendingRemove.value = null
 }
 const providers = ref<AiProvider[]>(parseAiDoc(storage.get(AI_DOC_KEY)))
+/** F-20：核验未通过时自动补一轮（默认关；与 provider 同存一份 AI 文档的顶层字段） */
+const autoCorrect = ref(parseAiAutoCorrect(storage.get(AI_DOC_KEY)))
 /** 探测结果与密钥状态：**不落盘**。它是一次探测的结果，重启后回到「未测试」，不假装记得 */
 const ready = ref<Record<string, boolean>>({})
 const keys = ref<Record<string, boolean>>({})
@@ -102,7 +105,14 @@ const settingsVersion = inject<{ value: number } | null>('aiSettingsVersion', nu
 
 function persist(list: AiProvider[]): void {
   providers.value = list
-  storage.set(AI_DOC_KEY, serializeAiDoc(list))
+  storage.set(AI_DOC_KEY, serializeAiDoc(list, autoCorrect.value))
+  if (settingsVersion) settingsVersion.value++
+}
+
+/** F-20 开关：只改顶层字段；provider 列表原样写回，不碰任何配置 */
+function setAutoCorrect(e: Event): void {
+  autoCorrect.value = (e.target as HTMLInputElement).checked
+  storage.set(AI_DOC_KEY, serializeAiDoc(providers.value, autoCorrect.value))
   if (settingsVersion) settingsVersion.value++
 }
 
@@ -253,6 +263,14 @@ const keyLines = computed(() =>
     <p v-if="historyCount !== null" class="muted small" data-ai-history-usage>
       对话历史：{{ historyCount }} 条。<b>自动清理未启用</b> —— 旧会话不会因为条数或体积被自动删除。
     </p>
+
+    <label class="row small" data-ai-auto-correct>
+      <input type="checkbox" :checked="autoCorrect" @change="setAutoCorrect" />
+      <span>
+        核验未通过时<b>自动补一轮</b>（默认关）。只处理「验收缺证据 / 计划未收尾」，每任务最多一次；
+        写失败、工具全失败与用户停止都不重试。
+      </span>
+    </label>
 
     <ul v-if="providers.length" class="list">
       <li v-for="p in providers" :key="p.id" :data-provider="p.id">

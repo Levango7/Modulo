@@ -26,6 +26,7 @@ import {
   startRun,
   TASKS_DOC_KEY,
   declareTaskAcceptance,
+  markSelfCorrected,
   updatePlan,
   type Task,
   type TaskAcceptance,
@@ -46,6 +47,8 @@ export interface TasksApi {
   settle(id: string, status: TaskEndStatus): void
   /** 2026-12-08：记一次完成前核验；只写 verification，不改 status */
   recordVerification(id: string, ok: boolean, reason: string | null): void
+  /** F-20：给任务盖「已自动纠正一次」章（幂等；只写 true，永不清除） */
+  markSelfCorrected(id: string): void
   /** 按会话 id 反查任务（「这条会话属于哪条任务」） */
   findByConversation(conversationId: string): Task | undefined
   /**
@@ -127,6 +130,11 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     recordVerification(id, ok, reason) {
       commit(recordVerification(tasks.value, id, ok, reason, stamp()))
+    },
+    markSelfCorrected(id) {
+      const next = markSelfCorrected(tasks.value, id, stamp())
+      // 已盖过 / 找不到任务 ⇒ 同一引用，不空写盘
+      if (next !== tasks.value) commit([...next])
     },
     reopen(id, conversationId) {
       commit(startRun(tasks.value, id, stamp(), conversationId))

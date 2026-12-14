@@ -57,6 +57,8 @@ function make(
     runStep?: (id: string) => ToolResult
     /** Harness 状态栏 / 完成核验用真实任务账本；默认 null 保持旧用例形状 */
     withTasks?: boolean
+    /** F-20：打开自动补一轮 */
+    autoCorrect?: boolean
     onBeginTask?: (tasks: ReturnType<typeof createTasks>, id: string) => void
   } = {},
 ): Harness {
@@ -118,6 +120,7 @@ function make(
     notice: run.notice,
     conversationId: ref<string | null>(null),
     providers: computed(() => [provider(over.supportsTools, over.historyChars)]),
+    autoCorrect: () => over.autoCorrect === true,
     providerId: ref('p1'),
     thinking: ref('off'),
     memoryEntries: ref([]),
@@ -352,5 +355,77 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(after.status).toBe('cancelled')
     expect(after.verification).toBeUndefined()
     expect(h.run.notice.value ?? '').not.toContain('核验未通过')
+  })
+
+  it('F-20 自动补一轮：accept 缺证据 ⇒ 同任务再跑一轮，补上工具后 done', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      autoCorrect: true,
+      onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'any_tool' }),
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'text', delta: '做完了。' },
+              { t: 'done', reason: 'stop' },
+            ]
+          : n === 1
+            ? [
+                { t: 'toolStart', id: 'x1', name: 'todo_add', args: { text: '交周报' } },
+                { t: 'done', reason: 'tool' },
+              ]
+            : [
+                { t: 'text', delta: '补好了。' },
+                { t: 'done', reason: 'stop' },
+              ],
+    })
+    await h.api.runTurn('加一条待办：周五交周报', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    const task = h.tasks!.tasks.value[0]!
+    expect(task.status).toBe('done')
+    expect(task.correctionUsed).toBe(true)
+    expect(task.verification?.ok).toBe(true)
+    // 三次请求：首轮 → 自动补一轮 → 工具阶段的续跑
+    expect(h.calls).toHaveLength(3)
+    const correction = h.requests[1]!.messages.at(-1)!
+    expect(correction.role, '补的那轮是同一会话里的机器消息').toBe('user')
+    expect(correction.content).toContain('自动纠正（只补一次')
+    expect(correction.content).toContain('上次核验未通过')
+    expect(h.run.notice.value).toContain('已自动补一轮')
+    expect(h.run.busy.value).toBe(false)
+    expect(h.dispatch).toHaveBeenCalled()
+  })
+
+  it('F-20 只补一次：第二次仍缺证据 ⇒ 结算 failed，不再发第三轮', async () => {
+    const h = make({
+      withTasks: true,
+      autoCorrect: true,
+      onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'any_tool' }),
+      script: () => [
+        { t: 'text', delta: '做完了。' },
+        { t: 'done', reason: 'stop' },
+      ],
+    })
+    await h.api.runTurn('加一条待办：周五交周报', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed'))
+    const task = h.tasks!.tasks.value[0]!
+    expect(task.status).toBe('failed')
+    expect(task.correctionUsed).toBe(true)
+    expect(task.verification?.ok).toBe(false)
+    expect(h.calls, '补一轮之后不再补第二轮').toHaveLength(2)
+    expect(h.run.notice.value).toContain('完成前核验未通过')
+  })
+
+  it('F-20 默认关：开关关闭时行为逐字不变（不补、不盖章）', async () => {
+    const h = make({
+      withTasks: true,
+      onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'any_tool' }),
+    })
+    await h.api.runTurn('加一条待办：周五交周报', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed'))
+    const task = h.tasks!.tasks.value[0]!
+    expect(h.calls).toHaveLength(1)
+    expect(task.correctionUsed).toBeUndefined()
+    expect(h.run.notice.value).toContain('完成前核验未通过')
   })
 })

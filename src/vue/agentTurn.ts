@@ -45,6 +45,7 @@ import type { TaskQueueApi } from './useTaskQueue'
 import { MCP_TOOL_META, toolEntryOf } from './toolRegistry'
 import { buildAgentStatus } from './agentStatus'
 import { verifyTaskCompletion } from './taskVerify'
+import { selfCorrectPrompt, shouldSelfCorrect } from './selfCorrect'
 import { toolElapsedMs, type ToolAsk } from './toolExec'
 import { historyCharsOf } from './historyPolicy'
 import type { TraceDecision } from './toolTrace'
@@ -103,6 +104,8 @@ export interface AgentTurnDeps {
   scrollDown(): void
   dispatchQueuedTask(): void | Promise<void>
   missingProvider(): boolean
+  /** F-20：用户是否打开了「核验未通过自动补一轮」（默认关；每个任务仍只补一次） */
+  autoCorrect(): boolean
 }
 
 export interface AgentTurnApi {
@@ -265,6 +268,33 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
           const fresh = deps.tasks.tasks.value.find((x) => x.id === turnTaskId)
           if (fresh && fresh.status === 'running') {
             const verdict = verifyTaskCompletion(fresh)
+            if (!verdict.ok) {
+              // F-20：可补的两类失败（验收缺证据 / 计划未收尾）在同一任务里补一轮；
+              // 额度先盖章再发起，跨重开也只一张。其它失败码 / 用户停止不走这里。
+              const retry =
+                !deps.missingProvider() &&
+                shouldSelfCorrect({ enabled: deps.autoCorrect(), task: fresh, verdict })
+              if (retry) {
+                deps.tasks.markSelfCorrected(fresh.id)
+                notice.value = `完成前核验未通过，已自动补一轮：${verdict.reason ?? '原因未知'}`
+                // 不结算、不清 busy / 会话：下一轮流仍在同一任务 / 同一会话里。
+                // 也**不写 verification**：这还不是终态 —— 补跑被用户停止时，已停止任务
+                // 不该留一条「核验未通过」（与既有停止语义一致）；终态由最后一轮写。
+                endTurnTools()
+                // 从当前 streamTurn 的回调里再进 streamTurn：推到下一轮事件循环，
+                // 避免在旧流的 onmessage 栈里重入同一份 turns / token。
+                setTimeout(() => {
+                  // 用户在这 0ms 间隙里按了停止 / 又发了新消息 ⇒ 这一轮已经作废，不再补
+                  if (!run.isCurrent(token)) return
+                  // 轮次接在原轮之后：脚本模型 / 状态栏的「剩余轮次」都按同一序列推进，
+                  // 不在旧轮次里假装又从 1 开始。
+                  void streamTurn(selfCorrectPrompt(fresh, verdict.reason), usedChips, [], round + 1, 'auto', turnTaskId)
+                }, 0)
+                deps.scrollDown()
+                continue
+              }
+            }
+            // 终态核验记录：补跑分支已在上面 continue，这里写的一定是最后一轮
             deps.tasks.recordVerification(fresh.id, verdict.ok, verdict.reason)
             if (!verdict.ok) {
               failed = true
