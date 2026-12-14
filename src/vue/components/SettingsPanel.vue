@@ -96,7 +96,15 @@ onBeforeUnmount(stopRecord)
 
 <template>
   <div class="scrim" @click.self="$emit('close')">
-    <div ref="panelEl" class="panel" role="dialog" aria-modal="true" aria-label="设置" tabindex="-1">
+    <div
+      ref="panelEl"
+      class="panel"
+      data-settings-panel
+      role="dialog"
+      aria-modal="true"
+      aria-label="设置"
+      tabindex="-1"
+    >
       <header class="head">
         <h2>设置</h2>
         <button class="x" title="关闭 (Esc)" @click="$emit('close')"><X :size="16" /></button>
@@ -327,6 +335,15 @@ onBeforeUnmount(stopRecord)
   flex-direction: column;
   gap: var(--space-4);
   overflow: hidden;
+}
+/* 雾璃：设置面板自己也用雾面 —— 挑皮肤的窗口如果还是实底，雾璃就只是卡片上的一层滤镜。
+   规则锁在 `[data-settings-panel]`：裸 `.panel` 会连 ChatDock 的面板一起改成磨砂（reviewer I-1）。 */
+:global(html[data-skin='glass'] [data-settings-panel]) {
+  background: var(--frost-surface);
+  /* 前缀顺序见 tokens.css 的雾璃卡面：standard 必须写在 -webkit- 之后 */
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+  border-color: var(--border-soft);
 }
 .head {
   display: flex;

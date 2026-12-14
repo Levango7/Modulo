@@ -75,7 +75,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-    <header class="bar">
+    <header class="bar" data-apptoolbar>
       <span class="brand"><BrandMark :size="20" /><span class="brand-name">Modulo</span></span>
       <nav class="seg">
         <button :data-active="view === 'workbench'" title="看版面、做点微调（增删改在「布局编辑」）" @click="view === 'edit' ? emit('cancel-edit') : emit('select-view', 'workbench')">
@@ -553,5 +553,27 @@ const emit = defineEmits<{
 .metric {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+/* 雾璃：顶栏按钮与分段器统一成一层薄雾底，避免一排实心「白班章」压在玻璃上。
+   主 CTA 仍用描边+淡底（实心只属于分段器当前项），置灰态不吃这条。
+   必须挂在 `[data-apptoolbar]` 下：`:global` 没有组件作用域，裸 `.tools button`
+   会连生日卡 / 热力图卡头的工具钮一起刷（reviewer I-1）。
+   菜单项显式排除：`.add-menu [role='menuitem']` 目前靠更高特异性压得住这条，
+   但别把胜负交给未来的特异性变化；`:not` 让「菜单永远是透明行」写在选择器上。 */
+:global(html[data-skin='glass'] [data-apptoolbar] .seg),
+:global(html[data-skin='glass'] [data-apptoolbar] .tools button:not([role='menuitem'])) {
+  background: var(--bg-glass);
+  border-color: var(--border-soft);
+}
+:global(html[data-skin='glass'] [data-apptoolbar] .tools button.primary:not(:disabled)) {
+  background: var(--brand-50);
+  border-color: var(--brand-500);
+}
+/* 例外规则特异性高过组件自己的 :hover，补一条同档的 hover，别把主 CTA 的反馈吃掉 */
+:global(html[data-skin='glass'] [data-apptoolbar] .tools button.primary:not(:disabled):hover) {
+  background: color-mix(in oklab, var(--brand-500) 18%, var(--bg-card));
+}
+:global(html[data-skin='glass'] [data-apptoolbar] .tools button:disabled:not([role='menuitem'])) {
+  background: var(--bg-glass);
 }
 </style>

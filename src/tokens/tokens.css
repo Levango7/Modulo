@@ -504,8 +504,12 @@ input[type='checkbox'] {
   color-scheme: dark;
 }
 [data-skin='glass'] .card {
-  backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
+  /* 顺序有讲究：Vite 8 默认的 lightningcss 压缩会处理「同值、不同前缀」两条声明，
+     实测 standard 在前只剩 -webkit- 一条，-webkit- 在前则两条都在（2026-12-14）。
+     无前缀版必须保留：Chrome 159 实测不认只有 -webkit-backdrop-filter 的写法，
+     磨砂会静默失效。 */
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.25);
 }
 [data-skin='glass'] .card-head {
   padding-bottom: var(--space-2);
