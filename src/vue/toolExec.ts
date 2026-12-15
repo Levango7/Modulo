@@ -169,6 +169,10 @@ export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
     apply: deps.apply,
     async runStep(step, ask) {
       const route = deps.route(step.name)
+      // S1：来源由**路由**决定，不靠名字猜 —— MCP 是外部内容，本地是内置；
+      // 未知路由不填来源（执行器会把它拒收，别在数据里冒充任何一侧）。
+      const source = route.kind === 'mcp' ? ('mcp' as const) : route.kind === 'local' ? ('builtin' as const) : undefined
+      const out = (r: Omit<ToolResult, 'source'>): ToolResult => ({ ...r, ...(source ? { source } : {}) })
       if (needsApproval(step.name, route)) {
         let ok = false
         try {
@@ -178,21 +182,21 @@ export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
         }
         if (!ok) {
           // 与工具失败同一条通道回喂；主语写给模型看，别让它下一轮重复同一个调用
-          return { id: step.id, name: step.name, ok: false, result: null, error: TOOL_DENY_TEXT, truncated: false }
+          return out({ id: step.id, name: step.name, ok: false, result: null, error: TOOL_DENY_TEXT, truncated: false })
         }
       }
       if (route.kind === 'mcp') {
         const args = snapshotArgs(step.args)
         if (!args) {
-          return { id: step.id, name: step.name, ok: false, result: null, error: MCP_ARGS_BAD_TEXT, truncated: false }
+          return out({ id: step.id, name: step.name, ok: false, result: null, error: MCP_ARGS_BAD_TEXT, truncated: false })
         }
         try {
           const r = await deps.mcpCall(route.serverId, route.tool, args)
           const line = mcpResultLine(step.name, r)
           if (r.isError) {
-            return { id: step.id, name: step.name, ok: false, result: null, error: line, truncated: false }
+            return out({ id: step.id, name: step.name, ok: false, result: null, error: line, truncated: false })
           }
-          return { id: step.id, name: step.name, ok: true, result: line, error: null, truncated: false }
+          return out({ id: step.id, name: step.name, ok: true, result: line, error: null, truncated: false })
         } catch (err) {
           // 策略 / 原生确认拒绝（F-17 A/B）：`MCP_POLICY:` / `MCP_DENY:` 之后是 Rust 写好的
           // 安全人话（服务名 / 工具名 / 固定拒绝理由，不含本机路径），可以进回喂；前缀本身
@@ -200,36 +204,36 @@ export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
           // 而这条 error 会随回喂与历史出机器。
           const reason = policyReasonOf(err)
           if (reason) {
-            return {
+            return out({
               id: step.id,
               name: step.name,
               ok: false,
               result: null,
               error: `${step.name}：${reason}`,
               truncated: false,
-            }
+            })
           }
-          return {
+          return out({
             id: step.id,
             name: step.name,
             ok: false,
             result: null,
             error: `${step.name}：${MCP_TRANSPORT_FAIL_TEXT}`,
             truncated: false,
-          }
+          })
         }
       }
       // 本地 / 未知名：与 `@@act` 完全同一套校验闸门（模型换条路进来，门槛不许跟着变低）
       const one = actionFromToolCall(step.name, step.args, deps.actionCtx())
       if ('bad' in one) {
-        return { id: step.id, name: step.name, ok: false, result: null, error: one.bad, truncated: false }
+        return out({ id: step.id, name: step.name, ok: false, result: null, error: one.bad, truncated: false })
       }
       const run = applyOne(one)
       if (!run.ok) {
-        return { id: step.id, name: step.name, ok: false, result: null, error: run.error, truncated: false }
+        return out({ id: step.id, name: step.name, ok: false, result: null, error: run.error, truncated: false })
       }
       const cut = truncateResult(run.value ?? '')
-      return {
+      return out({
         id: step.id,
         name: step.name,
         ok: true,
@@ -237,7 +241,7 @@ export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
         error: null,
         truncated: cut.truncated,
         action: one,
-      }
+      })
     },
   }
 }

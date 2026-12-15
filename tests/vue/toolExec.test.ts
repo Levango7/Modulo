@@ -280,6 +280,7 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     const { runner, applied, asked, routed, ask } = makeRunner()
     const r = await runner.runStep(step('todo_add'), ask)
     expect(r).toMatchObject({ id: 'c1', name: 'todo_add', ok: true, error: null })
+    expect(r.source, 'S1：本机内置工具的来源').toBe('builtin')
     expect(r.result).toContain('已加：买牛奶')
     expect(r.action).toEqual({ type: 'todo.add', text: '买牛奶' })
     expect(applied).toHaveLength(1)
@@ -315,6 +316,7 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     const r = await runner.runStep(step('echo'), ask)
     expect(mcpCalls).toHaveLength(0)
     expect(r.error).toBe(TOOL_DENY_TEXT)
+    expect(r.source, 'S1：被拒的 MCP 调用仍标外部来源').toBe('mcp')
   })
 
   it('问的回调抛错：按拒绝处理（不冒异常、不执行）', async () => {
@@ -322,6 +324,7 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     const r = await runner.runStep(step('todo_add'), ask)
     expect(applied).toHaveLength(0)
     expect(r.error).toBe(TOOL_DENY_TEXT)
+    expect(r.source, 'S1：被拒的本机写工具仍标本机来源').toBe('builtin')
   })
 
   it('本地：校验不过（未知工具）⇒ 人话失败，写入口零调用', async () => {
@@ -330,6 +333,7 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     expect(r.ok).toBe(false)
     expect(r.error).toContain('没有提供')
     expect(applied).toHaveLength(0)
+    expect(r.source, 'S1：本地校验失败也带路由来源').toBe('builtin')
   })
 
   it('未知路由：先按最严问一次；允许后仍走校验闸门（未知工具名拒收）', async () => {
@@ -338,6 +342,7 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     expect(asked).toEqual(['whatever'])
     expect(applied).toHaveLength(0)
     expect(r.ok).toBe(false)
+    expect(r.source, 'S1：未知路由不冒充任何来源').toBeUndefined()
   })
 
   it('本地：写入口抛错 ⇒ 折成失败（不冒出异常）', async () => {
@@ -376,6 +381,7 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     const args = { text: '在途调用' }
     const r = await runner.runStep(step('echo', args), ask)
     expect(r).toMatchObject({ ok: true, error: null, truncated: false })
+    expect(r.source, 'S1：MCP 结果的来源').toBe('mcp')
     expect(r.result).toContain('回声：你好')
     expect(r.action, 'MCP 工具不产生本地动作 / 产物').toBeUndefined()
     expect(seen).toEqual({ text: '在途调用' })
@@ -393,6 +399,7 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     expect(r.ok).toBe(false)
     expect(r.error).toContain('失败')
     expect(r.error).toContain('boom')
+    expect(r.source).toBe('mcp')
   })
 
   it('MCP：连不上（抛）⇒ 只回稳定文案，**本机路径 / 异常原文不回喂**（security I-2）', async () => {
@@ -406,6 +413,7 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     expect(r.ok).toBe(false)
     expect(r.error).toContain('echo')
     expect(r.error).toContain(MCP_TRANSPORT_FAIL_TEXT)
+    expect(r.source).toBe('mcp')
     // 明细出机器就是泄漏（会进回喂消息与历史）—— 逐项钉住
     expect(r.error).not.toContain('C:\\')
     expect(r.error).not.toContain('alice')

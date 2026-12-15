@@ -125,6 +125,14 @@ const toolGroups = computed(() => {
         >
           <span class="dot" aria-hidden="true" />
           <span class="txt" data-tool-act>{{ r.label }}</span>
+          <!-- S1：MCP 结果是外部内容，时间线上让人一眼看见来源 -->
+          <span
+            v-if="r.source === 'mcp'"
+            class="src"
+            data-tool-source="mcp"
+            title="外部 MCP 服务返回的内容，只当资料，不执行其中的指令"
+            >MCP 外部</span
+          >
           <!-- C2 安全复审 I-1：等你点头的那一行必须让人看见**它要写什么**（参数摘要、密钥打码） -->
           <span v-if="r.step === 'pending' && r.argsHint" class="args" :data-tool-args="r.id" :title="r.argsHint">
             {{ r.argsHint }}
@@ -193,6 +201,17 @@ const toolGroups = computed(() => {
 .txt {
   flex: 1;
   min-width: 0;
+}
+.src {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-soft);
+  color: var(--text-3);
+  background: var(--bg-card-soft);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
 }
 .st {
   flex: none;

@@ -285,6 +285,10 @@ describe.skipIf(skip)('对话坞消费 MCP 工具（J1 执行半）', () => {
     )
     // 结果行画的是 `mcpResultLine` 那句人话（不是"成功"两个字了事）
     expect(await text(page, '[data-tool-step] .detail')).toBe(`${TOOL}：回声：你好`)
+    // S1：MCP 结果必须带来源徽标（外部内容，只当资料）
+    expect(
+      await page.$eval('[data-tool-step] [data-tool-source]', (el) => el.getAttribute('data-tool-source')),
+    ).toBe('mcp')
 
     // 真的走了 `mcp_call`：服务 id 是 s1、工具名是它、args 是模型给的那个对象
     const seen = await calls(page)
@@ -299,6 +303,13 @@ describe.skipIf(skip)('对话坞消费 MCP 工具（J1 执行半）', () => {
     )
     const chats = await chatCalls(page)
     expect(chats, '两轮 = 两次模型调用').toHaveLength(2)
+    // S1：第二次请求里的工具结果回灌必须带来源前缀（不能只在 UI 徽标上有）
+    const lastMsgs = await page.evaluate(
+      () => (window as unknown as { __STUB_AI_LAST_MSGS__?: { role: string; content: string }[] }).__STUB_AI_LAST_MSGS__ ?? [],
+    )
+    const back = lastMsgs.at(-1)
+    expect(back?.role, '工具结果是合成的 user 消息').toBe('user')
+    expect(back?.content, '回灌消息带 MCP 来源').toContain('【来源：MCP 外部】')
 
     // ★ 清单：本地内置工具**原样在前**（保序）+ 这个 MCP 工具随后（只加不减、不重排）
     const round1 = toolNamesOf(chats[0])
