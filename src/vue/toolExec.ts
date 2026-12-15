@@ -169,9 +169,10 @@ export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
     apply: deps.apply,
     async runStep(step, ask) {
       const route = deps.route(step.name)
-      // S1：来源由**路由**决定，不靠名字猜 —— MCP 是外部内容，其余按本机内置处理。
-      const source = route.kind === 'mcp' ? ('mcp' as const) : ('builtin' as const)
-      const out = (r: Omit<ToolResult, 'source'>): ToolResult => ({ ...r, source })
+      // S1：来源由**路由**决定，不靠名字猜 —— MCP 是外部内容，本地是内置；
+      // 未知路由不填来源（执行器会把它拒收，别在数据里冒充任何一侧）。
+      const source = route.kind === 'mcp' ? ('mcp' as const) : route.kind === 'local' ? ('builtin' as const) : undefined
+      const out = (r: Omit<ToolResult, 'source'>): ToolResult => ({ ...r, ...(source ? { source } : {}) })
       if (needsApproval(step.name, route)) {
         let ok = false
         try {

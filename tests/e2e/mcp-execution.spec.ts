@@ -303,6 +303,13 @@ describe.skipIf(skip)('对话坞消费 MCP 工具（J1 执行半）', () => {
     )
     const chats = await chatCalls(page)
     expect(chats, '两轮 = 两次模型调用').toHaveLength(2)
+    // S1：第二次请求里的工具结果回灌必须带来源前缀（不能只在 UI 徽标上有）
+    const lastMsgs = await page.evaluate(
+      () => (window as unknown as { __STUB_AI_LAST_MSGS__?: { role: string; content: string }[] }).__STUB_AI_LAST_MSGS__ ?? [],
+    )
+    const back = lastMsgs.at(-1)
+    expect(back?.role, '工具结果是合成的 user 消息').toBe('user')
+    expect(back?.content, '回灌消息带 MCP 来源').toContain('【来源：MCP 外部】')
 
     // ★ 清单：本地内置工具**原样在前**（保序）+ 这个 MCP 工具随后（只加不减、不重排）
     const round1 = toolNamesOf(chats[0])

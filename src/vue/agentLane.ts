@@ -198,14 +198,38 @@ export function createAgentLane(input: AgentLaneInput, deps: AgentLaneDeps = {})
         }
         const v = validateContextReadArgs(s.args)
         if (!v.ok) {
-          return { id: s.id, name: s.name, ok: false, result: null, error: `参数不对：${v.error}`, truncated: false }
+          return {
+            id: s.id,
+            name: s.name,
+            ok: false,
+            result: null,
+            error: `参数不对：${v.error}`,
+            truncated: false,
+            source: 'builtin',
+          }
         }
         try {
           const out = deps.readContext?.(v.args) ?? ''
           const cut = truncateResult(out, TOOL_RESULT_MAX)
-          return { id: s.id, name: s.name, ok: true, result: cut.text, error: null, truncated: cut.truncated }
+          return {
+            id: s.id,
+            name: s.name,
+            ok: true,
+            result: cut.text,
+            error: null,
+            truncated: cut.truncated,
+            source: 'builtin',
+          }
         } catch (err) {
-          return { id: s.id, name: s.name, ok: false, result: null, error: String(err), truncated: false }
+          return {
+            id: s.id,
+            name: s.name,
+            ok: false,
+            result: null,
+            error: String(err),
+            truncated: false,
+            source: 'builtin',
+          }
         }
       })
       if (results.some((r) => r.error === '只读旁路只允许 context_read')) {

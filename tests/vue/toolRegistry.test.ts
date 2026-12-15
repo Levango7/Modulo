@@ -8,6 +8,7 @@ import {
   TOOL_ENTRIES,
   toolEntryOf,
   toolEntryOfAction,
+  toolSourceOf,
 } from '../../src/vue/toolRegistry'
 
 /**
@@ -142,5 +143,16 @@ describe('查表入口', () => {
   it('查不到返回 undefined（不猜）', () => {
     expect(toolEntryOf('nope')).toBeUndefined()
     expect(toolEntryOfAction('nope')).toBeUndefined()
+  })
+
+  it('S1 来源：内置优先、MCP 只认本轮索引、未知不冒充', () => {
+    const mcp = new Set(['remote_x'])
+    expect(toolSourceOf('todo_add', mcp)).toBe('builtin')
+    expect(toolSourceOf('remote_x', mcp)).toBe('mcp')
+    expect(toolSourceOf('nope', mcp)).toBeNull()
+    // 同名冒充：名字在内置表里就按内置（与 routeToolCall 的本地优先同序）
+    expect(toolSourceOf('todo_add', new Set(['todo_add']))).toBe('builtin')
+    // 没有索引（关闭 MCP / 旧调用方）时，表外名字不猜
+    expect(toolSourceOf('remote_x')).toBeNull()
   })
 })

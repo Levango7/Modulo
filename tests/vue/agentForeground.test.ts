@@ -237,6 +237,8 @@ function make(
     script?: (call: number) => AiEvent[]
     overlayOpen?: boolean
     mcpGate?: boolean
+    /** S1：本轮 MCP 清单（gather 的返回）；默认空 */
+    mcpEntries?: { serverId: string; serverName: string; name: string; inputSchema: unknown }[]
     /** 只推正文、不推 done，且 ai_chat 返回 streamEnded=false：模拟 live 轮仍在跑 */
     openEnded?: boolean
   } = {},
@@ -292,7 +294,7 @@ function make(
   }))
   const actionExec = { actionCtx: vi.fn(() => ({})), apply, runStep } as unknown as ActionExecApi
   const mcpGate = ref(over.mcpGate ?? false)
-  const gather = vi.fn(async () => ({ entries: [], skipped: [] }))
+  const gather = vi.fn(async () => ({ entries: over.mcpEntries ?? [], skipped: [] }))
   const mcp = {
     servers: ref([]),
     gate: mcpGate,
@@ -1013,5 +1015,28 @@ describe('B2b agentForeground：卸载边界', () => {
     expect(h.fg.turns.value).toEqual([])
     expect(h.startNew).toHaveBeenCalledTimes(1)
     expect(h.queue.pause).toHaveBeenCalled()
+  })
+
+  it('S1：时间线来源走真实路由索引 —— builtin / mcp / 未知不标', async () => {
+    const h = make({
+      providers: [{ ...provider(), supportsTools: true }],
+      mcpGate: true,
+      mcpEntries: [
+        { serverId: 's1', serverName: 'files', name: 'remote_x', inputSchema: { type: 'object' } },
+      ],
+      script: () => [
+        { t: 'toolStart', id: 'a', name: 'todo_add', args: {} },
+        { t: 'toolStart', id: 'b', name: 'remote_x', args: {} },
+        { t: 'toolStart', id: 'c', name: 'nope', args: {} },
+        { t: 'done', reason: 'stop' },
+      ],
+    })
+    await h.fg.runTurn('看看来源', [], [], 'user')
+    const steps = h.fg.turns.value.at(-1)?.tools?.steps ?? []
+    expect(steps.map((s) => [s.name, s.source])).toEqual([
+      ['todo_add', 'builtin'],
+      ['remote_x', 'mcp'],
+      ['nope', undefined],
+    ])
   })
 })

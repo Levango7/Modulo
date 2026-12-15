@@ -71,6 +71,19 @@ export function toolEntryOf(wireName: string): ToolEntry | undefined {
   return TOOL_ENTRIES.find((e) => e.wireName === wireName)
 }
 
+/**
+ * S1：工具名 → 来源。**内置表优先**（与 `routeToolCall` 的本地优先同序 —— 同名 MCP 工具
+ * 本来就不会进下发表）；只有本轮 MCP 索引里确实存在的名字才算 `mcp`；未知回 `null`，
+ * 不冒充任何一侧。时间线徽标与回喂前缀都从这一处取，避免三处各判一套。
+ */
+export function toolSourceOf(
+  wireName: string,
+  mcpNames?: { has(name: string): boolean },
+): ToolSource | null {
+  if (toolEntryOf(wireName)) return 'builtin'
+  return mcpNames?.has(wireName) ? 'mcp' : null
+}
+
 /** 按动作类型查一条（`@@act` 那条路：动作类型 → 工具） */
 export function toolEntryOfAction(actionType: string): ToolEntry | undefined {
   return TOOL_ENTRIES.find((e) => e.actionType === actionType)

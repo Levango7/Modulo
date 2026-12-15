@@ -464,12 +464,15 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       if (!askedAborted) {
         const convId = runConvId
         const entry = toolEntryOf(s.name)
+        // S1：来源以**实际执行结果**为准；未知路由不填，不再回退成 MCP（那会把
+        // 模型捏造的工具名写成「MCP 外部」的假来源）。
+        const traceSource = r.source ?? entry?.source
         const trace = {
           name: s.name,
           argsHint: toolArgsHint(s.args) ?? '',
           ok: r.ok,
           ms: elapsedMs,
-          source: entry?.source ?? MCP_TOOL_META.source,
+          ...(traceSource ? { source: traceSource } : {}),
           risk: entry?.risk ?? MCP_TOOL_META.risk,
           approval: entry?.approval ?? MCP_TOOL_META.approval,
           decision: askDecision,

@@ -35,7 +35,7 @@ import { acceptanceText, sameAcceptance, type Task, type TaskAcceptance, type Ta
 import { queueGate, TASK_QUEUE_MAX } from './taskQueue'
 import { isDesktop } from './useShell'
 import type { ToolAsk } from './toolExec'
-import { toolEntryOf } from './toolRegistry'
+import { toolSourceOf } from './toolRegistry'
 
 export interface AgentForegroundDeps {
   sessions: AiSessionsApi
@@ -380,7 +380,7 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
       missingProvider,
       autoCorrect: () => deps.autoCorrect(),
       // S1：来源按**本轮真实路由索引**判定；未知名回 null（时间线不冒充 MCP）。
-      toolSource: (name) => (toolEntryOf(name) ? 'builtin' : turnIndex.has(name) ? 'mcp' : null),
+      toolSource: (name) => toolSourceOf(name, turnIndex),
     })
     await turn.runTurn(text, chips, files, origin, taskId)
   }

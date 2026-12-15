@@ -102,6 +102,10 @@ F-20 单次自动纠正默认关闭。**
 - `agentTurn` 12 条：状态栏进请求 system 且历史逐字不变；计划未收尾 ⇒ failed + 核验理由 +
   notice；纯聊天 ⇒ done + 核验通过；自动续轮带 task id ⇒ 状态栏/核验/结算落回原任务；
   自动续轮计划未收尾 ⇒ failed；停止后的 done 不核验、不误报。
+- S1 来源标签：`toolResultLine` 只给 MCP 结果加前缀（失败 / 截断也保留）、本机不加；
+  `applyToolEvent` / `toolRows` 透传 `source`；`toolSourceOf` 内置优先、未知回 null；
+  `buildMessages` 所有路径都含 `sourcePolicy`；`toolExec` 各分支带来源、未知路由不填；
+  E2E 断言 MCP 结果行徽标与第二次请求回灌前缀。
 - 账本 7 条：核验写字段不改 status；`ok` 通过不留理由；读档往返；坏档逐条丢弃/收敛；
   `startRun` 清旧核验；长目标下 `resumePrompt` 先保核验理由；`accept` 往返与坏形状丢弃。
 - 端到端：任务页显示核验理由；点「继续任务」把理由带回草稿且不发送、不改状态。

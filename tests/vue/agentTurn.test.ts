@@ -203,6 +203,36 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(h.settle).toHaveBeenCalledWith('done')
     // 第二轮不再 prepare：同一轮清单缓存复用
     expect(h.deps.prepareTools).toHaveBeenCalledTimes(1)
+    // S1：本机内置结果不加外部来源前缀
+    expect(h.requests[1]!.messages.at(-1)?.content).not.toContain('【来源：MCP 外部】')
+  })
+
+  it('S1：MCP 结果回灌带来源前缀（续跑请求里也不丢）', async () => {
+    const h = make({
+      supportsTools: true,
+      runStep: (id) => ({
+        id,
+        name: 'remote_x',
+        ok: true,
+        result: '回声：你好',
+        error: null,
+        truncated: false,
+        source: 'mcp',
+      }),
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'remote_x', args: { text: '你好' } },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '收到' }, { t: 'done', reason: 'stop' }],
+    })
+    await h.api.runTurn('问一下外部服务', [], [])
+    await vi.waitFor(() => expect(h.calls).toHaveLength(2), { timeout: 2000 })
+    const back = h.requests[1]!.messages.at(-1)!
+    expect(back.role, '工具结果是合成的 user 消息').toBe('user')
+    expect(back.content).toContain('【来源：MCP 外部】')
+    expect(back.content).toContain('回声：你好')
   })
 
   it('done{tool} 却无可执行步骤：直接按失败结算，不空转', async () => {
