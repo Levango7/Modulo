@@ -12,12 +12,14 @@ import {
   removeMemory,
   serializeMemoryDoc,
   type MemoryEntry,
+  type MemorySource,
 } from './aiMemory'
 
 export interface MemoryApi {
   entries: Ref<MemoryEntry[]>
-  /** 记一条；**拒收理由逐条回给调用方**（界面 / 动作负责说出来），空数组 = 记下了 */
-  add(text: string): string[]
+  /** 记一条；**拒收理由逐条回给调用方**（界面 / 动作负责说出来），空数组 = 记下了。
+   *  M1：`meta.source` 由写入口说明这条是怎么来的（AI 提议 / 手动）。 */
+  add(text: string, meta?: { source?: MemorySource }): string[]
   remove(id: string): void
 }
 
@@ -27,8 +29,8 @@ export function createMemory(storage: StorageAdapter, now: () => number = Date.n
   const save = (): void => storage.set(MEMORY_DOC_KEY, serializeMemoryDoc(entries.value))
   return {
     entries,
-    add(text) {
-      const r = addMemory(entries.value, text, now())
+    add(text, meta) {
+      const r = addMemory(entries.value, text, now(), meta)
       if (!r.rejected.length) {
         entries.value = r.entries
         save()

@@ -391,7 +391,7 @@ describe.skipIf(skip)('首启一屏（2026-11-05 PR-C：三步向导收成一屏
         JSON.stringify({
           schemaVersion: 1,
           entries: [
-            { id: 'm1', text: '用户偏好四象限', at: 1 },
+            { id: 'm1', text: '用户偏好四象限', at: 1800000000, source: 'agent' },
             { id: 'm2', text: '回答先给结论', at: 2 },
           ],
         }),
@@ -407,6 +407,20 @@ describe.skipIf(skip)('首启一屏（2026-11-05 PR-C：三步向导收成一屏
     )
     expect(items).toHaveLength(2)
     expect(items[0]).toContain('用户偏好四象限')
+    // M1：来源标在清单里；旧记忆（无 source）不编造徽标
+    expect(
+      await page.$eval('[data-ai-memory-item] [data-ai-memory-source]', (el) => ({
+        source: el.getAttribute('data-ai-memory-source'),
+        text: (el as HTMLElement).innerText,
+      })),
+    ).toMatchObject({ source: 'agent' })
+    expect(items[0]).toContain('AI 提议')
+    expect(items[1]).not.toContain('AI 提议')
+    // 旧条目（无 source）**没有**徽标：按行数断言，不只靠文本不包含
+    expect(await page.$$eval('[data-ai-memory-source]', (els) => els.length)).toBe(1)
+    expect(
+      await page.$$eval('[data-ai-memory-item]', (els) => els.map((el) => !!el.querySelector('[data-ai-memory-source]'))),
+    ).toEqual([true, false])
 
     // 两步删除：第一下只是「待确认」（盘上不动），第二下才真删（盘上也没了）
     await page.click('[data-ai-memory-del="m1"]')
