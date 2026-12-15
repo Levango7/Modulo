@@ -85,7 +85,7 @@ import { createSkills } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
 import { createMcp } from './vue/useMcp'
 import { createMcpExecution } from './vue/useMcpExecution'
-import { AI_DOC_KEY, parseAiDoc } from './vue/aiSettings'
+import { AI_DOC_KEY, parseAiAutoCorrect, parseAiDoc } from './vue/aiSettings'
 import { canShowDock, cardChoices, excerptFor, fullContentFor } from './vue/aiChat'
 import { briefFromCards } from './vue/aiBrief'
 
@@ -986,6 +986,11 @@ const agentForeground = createAgentForeground({
   providers: () => {
     void aiSettingsVersion.value
     return parseAiDoc(storage.get(AI_DOC_KEY))
+  },
+  // F-20：与 provider 同一份文档的顶层开关；settingsVersion 变化时重读
+  autoCorrect: () => {
+    void aiSettingsVersion.value
+    return parseAiAutoCorrect(storage.get(AI_DOC_KEY))
   },
   memoryEntries: memory.entries,
   excerptOf: (c) =>

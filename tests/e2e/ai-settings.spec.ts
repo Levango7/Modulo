@@ -325,4 +325,32 @@ describe.skipIf(skip)('F-12 AI 模型服务（桌面形态）', () => {
     expect((await calls(page)).some((c) => c.cmd === 'ai_delete_key' && c.args.providerId === id)).toBe(true)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
+
+  it('F-20 自动补一轮开关：勾选写进 AI 文档顶层、reload 后还在；取消后字段消失', async () => {
+    const errs: string[] = []
+    const page = await openLab(errs)
+    const box = '[data-ai-auto-correct] input'
+    await page.waitForSelector(box, { timeout: 10000 })
+    expect(await page.$eval(box, (e) => (e as HTMLInputElement).checked), '出厂默认关').toBe(false)
+    await click(page, box)
+    await page.waitForFunction(
+      () => JSON.parse(localStorage.getItem('modulo.__stubdoc.ai-settings.v1') ?? '{}').autoCorrect === true,
+      { timeout: 10000 },
+    )
+    // reload：漏登记 / 只放组件内状态时这里会掉回未勾选
+    await page.reload({ waitUntil: 'networkidle2' })
+    await page.waitForSelector('button.wide[title="外观设置"]', { timeout: 15000 })
+    await click(page, 'button.wide[title="外观设置"]')
+    await page.waitForSelector('.panel .nav-item[data-group="lab"]', { timeout: 10000 })
+    await click(page, '.panel .nav-item[data-group="lab"]')
+    await page.waitForSelector(box, { timeout: 10000 })
+    expect(await page.$eval(box, (e) => (e as HTMLInputElement).checked), 'reload 后仍打开').toBe(true)
+    // 取消：顶层字段整个消失，老文档形状回来
+    await click(page, box)
+    await page.waitForFunction(
+      () => !('autoCorrect' in JSON.parse(localStorage.getItem('modulo.__stubdoc.ai-settings.v1') ?? '{}')),
+      { timeout: 10000 },
+    )
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
 })

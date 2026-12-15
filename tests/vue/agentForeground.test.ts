@@ -304,6 +304,7 @@ function make(
     taskQueue: queue.api,
     overlayOpen: overlay,
     providers: () => providers.value,
+    autoCorrect: () => false,
     memoryEntries: ref([]),
     excerptOf: () => '',
     actionExec,

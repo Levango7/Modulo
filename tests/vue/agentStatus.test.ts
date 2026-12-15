@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildAgentStatus, STATUS_MAX } from '../../src/vue/agentStatus'
+import { buildAgentStatus, oneLine, STATUS_MAX } from '../../src/vue/agentStatus'
 import { newTask, type Task } from '../../src/vue/tasks'
 
 function task(patch: Partial<Task> = {}): Task {
@@ -80,5 +80,16 @@ describe('buildAgentStatus：状态栏只装运行时事实，且有界/可注�
     })
     const s = buildAgentStatus({ task: t, round: 1, maxRounds: 4, pendingApprovals: 0 })!
     expect(Array.from(s).length).toBeLessThanOrEqual(STATUS_MAX)
+  })
+})
+
+describe('oneLine：状态栏 / 自纠理由共用的单行清洗', () => {
+  it('截断只在末尾一个省略号（不在每个字之间插）', () => {
+    expect(oneLine('abcdef', 3)).toBe('abc…')
+    expect(oneLine('abc', 3)).toBe('abc')
+  })
+
+  it('控制符 / bidi / 零宽 / Tag 区 / 尖括号都清掉', () => {
+    expect(oneLine('a\u202eb\u200bc\u{e0001}d<e>', 100)).toBe('abcd e')
   })
 })

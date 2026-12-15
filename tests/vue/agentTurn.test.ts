@@ -57,6 +57,8 @@ function make(
     runStep?: (id: string) => ToolResult
     /** Harness 状态栏 / 完成核验用真实任务账本；默认 null 保持旧用例形状 */
     withTasks?: boolean
+    /** F-20：打开自动补一轮 */
+    autoCorrect?: boolean
     onBeginTask?: (tasks: ReturnType<typeof createTasks>, id: string) => void
   } = {},
 ): Harness {
@@ -118,6 +120,7 @@ function make(
     notice: run.notice,
     conversationId: ref<string | null>(null),
     providers: computed(() => [provider(over.supportsTools, over.historyChars)]),
+    autoCorrect: () => over.autoCorrect === true,
     providerId: ref('p1'),
     thinking: ref('off'),
     memoryEntries: ref([]),
@@ -352,5 +355,222 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(after.status).toBe('cancelled')
     expect(after.verification).toBeUndefined()
     expect(h.run.notice.value ?? '').not.toContain('核验未通过')
+  })
+
+  it('F-20 自动补一轮：accept 缺证据 ⇒ 同任务再跑一轮，补上工具后 done', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      autoCorrect: true,
+      onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'any_tool' }),
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'text', delta: '做完了。' },
+              { t: 'done', reason: 'stop' },
+            ]
+          : n === 1
+            ? [
+                { t: 'toolStart', id: 'x1', name: 'todo_add', args: { text: '交周报' } },
+                { t: 'done', reason: 'tool' },
+              ]
+            : [
+                { t: 'text', delta: '补好了。' },
+                { t: 'done', reason: 'stop' },
+              ],
+    })
+    await h.api.runTurn('加一条待办：周五交周报', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    const task = h.tasks!.tasks.value[0]!
+    expect(task.status).toBe('done')
+    expect(task.correctionUsed).toBe(true)
+    expect(task.verification?.ok).toBe(true)
+    // 三次请求：首轮 → 自动补一轮 → 工具阶段的续跑
+    expect(h.calls).toHaveLength(3)
+    const correction = h.requests[1]!.messages.at(-1)!
+    expect(correction.role, '补的那轮是同一会话里的机器消息').toBe('user')
+    expect(correction.content).toContain('自动纠正（只补一次')
+    expect(correction.content).toContain('上次核验未通过')
+    expect(h.run.notice.value).toContain('已自动补一轮')
+    expect(h.run.busy.value).toBe(false)
+    expect(h.dispatch).toHaveBeenCalled()
+  })
+
+  it('F-20 只补一次：第二次仍缺证据 ⇒ 结算 failed，不再发第三轮', async () => {
+    const h = make({
+      withTasks: true,
+      autoCorrect: true,
+      onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'any_tool' }),
+      script: () => [
+        { t: 'text', delta: '做完了。' },
+        { t: 'done', reason: 'stop' },
+      ],
+    })
+    await h.api.runTurn('加一条待办：周五交周报', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed'))
+    const task = h.tasks!.tasks.value[0]!
+    expect(task.status).toBe('failed')
+    expect(task.correctionUsed).toBe(true)
+    expect(task.verification?.ok).toBe(false)
+    expect(h.calls, '补一轮之后不再补第二轮').toHaveLength(2)
+    expect(h.run.notice.value).toContain('完成前核验未通过')
+  })
+
+  it('F-20 默认关：开关关闭时行为逐字不变（不补、不盖章）', async () => {
+    const h = make({
+      withTasks: true,
+      onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'any_tool' }),
+    })
+    await h.api.runTurn('加一条待办：周五交周报', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed'))
+    const task = h.tasks!.tasks.value[0]!
+    expect(h.calls).toHaveLength(1)
+    expect(task.correctionUsed).toBeUndefined()
+    expect(h.run.notice.value).toContain('完成前核验未通过')
+  })
+
+  it('F-20 停止间隙：done 之后、补跑定时器之前 abort ⇒ 不再发第二次请求', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = make({
+        withTasks: true,
+        autoCorrect: true,
+        onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'any_tool' }),
+      })
+      await h.api.runTurn('加一条待办：周五交周报', [], [])
+      expect(h.calls).toHaveLength(1)
+      h.run.abort()
+      vi.runOnlyPendingTimers()
+      await Promise.resolve()
+      expect(h.calls, 'stopped=true 时补跑不许起跑').toHaveLength(1)
+      expect(h.run.busy.value, '跳过补跑也必须清 busy（不能锁死输入框）').toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('F-20 任务在间隙被结算 ⇒ 不再补跑', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = make({
+        withTasks: true,
+        autoCorrect: true,
+        onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'any_tool' }),
+      })
+      await h.api.runTurn('加一条待办：周五交周报', [], [])
+      const id = h.tasks!.tasks.value[0]!.id
+      h.tasks!.settle(id, 'cancelled')
+      vi.runOnlyPendingTimers()
+      await Promise.resolve()
+      expect(h.calls, '任务已不是 running ⇒ 不补').toHaveLength(1)
+      expect(h.run.busy.value, '任务被结算后也要清 busy').toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('F-20 写失败不补：工具失败走上限内的既有路径，不盖章也不发第三轮', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      autoCorrect: true,
+      onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'any_tool' }),
+      runStep: (id) => ({ id, name: 'todo_add', ok: false, result: null, error: '写失败', truncated: false }),
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'todo_add', args: { text: '交周报' } },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'text', delta: '没写成。' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    await h.api.runTurn('加一条待办：周五交周报', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed'))
+    const task = h.tasks!.tasks.value[0]!
+    expect(h.calls).toHaveLength(2)
+    expect(task.correctionUsed).toBeUndefined()
+    expect(h.run.notice.value).toContain('完成前核验未通过')
+  })
+
+  it('F-20 成功只读 + 失败写 ⇒ 不补（accept_missing 不能盖住写失败）', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      autoCorrect: true,
+      onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'tool', tool: 'todo_add' }),
+      runStep: (id) => ({
+        id,
+        name: id === 'x1' ? 'context_read' : 'todo_add',
+        ok: id === 'x1',
+        result: id === 'x1' ? '看过了' : null,
+        error: id === 'x1' ? null : '写失败',
+        truncated: false,
+      }),
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'context_read', args: {} },
+              { t: 'toolStart', id: 'x2', name: 'todo_add', args: { text: '交周报' } },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'text', delta: '读到了，但没写成。' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    await h.api.runTurn('先看版面，再加一条待办：周五交周报', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed'))
+    const task = h.tasks!.tasks.value[0]!
+    expect(h.calls).toHaveLength(2)
+    expect(task.correctionUsed).toBeUndefined()
+    expect(h.run.notice.value).toContain('完成前核验未通过')
+  })
+
+  it('F-20 轮次预算：原轮已到第 3 轮 ⇒ 不留「工具轮 + 最终答复轮」两格，不补', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      autoCorrect: true,
+      onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'tool', tool: 'todo_add' }),
+      script: (n) =>
+        n < 2
+          ? [
+              { t: 'toolStart', id: `x${n}`, name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'text', delta: '看完了，但没加待办。' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    await h.api.runTurn('先看版面，再加一条待办：周五交周报', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed'))
+    const task = h.tasks!.tasks.value[0]!
+    expect(h.calls, '第 3 轮失败后不补').toHaveLength(3)
+    expect(task.correctionUsed).toBeUndefined()
+  })
+
+  it('F-20 provider 在间隙被换掉 ⇒ 不静默换模型补跑，清 busy 并失败', async () => {
+    vi.useFakeTimers()
+    try {
+      const h = make({
+        withTasks: true,
+        autoCorrect: true,
+        onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'any_tool' }),
+      })
+      await h.api.runTurn('加一条待办：周五交周报', [], [])
+      h.deps.providerId.value = 'p-gone'
+      vi.runOnlyPendingTimers()
+      await Promise.resolve()
+      expect(h.calls, '换了 provider 不补').toHaveLength(1)
+      expect(h.run.busy.value).toBe(false)
+      expect(h.settle).toHaveBeenCalledWith('failed')
+      expect(h.run.notice.value).toContain('模型服务已变化')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

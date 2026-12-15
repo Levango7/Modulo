@@ -8,6 +8,7 @@ import {
   keySaveOutcome,
   makeProviderId,
   mergeProbe,
+  parseAiAutoCorrect,
   parseAiDoc,
   PROVIDER_KINDS,
   providerHost,
@@ -303,5 +304,25 @@ describe('契约与纪律', () => {
     const raw = serializeAiDoc([P()])
     expect(raw).not.toContain('key')
     expect(Object.keys(JSON.parse(raw).providers[0]).sort()).toEqual(['baseUrl', 'id', 'kind', 'model', 'supportsTools'])
+  })
+})
+
+describe('F-20 自动补一轮开关（AI 文档顶层字段）', () => {
+  it('缺省关；坏文档 / 非 true 值一律 false', () => {
+    expect(parseAiAutoCorrect(null)).toBe(false)
+    expect(parseAiAutoCorrect('{')).toBe(false)
+    expect(parseAiAutoCorrect(JSON.stringify({ providers: [] }))).toBe(false)
+    expect(parseAiAutoCorrect(JSON.stringify({ autoCorrect: 'true' }))).toBe(false)
+    expect(parseAiAutoCorrect(JSON.stringify({ autoCorrect: 1 }))).toBe(false)
+  })
+
+  it('打开才写顶层字段；关着时老文档形状不变', () => {
+    expect(parseAiAutoCorrect(serializeAiDoc([], true))).toBe(true)
+    expect(parseAiAutoCorrect(serializeAiDoc([], false))).toBe(false)
+    const closed = JSON.parse(serializeAiDoc([P()], false)) as Record<string, unknown>
+    expect(closed).not.toHaveProperty('autoCorrect')
+    const opened = JSON.parse(serializeAiDoc([P()], true)) as Record<string, unknown>
+    expect(opened.autoCorrect).toBe(true)
+    expect(parseAiDoc(JSON.stringify(opened))).toHaveLength(1)
   })
 })

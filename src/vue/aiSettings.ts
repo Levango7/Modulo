@@ -180,11 +180,29 @@ export function parseAiDoc(raw: string | null): AiProvider[] {
 }
 
 /**
+ * F-20：读顶层「核验未通过自动补一轮」开关。缺省 / 坏文档 = false（默认关闭）；
+ * 开关与 provider 列表同存一份文档，但读侧分开——老的 `parseAiDoc` 调用方零改动。
+ */
+export function parseAiAutoCorrect(raw: string | null): boolean {
+  if (!raw) return false
+  try {
+    const obj: unknown = JSON.parse(raw)
+    return (
+      typeof obj === 'object' &&
+      obj !== null &&
+      (obj as { autoCorrect?: unknown }).autoCorrect === true
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
  * 写配置文档。字段逐个点名而不是展开对象：盘上多出来的键（将来的、手改的）不该被
  * 悄悄带回去。`historyChars` 是 C12 的前端配置字段（Rust `ProviderCfg` 按未知键忽略），
- * 只有设置过才写 —— 老文档的形状逐字不变。
+ * 只有设置过才写 —— 老文档的形状逐字不变。`autoCorrect`（F-20）同理：只在打开时写 true。
  */
-export function serializeAiDoc(list: readonly AiProvider[]): string {
+export function serializeAiDoc(list: readonly AiProvider[], autoCorrect = false): string {
   return JSON.stringify({
     providers: list.map((p) => {
       const historyChars = asHistoryChars(p.historyChars)
@@ -197,6 +215,7 @@ export function serializeAiDoc(list: readonly AiProvider[]): string {
         ...(historyChars !== undefined ? { historyChars } : {}),
       }
     }),
+    ...(autoCorrect ? { autoCorrect: true } : {}),
   })
 }
 
