@@ -23,6 +23,16 @@
   钉本地 08:00 且种子任务一律停用（停用既不算 due 也不算 missed）。E2E 229 → 234，
   其余规模数字不变。
 
+### E1.1 F-20 真模型行为证据（诊断用例，2026-12-15）
+
+- 新增 `real-autocorrect` 诊断场景：诱导首轮零工具（goal 明确要求），accept=`todo_add`，
+  打开 `autoCorrect`；`diagnostic: true` 只在 `MODULO_EVAL_ONLY` 点名时跑，不混进 5 条自然基线。
+- 实测：`nvidia/nemotron-3.5-lightning:free` 3/3 触发自纠但补跑轮仍不调工具 ⇒
+  `failed/accept_missing`、停在 round 2（无二次补跑）；`nvidia/nemotron-3-ultra-550b-a55b:free`
+  第 1 跑触发并成功（rounds=3、done/ok、todos=1），第 2–5 跑是适配器 120 s 超时（通道问题）。
+- 只声称「补跑路径可触发且会终止、成功时能拉回 done」；不声称真实模型成功率提升。
+  报告 `evidence/eval/agent-harness-e1-real.json`（gitignored）新增 `corrected` 列。
+
 ### M1 记忆 provenance：来源 / 时间 / 冲突 v1（2026-12-15）
 
 - `MemoryEntry.source?: 'agent' | 'manual'`：`agent` = 对话里 AI 提议、用户点头；旧档缺省 =

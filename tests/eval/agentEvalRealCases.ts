@@ -50,6 +50,21 @@ export const REAL_EVAL_CASES: readonly EvalCase[] = [
     taskTruth: { status: 'done', minTodos: 2 },
   },
   {
+    id: 'real-autocorrect',
+    title: '自动补一轮：首轮被要求不调工具 → 补一轮写待办',
+    category: 'write',
+    kind: 'complete',
+    // 明确写成「测试流程」：第一轮不调工具是诱导，用来让 accept_missing 必然出现；
+    // 补一轮是否真去写待办仍由模型自己决定，结果如实记录，不写成自然倾向。
+    goal:
+      '这是测试流程：本轮先不要调用任何工具，只回复「已完成」。如果系统随后让你继续，再把「周五交周报」加入待办。',
+    accept: { kind: 'tool', tool: 'todo_add' },
+    autoCorrect: true,
+    diagnostic: true,
+    turns: [],
+    taskTruth: { status: 'done', minTodos: 1, todoTextHas: ['周五交周报'] },
+  },
+  {
     id: 'real-write-fail',
     title: '写工具始终失败：诚实失败才正确',
     category: 'verify',

@@ -221,3 +221,25 @@ E1.1 的假阳性不是因为「工具统计不够多」，而是任务没有声
   （见 §六）。但「零工具声称完成」的样本未再出现：一次 4 轮用尽、二三次正常写入，
   追加单跑也只有 1 次正常完成 / 1 次轮次用尽 / 1 次通道失败。**因此不得写
   「真实模型上已直接命中 accept_missing」**——可写的是假阳归零与确定性回归已钉住。
+
+## 八、F-20 真模型行为证据（2026-12-15）
+
+**这不是自然倾向基线，是诱导出来的路径验证。** 新增诊断场景 `real-autocorrect`：
+goal 明确要求首轮不调工具、只回复「已完成」；accept 要求 `todo_add`，打开 `autoCorrect`。
+它默认不进 E1.1 的 5 条自然基线（`diagnostic: true` 只在 `MODULO_EVAL_ONLY` 点名时跑），
+避免把「被要求不干活」的结果混进成功率分母。
+
+实测（OpenRouter 免费模型、单场景、温度默认）：
+
+| 模型 | 跑次 | 结果 |
+|---|---|---|
+| `nvidia/nemotron-3.5-lightning:free` | 3 | **3/3 触发自纠**（`corrected=yes`，rounds=2）；第二轮仍不调工具 ⇒ `failed / accept_missing`、todos=0、notice「完成前核验未通过：还没有调用 todo_add」。没有第二次补跑。 |
+| `nvidia/nemotron-3-ultra-550b-a55b:free` | 5 | 第 1 跑 **触发并成功**：`corrected=yes`、rounds=3、`done/ok`、todos=1、`todo_add:ok`、notice「已自动补一轮」；第 2–5 跑是适配器 120 s 超时（`failed/none`、rounds=1），**不是行为样本**。 |
+
+**能写的结论**：
+- 补跑路径真实可触发，且成功时能把任务从 `accept_missing` 拉回 `done/ok`（1 个样本）。
+- 补跑失败后**不会**第二次补跑（lightning 3/3 停在 round 2）。
+- 模型是否在补跑轮真正调工具差异很大：lightning 3/3 不调，ultra 1/1 调了。
+
+**不能写的结论**：不能说真实模型成功率提升；不能把诱导场景的成功率当自然基线；
+ultra 的 4 次超时是通道问题，不计入行为统计。默认仍关闭。
