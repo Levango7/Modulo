@@ -80,7 +80,7 @@ import { createAgentForeground } from './vue/agentForeground'
 import { excerptWithDocs } from './vue/knowledge'
 import { excerptWithSkills } from './vue/skills'
 import { toolSpecs } from './vue/aiActions'
-import type { TaskResumeRequest } from './vue/tasks'
+import type { ArtifactTarget, TaskResumeRequest } from './vue/tasks'
 import { createSkills } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
 import { createMcp } from './vue/useMcp'
@@ -798,6 +798,10 @@ const onWindowResize = () => {
 }
 onMounted(() => window.addEventListener('resize', onWindowResize))
 onBeforeUnmount(() => window.removeEventListener('resize', onWindowResize))
+// F-21：产物定位的高亮计时器（两秒后自己灭；App 卸载就不必再等）
+onBeforeUnmount(() => {
+  if (flashTimer) clearTimeout(flashTimer)
+})
 // C11.4a：App 卸载 / 热重载时作废所有只读 lane 的 token（不等待 IPC）
 onBeforeUnmount(() => agentRuntime.dispose())
 // B2a：前台宿主的审批/任务/队列同样在 App 卸载时收口
@@ -903,6 +907,58 @@ function goCard(id: string): void {
   onEnterEdit()
   void nextTick(() => editorRef.value?.revealCard(id))
 }
+
+/**
+ * F-21：任务页产物的「打开卡片」—— 回工作台、滚动到那张卡并闪一下。
+ *
+ * 只做**定位**，不代点卡上的编辑控件：卡自己的输入面就是它的可编辑入口
+ * （待办勾选 / 便签增补 / 倒数日改期），任务页不发明第二条写路径。
+ * 目标卡已不在版面上 ⇒ 返回 false（按钮在渲染时就按 `has` 隐藏）。
+ */
+const flashCard = ref<string | null>(null)
+let flashTimer: ReturnType<typeof setTimeout> | null = null
+function artifactCardId(t: ArtifactTarget): string | null {
+  const id = t.kind === 'card' ? t.id : t.card
+  if (!id) return null
+  return store.doc.value.items.some((it) => it.id === id) ? id : null
+}
+/**
+ * 目标卡这一刻有没有可去的落点：桌面浮窗里的卡提到最前；
+ * 主区网格里有格子的卡滚动 + 高亮。当前宽度放不下 / 不在网格里的卡
+ * （`projection.collapsed`）没有可定位的格子 —— 不摆按钮，免得点了没反应。
+ */
+function artifactCardVisible(id: string): boolean {
+  if (detached.value.has(id)) return true
+  return projection.value.rects.some((r) => r.id === id)
+}
+function openArtifactCard(t: ArtifactTarget): boolean {
+  const id = artifactCardId(t)
+  if (!id || !artifactCardVisible(id)) return false
+  if (detached.value.has(id)) {
+    // 卡在桌面浮窗里：主区网格没有它的格子，提到最前才是真的「打开」
+    void focusFloat(id)
+    return true
+  }
+  // 任务页等真页不是画布页：先回工作台，再在下一帧定位（GridLayout 那时才挂上）
+  onSelectPage('workbench')
+  void nextTick(() => {
+    flashCard.value = id
+    // 限定主区网格：右栏产物面板里也有同一张卡的副本，别滚错那一份。
+    // id 走 CSS.escape：导入的版面档不可信，别让带引号的 id 破坏属性选择器。
+    const el = document.querySelector(`.stage > .grid [data-card="${CSS.escape(id)}"]`)
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    if (flashTimer) clearTimeout(flashTimer)
+    flashTimer = setTimeout(() => (flashCard.value = null), 2200)
+  })
+  return true
+}
+provide('artifactTarget', {
+  has: (t: ArtifactTarget) => {
+    const id = artifactCardId(t)
+    return id !== null && artifactCardVisible(id)
+  },
+  open: (t: ArtifactTarget) => openArtifactCard(t),
+})
 
 /**
  * 底部 AI 对话坞（F-12 二期）：出场条件在 `aiChat.canShowDock` —— 布局编辑、有浮窗、
@@ -1138,6 +1194,7 @@ const onGlobalKey = useGlobalKeys({
           :row-px="rowPx"
           :gap="gap"
           :can-detach="floatingSupported()"
+          :flash="flashCard"
           @detach="detachCard"
         />
         <p v-if="!projection.rects.length" class="empty muted">版面是空的，去「布局编辑」拖几张卡进来。</p>

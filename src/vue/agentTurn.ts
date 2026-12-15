@@ -480,13 +480,14 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
         }
         if (turnTaskId) tasks?.recordToolForTask(turnTaskId, trace)
         else if (convId) tasks?.recordTool(convId, trace)
-        // C7 / F-18：原生工具写成功落产物（带来源 meta）
+        // C7 / F-18 / F-21：原生工具写成功落产物（带来源 meta 与真实目标）
         const artifact = r.ok && r.action ? artifactOf(r.action) : null
         if (artifact && tasks) {
           const meta = {
             via: 'tool' as const,
             tool: s.name,
             ...(runStartedAt !== undefined ? { runStartedAt } : {}),
+            ...(r.target ? { target: r.target } : {}),
           }
           if (turnTaskId) tasks.recordArtifact(turnTaskId, artifact, meta)
           else if (convId) {

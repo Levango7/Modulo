@@ -66,6 +66,7 @@ import {
   runActions,
   timelineRows,
   type AiAction,
+  type ApplyOutcome,
 } from '../aiActions'
 import ChatTimeline from './ChatTimeline.vue'
 import { toolElapsedMs } from '../toolExec'
@@ -500,13 +501,15 @@ function runActs(i: number): void {
   // 整批「照做」属于同一条任务；actTaskId 固定为本轮 task id，逐条动作共用
   const actionTaskId = turnTaskId ?? planTaskId ?? null
   const writeScope = foreground.actionScope(actionTaskId)
-  const tracedApply = (a: AiAction): string | void | undefined => {
+  const tracedApply = (a: AiAction): ApplyOutcome | void => {
     const from = Date.now()
     let ok = false
     let failure: string | null = null
+    let target: ApplyOutcome['target']
     try {
       const out = actionExec.apply(a, writeScope)
       ok = true
+      target = out.target
       return out
     } catch (err) {
       // MCP 服务端错误可能带路径 / 回显凭据：与 argsHint 同一套值级脱敏后才入账
@@ -530,13 +533,14 @@ function runActs(i: number): void {
         // 优先按本轮 task id 记：会话 id 可能还没挂上（done 先于 ai_chat 响应）
         if (turnTaskId) tasks.recordToolForTask(turnTaskId, trace)
         else if (convId) tasks.recordTool(convId, trace)
-        // C7：成功的写入同时落一条产物标签（读 / 计划不算产物）
+        // C7 / F-21：成功的写入同时落一条产物标签与真实目标（读 / 计划不算产物）
         const artifact = ok ? artifactOf(a) : null
         if (artifact) {
           const meta = {
             via: 'act' as const,
             ...(entry?.wireName ? { tool: entry.wireName } : {}),
             ...(actionRunStartedAt !== undefined ? { runStartedAt: actionRunStartedAt } : {}),
+            ...(target ? { target } : {}),
           }
           if (turnTaskId) tasks.recordArtifact(turnTaskId, artifact, meta)
           else if (convId) {

@@ -524,13 +524,26 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
         const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
         const doc = JSON.parse(raw) as {
           tasks?: {
-            artifacts?: { label?: string; via?: string; tool?: string; runStartedAt?: number }[]
+            artifacts?: {
+              label?: string
+              via?: string
+              tool?: string
+              runStartedAt?: number
+              target?: { kind?: string; id?: string; card?: string }
+            }[]
           }[]
         }
-        const a = doc.tasks?.[0]?.artifacts?.find((x) => x.label === '待办：买牛奶') as
-          | { via?: string; tool?: string; runStartedAt?: number }
-          | undefined
-        return a?.via === 'tool' && a.tool === 'todo_add' && typeof a.runStartedAt === 'number'
+        const a = doc.tasks?.[0]?.artifacts?.find((x) => x.label === '待办：买牛奶')
+        return (
+          a?.via === 'tool' &&
+          a.tool === 'todo_add' &&
+          typeof a.runStartedAt === 'number' &&
+          // F-21：真实目标（待办行 id + 所在卡），不是按标签猜的
+          a.target?.kind === 'todo' &&
+          typeof a.target.id === 'string' &&
+          a.target.id.length > 0 &&
+          a.target.card === 'todo'
+        )
       },
       { timeout: 15000 },
     )
@@ -543,6 +556,8 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(nativeArtifactText).toContain('todo_add')
     expect(nativeArtifactText).toContain('运行')
     expect(nativeArtifactText).not.toContain('第 1 次')
+    // F-21：目标卡在版面上 ⇒ 有「打开卡片」
+    expect(await exists(page, '[data-artifact-open]'), '目标可定位时给入口').toBe(true)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -764,17 +779,26 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
         const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
         const doc = JSON.parse(raw) as {
           tasks?: {
-            artifacts?: { label?: string; via?: string; tool?: string; runStartedAt?: number }[]
+            artifacts?: {
+              label?: string
+              via?: string
+              tool?: string
+              runStartedAt?: number
+              target?: { kind?: string; id?: string; card?: string }
+            }[]
           }[]
         }
-        const a = doc.tasks?.[0]?.artifacts?.find((x) => x.label === '待办：买牛奶') as
-          | { via?: string; tool?: string; runStartedAt?: number }
-          | undefined
+        const a = doc.tasks?.[0]?.artifacts?.find((x) => x.label === '待办：买牛奶')
         return (
           a?.via === 'act' &&
           a.tool === 'todo_add' &&
           typeof a.runStartedAt === 'number' &&
-          a.runStartedAt > 0
+          a.runStartedAt > 0 &&
+          // F-21：写入路径当场拿到的待办行 id + 卡
+          a.target?.kind === 'todo' &&
+          typeof a.target.id === 'string' &&
+          a.target.id.length > 0 &&
+          a.target.card === 'todo'
         )
       },
       { timeout: 15000 },
@@ -788,6 +812,55 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(artifactText).toContain('todo_add')
     expect(artifactText).toContain('运行')
     expect(artifactText).not.toContain('第 1 次')
+    // F-21：产物目标可定位 —— 点「打开卡片」回到工作台，目标卡真的闪一下
+    expect(await exists(page, '[data-artifact-open]'), '目标卡在版面上时才摆入口').toBe(true)
+    await click(page, '[data-artifact-open]')
+    await page.waitForFunction(() => Boolean(document.querySelector('.cell-flash[data-card="todo"]')), {
+      timeout: 5000,
+    })
+    expect(await exists(page, '.stage > .grid'), '已经回到工作台').toBe(true)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('F-21 产物修订：同一便签追加两次 → 第二次连上一条 id，任务页显示同目标第 2 次', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        replies: [
+          '@@act {"type":"sticky.append","text":"补一句"}\n@@act {"type":"sticky.append","text":"再补一句"}',
+          '好。',
+        ],
+      },
+      errs,
+    )
+    await expand(page)
+    await ask(page, '在便签里补两句')
+    await page.waitForSelector('[data-ai-acts]', { timeout: 15000 })
+    await click(page, '[data-ai-act-run]')
+    await page.waitForSelector('[data-ai-acts-note]', { timeout: 10000 })
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as {
+          tasks?: {
+            artifacts?: { id?: string; revises?: string; target?: { kind?: string; id?: string } }[]
+          }[]
+        }
+        const arts = doc.tasks?.[0]?.artifacts ?? []
+        return (
+          arts.length >= 2 &&
+          arts[1]?.revises === arts[0]?.id &&
+          arts[1]?.target?.kind === 'card' &&
+          arts[1]?.target.id === 'sticky'
+        )
+      },
+      { timeout: 15000 },
+    )
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
+    const text_ = await text(page, '[data-task-artifacts]')
+    // 版本号沿修订链数出来（不是运行序号）
+    expect(text_).toContain('同目标第 2 次')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 

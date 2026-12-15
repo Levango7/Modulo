@@ -22,11 +22,13 @@ import {
   TASK_STEP_STATUS_LABEL as STEP_TEXT,
   TASK_ARTIFACTS_MAX,
   acceptanceText,
+  artifactVersion,
   canResume,
   formatRunTools,
   resumePrompt,
   runDuration,
   runListLabel,
+  type ArtifactTarget,
   type TaskRun,
   type ToolTrace,
 } from '../tasks'
@@ -42,6 +44,14 @@ const liveConversation = inject<{ current(): string | null } | null>('agentLiveC
 const taskResume = inject<Ref<TaskResumeRequest | null> | null>('taskResume', null)
 /** C9：迟到交付判据 —— 载入完成后用户是否仍停在对话页 */
 const activePage = inject<Ref<string> | null>('activePage', null)
+/**
+ * F-21：产物目标 → 版面卡的只读导航窄口（App 提供）。
+ * 只给「目标卡还在不在」「打开那张卡」两件事；任务页仍不碰版面写入口。
+ */
+const artifactTarget = inject<{
+  has: (t: ArtifactTarget) => boolean
+  open: (t: ArtifactTarget) => boolean
+} | null>('artifactTarget', null)
 
 const list = computed(() => api?.tasks.value ?? [])
 const confirm = ref<string | null>(null)
@@ -64,6 +74,21 @@ function artifactRun(a: TaskArtifact): string {
 
 function artifactMeta(a: TaskArtifact): string {
   return [artifactSource(a), artifactRun(a)].filter(Boolean).join(' · ')
+}
+
+/** F-21：同一目标第几次写入（沿修订链数，不拿运行序号冒充） */
+function artifactRev(a: TaskArtifact, list: readonly TaskArtifact[] | undefined): string {
+  const n = list ? artifactVersion(list, a.id) : 1
+  return n > 1 ? `同目标第 ${n} 次` : ''
+}
+
+/** F-21：目标卡还在版面上才给「打开卡片」—— 卡删了就不摆一个点了没反应的入口 */
+function canOpenArtifact(a: TaskArtifact): boolean {
+  return Boolean(a.target && artifactTarget?.has(a.target))
+}
+
+function openArtifact(a: TaskArtifact): void {
+  if (a.target) artifactTarget?.open(a.target)
 }
 
 function when(at: number): string {
@@ -271,13 +296,29 @@ async function resume(t: Task): Promise<void> {
           </span>
           <ul>
             <li v-for="a in t.artifacts" :key="a.id" :data-artifact-kind="a.kind">
-              {{ a.label }}
+              <span class="tp-artifact-label">{{ a.label }}</span>
               <span
                 v-if="artifactMeta(a)"
                 class="tp-artifact-src"
                 :data-artifact-via="a.via ?? ''"
                 >{{ artifactMeta(a) }}</span
               >
+              <span
+                v-if="artifactRev(a, t.artifacts)"
+                class="tp-artifact-rev"
+                data-artifact-rev
+                title="沿修订链回溯计数；旧档没有链，可能从更早的条目重新起算"
+                >{{ artifactRev(a, t.artifacts) }}</span
+              >
+              <button
+                v-if="canOpenArtifact(a)"
+                class="tp-artifact-open"
+                data-artifact-open
+                title="切到工作台并定位到这张卡"
+                @click="openArtifact(a)"
+              >
+                打开卡片
+              </button>
             </li>
           </ul>
         </div>
@@ -691,12 +732,45 @@ async function resume(t: Task): Promise<void> {
 .tp-artifacts li {
   font-size: 11.5px;
   color: var(--text-2);
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-width: 0;
+}
+/* 标签占满剩余宽并自己省略：来源 / 版本 / 按钮固定在行尾，长标签不会把它们挤出可视区 */
+.tp-artifact-label {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tp-artifact-src,
+.tp-artifact-rev,
+.tp-artifact-open {
+  flex: 0 0 auto;
   white-space: nowrap;
 }
 .tp-artifact-src {
   margin-left: 6px;
   color: var(--text-3);
+}
+.tp-artifact-rev {
+  margin-left: 6px;
+  color: var(--warn, #8a5a20);
+}
+.tp-artifact-open {
+  margin-left: 6px;
+  padding: 0 5px;
+  font-size: 10.5px;
+  color: var(--text-2);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tp-artifact-open:hover {
+  border-color: var(--accent);
+  color: var(--text-1);
 }
 </style>

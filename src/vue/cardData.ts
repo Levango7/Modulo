@@ -145,12 +145,15 @@ export function createCardData(storage = browserStorage()) {
     /**
      * 加一条待办。`moduleId` / `instanceId` 可选：不给就写顶层（= 第一实例 / 单实例，
      * 与改造前逐字相同）；给了且是第二实例，写它自己那一份（判定在 `instanceData.ts`）。
+     * 返回新行 id（F-21 产物目标要真 id；早先的调用方不看返回值，行为不变）。
      */
-    addTodo(text: string, moduleId?: string, instanceId?: string) {
+    addTodo(text: string, moduleId?: string, instanceId?: string): string | undefined {
       const t = text.trim()
       if (!t) return
+      const id = nextId('t')
       const list = todosOf(state, moduleId, instanceId)
-      writeTodos(state, moduleId, instanceId, [...list, { id: nextId('t'), text: t, done: false }])
+      writeTodos(state, moduleId, instanceId, [...list, { id, text: t, done: false }])
+      return id
     },
     /**
      * 勾/取消勾。**改的是"读出来的那一份"**，改完整条写回 ——
@@ -226,22 +229,32 @@ export function createCardData(storage = browserStorage()) {
      * 记一笔。`moduleId` / `instanceId` 可选，口径与 `addTodo` 相同：不给写顶层
      * （= 第一实例 / 单实例，与改造前逐字相同）；给了且是第二实例，写它自己那一份。
      * 上限按"读出来的那一份"算 —— 第二张账本有自己的 2000 行额度，不会被第一张顶掉。
+     * 返回新行 id（F-21 产物目标；早先的调用方不看返回值，行为不变）。
      */
-    addLedger(date: string, cents: number, category: string, note: string, moduleId?: string, instanceId?: string) {
+    addLedger(
+      date: string,
+      cents: number,
+      category: string,
+      note: string,
+      moduleId?: string,
+      instanceId?: string,
+    ): string | undefined {
       if (!isValidDate(date)) return
       if (!Number.isSafeInteger(cents) || cents < 0 || cents > MAX_CENTS) return
       const rows = ledgerEntriesOf(state, moduleId, instanceId)
       if (rows.length >= MAX_LEDGER_ROWS) return
+      const id = nextId('e')
       writeLedgerEntries(state, moduleId, instanceId, [
         ...rows,
         {
-          id: nextId('e'),
+          id,
           date,
           cents,
           category: knownCategory(category),
           note: note.trim().slice(0, 40),
         },
       ])
+      return id
     },
     /** 删一条：改的是"读出来的那一份"，改完整条写回（与 `removeTodo` 同一条理由） */
     removeLedger(id: string, moduleId?: string, instanceId?: string) {

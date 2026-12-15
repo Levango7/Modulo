@@ -32,7 +32,7 @@ import type {
 } from './cardDataTypes'
 import { TOOL_ENTRIES } from './toolRegistry'
 import { actionPrompt, stripActionLines, type ActStep, type AiAction, type PlanRange } from './aiActions'
-import { TASK_STEP_STATUS_LABEL } from './tasks'
+import { TASK_STEP_STATUS_LABEL, type ArtifactTarget } from './tasks'
 import { memoryBlock, type MemoryEntry } from './aiMemory'
 import { countdownOf, elapsedOf, habitOf, ledgerEntriesOf, matrixOf, notesOf, stickyOf, todosOf } from './instanceData'
 // 单向依赖：knowledge 只从这边拿**类型**（`import type`，运行时擦除），这边从这里拿一个常量。
@@ -616,6 +616,8 @@ export interface ToolResult {
   truncated: boolean
   /** C7：本地动作解析结果（产物记录用；MCP / 失败 / 拒收时没有） */
   action?: AiAction
+  /** F-21：写入路径当场给出的真实目标（产物 id 从这里来，不从标签猜） */
+  target?: ArtifactTarget
   /** S1：结果来源（执行器按路由填；旧调用方缺省 = 未标） */
   source?: ToolSourceTag
 }

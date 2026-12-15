@@ -14,7 +14,7 @@ import {
   toolElapsedMs,
   type ToolRouteLike,
 } from '../../src/vue/toolExec'
-import type { ActionContext, AiAction } from '../../src/vue/aiActions'
+import type { ActionContext, AiAction, ApplyActionFn } from '../../src/vue/aiActions'
 import type { McpCallResult } from '../../src/vue/mcpTools'
 import { MCP_TOOL_META, TOOL_ENTRIES } from '../../src/vue/toolRegistry'
 import { TOOL_RESULT_MAX } from '../../src/vue/aiChat'
@@ -236,7 +236,7 @@ describe('其他组件不得持有执行通道（源码守卫）', () => {
 })
 
 describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 → 结算都在这一层', () => {
-  type Apply = (a: AiAction) => string | void | undefined
+  type Apply = ApplyActionFn
   const step = (name: string, args: unknown = { text: '买牛奶' }) => ({ id: 'c1', name, args })
   const MCP_ECHO = async () => ({ text: '回声：你好', isError: false, truncated: false })
 
@@ -288,6 +288,17 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     // 写工具：先问一次；判定与执行用的是同一条路由（每步只取一次 route）
     expect(asked).toEqual(['todo_add'])
     expect(routed).toEqual(['todo_add'])
+    expect(r.target, '读类 / 裸字符串入口不带目标').toBeUndefined()
+  })
+
+  it('F-21：写入口给出结构化结果时，真实目标随 ToolResult 透传', async () => {
+    const { runner, ask } = makeRunner({
+      apply: () => ({ value: '已加：买牛奶', target: { kind: 'todo', id: 't9', card: 'todo' } }),
+    })
+    const r = await runner.runStep(step('todo_add'), ask)
+    expect(r.ok).toBe(true)
+    expect(r.result).toContain('已加：买牛奶')
+    expect(r.target).toEqual({ kind: 'todo', id: 't9', card: 'todo' })
   })
 
   it('只读工具：**不问**直接执行（context.read 自动）', async () => {

@@ -28,6 +28,7 @@ import {
   TASK_PLAN_STEPS_MAX,
   TASK_PLAN_TITLE_MAX,
   TASK_STEP_STATUS_LABEL,
+  type ArtifactTarget,
   type TaskStepStatus,
 } from './tasks'
 import { builtinToolSpecs, TOOL_ENTRIES, type ToolSpecLite } from './toolRegistry'
@@ -1010,8 +1011,21 @@ export function actionResultText(lines: readonly string[]): string {
  * `run.error ?? '原因未知'` 这种永远走不到的兜底分支（分支覆盖率把这类死防御当缺口）。
  */
 export type OneAction =
-  | { ok: true; value?: string }
+  | { ok: true; value?: string; target?: ArtifactTarget }
   | { ok: false; error: string }
+
+/**
+ * F-21：写入口的返回值。`value` 是读类动作带回的内容（回喂给模型）；
+ * `target` 是这次写入真正落到的目标（只有写入路径拿得到 id，`artifactOf` 不猜）。
+ * 旧调用方返回裸字符串 / undefined 仍被接受 —— 读类动作与测试替身不必改签名。
+ */
+export interface ApplyOutcome {
+  value?: string
+  target?: ArtifactTarget
+}
+
+/** 写入口的函数形状（裸字符串 / undefined = 没有目标信息） */
+export type ApplyActionFn = (a: AiAction) => ApplyOutcome | string | void | undefined
 
 /**
  * 执行一步。**不抛** —— 异常在这里转成 `ok:false`，调用方据此继续或中止。
@@ -1019,12 +1033,14 @@ export type OneAction =
  * 拆出来是为了"逐条可观察"：每一步要能单独回写时间线一行状态，
  * 而 `runActions` 自述是"一口气跑完、没有可观察的单步窗口"。
  */
-export function runOneAction(
-  a: AiAction,
-  apply: (a: AiAction) => string | void | undefined,
-): OneAction {
+export function runOneAction(a: AiAction, apply: ApplyActionFn): OneAction {
   try {
-    return { ok: true, value: apply(a) ?? undefined }
+    const out = apply(a)
+    // F-21：写入口给出结构化结果时把目标一并带出；裸字符串保持旧语义
+    if (out !== null && typeof out === 'object') {
+      return { ok: true, value: out.value, ...(out.target ? { target: out.target } : {}) }
+    }
+    return { ok: true, value: out ?? undefined }
   } catch (err) {
     return { ok: false, error: String(err) }
   }
@@ -1039,10 +1055,7 @@ export function runOneAction(
  * 只是 `runOneAction` 的循环外壳：`done` / `values` 的口径与单步那份**同一个判断**，
  * 不在这里另算一遍。
  */
-export function runActions(
-  actions: readonly AiAction[],
-  apply: (a: AiAction) => string | void | undefined,
-): RunResult {
+export function runActions(actions: readonly AiAction[], apply: ApplyActionFn): RunResult {
   const values: (string | undefined)[] = []
   for (let i = 0; i < actions.length; i++) {
     const one = runOneAction(actions[i], apply)

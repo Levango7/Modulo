@@ -207,6 +207,41 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(h.requests[1]!.messages.at(-1)?.content).not.toContain('【来源：MCP 外部】')
   })
 
+  it('F-21：工具写结果的真实目标随产物落账（目标 id 不从标签猜）', async () => {
+    const h = make({
+      supportsTools: true,
+      withTasks: true,
+      runStep: (id) => ({
+        id,
+        name: 'todo_add',
+        ok: true,
+        result: 'ok',
+        error: null,
+        truncated: false,
+        action: { type: 'todo.add', text: '买牛奶' },
+        target: { kind: 'todo', id: 't9', card: 'todo' },
+      }),
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'todo_add', args: { text: '买牛奶' } },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '加好了' }, { t: 'done', reason: 'stop' }],
+    })
+    await h.api.runTurn('加一条', [], [])
+    await vi.waitFor(() => expect(h.runStep).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    const task = h.tasks!.tasks.value.find((t) => t.artifacts?.length)
+    expect(task!.artifacts![0]).toMatchObject({
+      kind: 'todo.add',
+      label: '待办：买牛奶',
+      via: 'tool',
+      tool: 'todo_add',
+      target: { kind: 'todo', id: 't9', card: 'todo' },
+    })
+  })
+
   it('S1：MCP 结果回灌带来源前缀（续跑请求里也不丢）', async () => {
     const h = make({
       supportsTools: true,
