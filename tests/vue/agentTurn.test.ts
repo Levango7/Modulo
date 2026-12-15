@@ -142,6 +142,7 @@ function make(
     scrollDown: vi.fn(),
     dispatchQueuedTask: dispatch,
     missingProvider: () => false,
+    toolSource: () => null,
   }
   return {
     api: createAgentTurn(deps),

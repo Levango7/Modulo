@@ -26,6 +26,7 @@ import {
   type ChatTurn,
   type MountedFile,
   type ToolResult,
+  type ToolSourceTag,
   type ToolState,
   type ToolStep,
 } from './aiChat'
@@ -106,6 +107,8 @@ export interface AgentTurnDeps {
   missingProvider(): boolean
   /** F-20：用户是否打开了「核验未通过自动补一轮」（默认关；每个任务仍只补一次） */
   autoCorrect(): boolean
+  /** S1：工具名 → 来源（内置 / MCP / 未知不标），给时间线徽标用 */
+  toolSource(name: string): ToolSourceTag | null
 }
 
 export interface AgentTurnApi {
@@ -240,7 +243,7 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       for (const ev of events) {
         const cur = turns.value[idx]
         if (ev.t === 'toolStart' || ev.t === 'toolEnd' || ev.t === 'round') {
-          turns.value[idx] = { ...cur, tools: applyToolEvent(cur.tools, ev) }
+          turns.value[idx] = { ...cur, tools: applyToolEvent(cur.tools, ev, deps.toolSource) }
           continue
         }
         turns.value[idx] = applyEvent(cur, ev)
@@ -501,13 +504,17 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       const cur = turns.value[idx]
       turns.value[idx] = {
         ...cur,
-        tools: applyToolEvent(cur.tools, {
-          t: 'toolEnd',
-          id: r.id,
-          ok: r.ok,
-          result: r.result,
-          error: r.error,
-        }),
+        tools: applyToolEvent(
+          cur.tools,
+          {
+            t: 'toolEnd',
+            id: r.id,
+            ok: r.ok,
+            result: r.result,
+            error: r.error,
+          },
+          deps.toolSource,
+        ),
       }
       if (run.aborted) break
     }

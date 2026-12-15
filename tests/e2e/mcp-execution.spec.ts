@@ -285,6 +285,10 @@ describe.skipIf(skip)('对话坞消费 MCP 工具（J1 执行半）', () => {
     )
     // 结果行画的是 `mcpResultLine` 那句人话（不是"成功"两个字了事）
     expect(await text(page, '[data-tool-step] .detail')).toBe(`${TOOL}：回声：你好`)
+    // S1：MCP 结果必须带来源徽标（外部内容，只当资料）
+    expect(
+      await page.$eval('[data-tool-step] [data-tool-source]', (el) => el.getAttribute('data-tool-source')),
+    ).toBe('mcp')
 
     // 真的走了 `mcp_call`：服务 id 是 s1、工具名是它、args 是模型给的那个对象
     const seen = await calls(page)

@@ -280,6 +280,7 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     const { runner, applied, asked, routed, ask } = makeRunner()
     const r = await runner.runStep(step('todo_add'), ask)
     expect(r).toMatchObject({ id: 'c1', name: 'todo_add', ok: true, error: null })
+    expect(r.source, 'S1：本机内置工具的来源').toBe('builtin')
     expect(r.result).toContain('已加：买牛奶')
     expect(r.action).toEqual({ type: 'todo.add', text: '买牛奶' })
     expect(applied).toHaveLength(1)
@@ -376,6 +377,7 @@ describe('唯一执行路由（C2.1 / C2.2）：判定 → 审批 → 执行 →
     const args = { text: '在途调用' }
     const r = await runner.runStep(step('echo', args), ask)
     expect(r).toMatchObject({ ok: true, error: null, truncated: false })
+    expect(r.source, 'S1：MCP 结果的来源').toBe('mcp')
     expect(r.result).toContain('回声：你好')
     expect(r.action, 'MCP 工具不产生本地动作 / 产物').toBeUndefined()
     expect(seen).toEqual({ text: '在途调用' })
