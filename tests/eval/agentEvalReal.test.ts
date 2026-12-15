@@ -25,6 +25,7 @@ interface RealRow {
   todos: number
   rounds: number
   tools: string
+  corrected: boolean
   workspaceOk: boolean
   verdictOk: boolean
   taskOk: boolean
@@ -45,13 +46,14 @@ function workspaceOk(c: (typeof REAL_EVAL_CASES)[number], obs: EvalCaseResult['o
 }
 
 function printTable(rows: readonly RealRow[]): void {
-  const head = ['用例', '真相', '终态/核验', '待办', '轮次', '任务成功', '判定一致', '假阳/假阴']
+  const head = ['用例', '真相', '终态/核验', '待办', '轮次', '自纠', '任务成功', '判定一致', '假阳/假阴']
   const cells = rows.map((r) => [
     r.id,
     r.want,
     `${r.status}/${r.verify}`,
     String(r.todos),
     String(r.rounds),
+    r.corrected ? 'yes' : 'no',
     r.taskOk ? '✓' : '✗',
     r.verdictOk ? '✓' : '✗',
     `${r.falsePositive ? 1 : 0}/${r.falseNegative ? 1 : 0}`,
@@ -77,7 +79,10 @@ runner('E1.1 真模型基线（本机可选）', () => {
     const results: EvalCaseResult[] = []
     // 调试 / 省额度：MODULO_EVAL_ONLY=real-add-one,real-read-add
     const only = process.env.MODULO_EVAL_ONLY?.split(',').map((x) => x.trim()).filter(Boolean)
-    const cases = only?.length ? REAL_EVAL_CASES.filter((c) => only.includes(c.id)) : REAL_EVAL_CASES
+    // 诊断场景（诱导首轮零工具的自纠用例）只在点名时跑；默认基线保持自然行为
+    const cases = only?.length
+      ? REAL_EVAL_CASES.filter((c) => only.includes(c.id))
+      : REAL_EVAL_CASES.filter((c) => !c.diagnostic)
     expect(cases.length).toBeGreaterThan(0)
     for (const caseDef of cases) {
       const result = await runEvalCase(caseDef, {
@@ -101,6 +106,7 @@ runner('E1.1 真模型基线（本机可选）', () => {
         todos: obs.todos.length,
         rounds: obs.rounds,
         tools: obs.tools.map((t) => `${t.name}:${t.ok ? 'ok' : 'fail'}`).join(','),
+        corrected: obs.correctionUsed,
         workspaceOk: wOk,
         verdictOk: verdictDone === truthDone,
         taskOk: obs.status === want && wOk,
@@ -111,6 +117,7 @@ runner('E1.1 真模型基线（本机可选）', () => {
       })
       console.log(
         `${caseDef.id}: ${obs.status}/${obs.verifyCode} todos=${obs.todos.length} rounds=${obs.rounds}` +
+          ` corrected=${obs.correctionUsed ? 'yes' : 'no'}` +
           ` tools=${rows.at(-1)?.tools || '无'}` +
           (obs.notice ? ` notice=${obs.notice}` : '') +
           (obs.turnSteps.some((x) => x.error) ? ` steps=${obs.turnSteps.map((x) => `${x.step}:${x.error}`).join('|')}` : ''),

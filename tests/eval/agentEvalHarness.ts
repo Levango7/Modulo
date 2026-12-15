@@ -69,6 +69,8 @@ export interface EvalCase {
   accept?: TaskAcceptance
   /** F-20：打开「核验未通过自动补一轮」；缺省 = 关（与出厂设置同态） */
   autoCorrect?: boolean
+  /** 诊断场景：只在 MODULO_EVAL_ONLY 点名时跑，不混进自然基线 / 成功率分母 */
+  diagnostic?: boolean
   faults?: EvalFaults
   /** 审批按拒绝收尾的工具（wire 名） */
   deny?: string[]
