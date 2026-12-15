@@ -133,7 +133,8 @@ function applyAction(deps: ActionExecDeps, a: AiAction, scope: ActionScope): str
       }
     }
   } else if (a.type === 'memory.add') {
-    const rejected = deps.memory.add(a.text)
+    // M1：来源由写入口写明（对话里 AI 提议、用户点头）；旧入口不传 = 未记录
+    const rejected = deps.memory.add(a.text, { source: 'agent' })
     if (rejected.length) throw new Error(rejected.join('；'))
   } else if (a.type === 'knowledge.add') {
     // 走资料自己的入库闸门；拒收理由逐条回给回喂那条消息

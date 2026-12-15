@@ -150,6 +150,8 @@ describe('B1 actionExec：唯一写入口', () => {
     knowledge.add.mockReturnValueOnce(['同名资料'])
     skills.add.mockReturnValueOnce(['技能正文太长'])
     expect(() => exec.apply({ type: 'memory.add', text: 'x' }, SCOPE)).toThrow('记忆满了')
+    // M1：来源由写入口写明（AI 在对话里提议、用户点头）
+    expect(memory.add).toHaveBeenCalledWith('x', { source: 'agent' })
     expect(() => exec.apply({ type: 'knowledge.add', name: 'a', text: 'b' }, SCOPE)).toThrow('同名资料')
     expect(() => exec.apply({ type: 'skill.add', name: 'a', text: 'b' }, SCOPE)).toThrow('技能正文太长')
   })

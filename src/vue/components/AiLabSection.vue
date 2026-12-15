@@ -37,6 +37,7 @@ import {
   type ProviderKind,
   type ProviderView,
 } from '../aiSettings'
+import { memorySourceLabel, memoryWhen } from '../aiMemory'
 import {
   HISTORY_CHARS_DEFAULT,
   HISTORY_CHARS_MAX,
@@ -392,6 +393,14 @@ const keyLines = computed(() =>
       <ul v-else class="mem-list">
         <li v-for="m in memories" :key="m.id" class="mem-row" data-ai-memory-item>
           <span class="mem-text">{{ m.text }}</span>
+          <span
+            v-if="m.source"
+            class="mem-meta"
+            :data-ai-memory-source="m.source"
+            :title="`来源：${memorySourceLabel(m.source)} · ${memoryWhen(m.at)}`"
+          >
+            {{ memorySourceLabel(m.source) }} · {{ memoryWhen(m.at) }}
+          </span>
           <button
             type="button"
             :class="['mem-del', pendingRemove === m.id ? 'danger' : '']"
@@ -561,9 +570,16 @@ button.danger {
 }
 .mem-text {
   flex: 1;
+  min-width: 0;
   font-size: 13px;
   color: var(--text-1);
   overflow-wrap: anywhere;
+}
+.mem-meta {
+  flex: none;
+  color: var(--text-3);
+  font-size: 11px;
+  white-space: nowrap;
 }
 .mem-del {
   font: inherit;
