@@ -118,7 +118,7 @@ function save(): void {
       <div v-if="!adding && sum.total > 0" class="foot">
         <button class="add" @click="adding = true"><Plus :size="12" /> 记一笔</button>
         <ul v-if="variant === 'panel'" class="rows">
-          <li v-for="r in sum.entries.slice(0, 8)" :key="r.id">
+          <li v-for="r in sum.entries.slice(0, 8)" :key="r.id" :data-ledger-id="r.id">
             <span class="rd">{{ r.date.slice(5) }} {{ r.category }}</span>
             <span class="rn">{{ r.note }}</span>
             <span class="rv">{{ formatMoneyShort(r.cents, symbol) }}</span>

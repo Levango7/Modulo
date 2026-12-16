@@ -88,6 +88,7 @@ import { createMcpExecution } from './vue/useMcpExecution'
 import { AI_DOC_KEY, parseAiAutoCorrect, parseAiDoc } from './vue/aiSettings'
 import { canShowDock, cardChoices, excerptFor, fullContentFor } from './vue/aiChat'
 import { briefFromCards } from './vue/aiBrief'
+import type { SettingsGroupId } from './vue/settingsNav'
 
 const storage = inject<PersistentStorage>('storage')!
 const store = inject<LayoutStore>('store')!
@@ -219,6 +220,16 @@ const { canUndoAny, canRedoAny, undoLatest, redoLatest } = useUndoRedo({
 })
 const settingsOpen = ref(false)
 /**
+ * F-22：这次打开设置先落到哪一组（产物深链用；`null` = 默认第一组）。
+ * 只在 SettingsPanel 挂载时读一次，导航仍不落盘。
+ */
+const settingsInitialGroup = ref<SettingsGroupId | null>(null)
+/** 关设置顺手清掉深链目标组：下一次从任何入口打开都回默认第一组 */
+function closeSettings(): void {
+  settingsOpen.value = false
+  settingsInitialGroup.value = null
+}
+/**
  * AI 配置写入的共享版本号（cron 硬化批 2）：`storage` 的镜像不是响应式，定时页要据此
  * 刷新 provider 清单。设置是全局 overlay（不在页栈里）—— 只靠 `onMounted` 刷新覆盖不到
  * 「在定时页打开设置、改完关掉回来」。`AiLabSection.persist` 写入后自增这里。
@@ -300,6 +311,8 @@ function onSelectView(v: 'workbench' | 'chat' | 'edit'): void {
 /** 侧栏 / Dock / 全目的地抽屉的共同入口：选一个目的地 */
 function onSelectPage(p: PageId): void {
   if (p === 'settings') {
+    // 常规入口回第一组：产物深链写的 initialGroup 只服务那一次
+    settingsInitialGroup.value = null
     settingsOpen.value = true
     return
   }
@@ -583,6 +596,7 @@ const cmdCtx: CommandContext = {
       paletteOpen.value = true
     },
     settings: () => {
+      settingsInitialGroup.value = null
       settingsOpen.value = true
     },
     templates: () => {
@@ -931,6 +945,33 @@ function artifactCardVisible(id: string): boolean {
   if (detached.value.has(id)) return true
   return projection.value.rects.some((r) => r.id === id)
 }
+/** F-22：行级目标在卡内的选择器（待办第几条 / 记账哪一行） */
+function artifactRowSelector(t: ArtifactTarget): string | null {
+  if (t.kind === 'todo') return `[data-todo-id="${CSS.escape(t.id)}"]`
+  if (t.kind === 'ledger') return `[data-ledger-id="${CSS.escape(t.id)}"]`
+  return null
+}
+/** F-22：瞬态高亮一元素（类给测试认，描边动画给人看；1.8s 后自己摘掉） */
+function flashElement(el: Element | null): boolean {
+  if (!(el instanceof HTMLElement)) return false
+  el.classList.add('artifact-flash')
+  el.animate(
+    [
+      { outline: '2px solid var(--accent)', outlineOffset: '2px' },
+      { outline: '2px solid transparent', outlineOffset: '2px' },
+    ],
+    { duration: 1800, easing: 'ease-out' },
+  )
+  window.setTimeout(() => el.classList.remove('artifact-flash'), 1900)
+  return true
+}
+/** F-22：资料 / 技能 / 记忆这三类库内条目在不在（按钮据此显隐） */
+function artifactLibraryExists(t: ArtifactTarget): boolean {
+  if (t.kind === 'memory') return isDesktop && memory.entries.value.some((e) => e.id === t.id)
+  if (t.kind === 'knowledge') return knowledge.docs.value.some((d) => d.id === t.id)
+  if (t.kind === 'skill') return skills.skills.value.some((s) => s.id === t.id)
+  return false
+}
 function openArtifactCard(t: ArtifactTarget): boolean {
   const id = artifactCardId(t)
   if (!id || !artifactCardVisible(id)) return false
@@ -945,19 +986,62 @@ function openArtifactCard(t: ArtifactTarget): boolean {
     flashCard.value = id
     // 限定主区网格：右栏产物面板里也有同一张卡的副本，别滚错那一份。
     // id 走 CSS.escape：导入的版面档不可信，别让带引号的 id 破坏属性选择器。
-    const el = document.querySelector(`.stage > .grid [data-card="${CSS.escape(id)}"]`)
-    el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    const cell = document.querySelector(`.stage > .grid [data-card="${CSS.escape(id)}"]`)
+    // F-22：行级目标优先闪那一行；行没渲染（例如已完成待办在收起的页签里）就停在卡级
+    const rowSelector = artifactRowSelector(t)
+    const row = rowSelector ? cell?.querySelector(rowSelector) ?? null : null
+    if (row) {
+      row.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      flashElement(row)
+    } else {
+      cell?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }
     if (flashTimer) clearTimeout(flashTimer)
     flashTimer = setTimeout(() => (flashCard.value = null), 2200)
   })
   return true
 }
+/**
+ * F-22：库内条目的「定位」——资料 → 知识库页、技能 → 对话侧栏、记忆 → 设置实验室。
+ * 页面切换都走既有导航入口；滚动 + 高亮在下一帧做（目标页那时才挂上）。
+ */
+function openArtifactLibrary(t: ArtifactTarget): boolean {
+  if (!artifactLibraryExists(t)) return false
+  const go = (): void => {
+    if (t.kind === 'memory') {
+      // 设置面板是 v-if 重挂：先把目标组放好，再开（SettingsPanel 挂载时读一次）
+      settingsInitialGroup.value = 'lab'
+      settingsOpen.value = true
+    } else if (t.kind === 'knowledge') onSelectPage('knowledge')
+    else onSelectPage('chat')
+    void nextTick(() => {
+      const sel =
+        t.kind === 'memory'
+          ? `[data-ai-memory-id="${CSS.escape(t.id)}"]`
+          : t.kind === 'knowledge'
+            ? `[data-doc="${CSS.escape(t.id)}"]`
+            : `[data-skill="${CSS.escape(t.id)}"]`
+      const el = document.querySelector(sel)
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      flashElement(el)
+    })
+  }
+  go()
+  return true
+}
+function openArtifact(t: ArtifactTarget): boolean {
+  if (t.kind === 'memory' || t.kind === 'knowledge' || t.kind === 'skill') return openArtifactLibrary(t)
+  return openArtifactCard(t)
+}
 provide('artifactTarget', {
   has: (t: ArtifactTarget) => {
+    if (t.kind === 'memory' || t.kind === 'knowledge' || t.kind === 'skill') {
+      return artifactLibraryExists(t)
+    }
     const id = artifactCardId(t)
     return id !== null && artifactCardVisible(id)
   },
-  open: (t: ArtifactTarget) => openArtifactCard(t),
+  open: (t: ArtifactTarget) => openArtifact(t),
 })
 
 /**
@@ -1262,7 +1346,12 @@ const onGlobalKey = useGlobalKeys({
 
     <OnboardingWizard v-if="onboarding.visible.value" />
 
-    <SettingsPanel v-if="settingsOpen" @close="settingsOpen = false" @open-templates="openTemplatesFromSettings" />
+    <SettingsPanel
+      v-if="settingsOpen"
+      :initial-group="settingsInitialGroup"
+      @close="closeSettings"
+      @open-templates="openTemplatesFromSettings"
+    />
   </div>
 </template>
 

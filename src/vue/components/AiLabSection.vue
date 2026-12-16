@@ -391,7 +391,7 @@ const keyLines = computed(() =>
         还没有记忆。层次分明的偏好比流水账值钱：「我喜欢先看结论」比「今天聊了 A」更像一条记忆。
       </p>
       <ul v-else class="mem-list">
-        <li v-for="m in memories" :key="m.id" class="mem-row" data-ai-memory-item>
+        <li v-for="m in memories" :key="m.id" class="mem-row" data-ai-memory-item :data-ai-memory-id="m.id">
           <span class="mem-text">{{ m.text }}</span>
           <span
             v-if="m.source"

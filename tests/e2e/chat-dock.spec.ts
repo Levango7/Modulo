@@ -299,6 +299,35 @@ async function gotoTasks(page: Page): Promise<void> {
   await page.waitForSelector('[data-task-page]', { timeout: 15000 })
 }
 
+/** F-22：按产物标签点它那一行的「定位」按钮（同一条任务可能有多条产物） */
+async function clickArtifactByLabel(page: Page, label: string): Promise<void> {
+  const ok = await page.evaluate((needle) => {
+    const rows = [...document.querySelectorAll('[data-task-artifacts] li')]
+    const hit = rows.find((li) => (li.textContent ?? '').includes(needle))
+    const btn = hit?.querySelector<HTMLButtonElement>('[data-artifact-open]')
+    if (!btn) return false
+    btn.click()
+    return true
+  }, label)
+  expect(ok).toBe(true)
+}
+
+/** F-22：从任务账本里按标签取产物的真实目标 id（记忆 / 资料 / 技能 / 待办行） */
+async function artifactTargetId(page: Page, label: string): Promise<string | null> {
+  return page.evaluate((needle) => {
+    const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+    try {
+      const doc = JSON.parse(raw) as {
+        tasks?: { artifacts?: { label?: string; target?: { id?: string } }[] }[]
+      }
+      const a = doc.tasks?.[0]?.artifacts?.find((x) => (x.label ?? '').includes(needle))
+      return a?.target?.id ?? null
+    } catch {
+      return null
+    }
+  }, label)
+}
+
 describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
   it('默认收起成一条输入条；点开 → 面板；Esc 收起；Ctrl+J 开合', async () => {
     const errs: string[] = []
@@ -819,6 +848,123 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
       timeout: 5000,
     })
     expect(await exists(page, '.stage > .grid'), '已经回到工作台').toBe(true)
+    // F-22：行级目标闪的是那一条待办（不只是卡）
+    const todoId = await artifactTargetId(page, '待办：买牛奶')
+    expect(todoId).toBeTruthy()
+    await page.waitForFunction(
+      (id) => Boolean(document.querySelector(`[data-todo-id="${id}"].artifact-flash`)),
+      { timeout: 5000 },
+      todoId,
+    )
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('F-22 产物深链：knowledge_add 照做后「定位」跳到知识库页并高亮那一条', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        replies: [
+          '@@act {"type":"knowledge.add","name":"周报模板","text":"把要点写成三句话，用中文。"}',
+          '好。',
+        ],
+      },
+      errs,
+    )
+    await expand(page)
+    await ask(page, '存一份周报模板')
+    await page.waitForSelector('[data-ai-acts]', { timeout: 15000 })
+    await click(page, '[data-ai-act-run]')
+    await page.waitForSelector('[data-ai-acts-note]', { timeout: 10000 })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
+    const docId = await artifactTargetId(page, '资料：周报模板')
+    expect(docId).toBeTruthy()
+    await clickArtifactByLabel(page, '资料：周报模板')
+    await page.waitForSelector('[data-knowledge-page]', { timeout: 15000 })
+    await page.waitForFunction(
+      (id) => Boolean(document.querySelector(`[data-doc="${id}"].artifact-flash`)),
+      { timeout: 5000 },
+      docId,
+    )
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('F-22 产物深链：memory_add → 设置实验室；skill_add → 对话侧栏', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        replies: [
+          '@@act {"type":"memory.add","text":"我喜欢先看结论"}\n@@act {"type":"skill.add","name":"周报助手","text":"把要点写成三句话，用中文。"}',
+          '好。',
+        ],
+      },
+      errs,
+    )
+    await expand(page)
+    await ask(page, '记住我的偏好并存一条技能')
+    await page.waitForSelector('[data-ai-acts]', { timeout: 15000 })
+    await click(page, '[data-ai-act-run]')
+    await page.waitForSelector('[data-ai-acts-note]', { timeout: 10000 })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
+
+    // 记忆 → 设置「实验室」组，闪那一条记忆
+    const memId = await artifactTargetId(page, '记忆：我喜欢先看结论')
+    expect(memId).toBeTruthy()
+    await clickArtifactByLabel(page, '记忆：我喜欢先看结论')
+    await page.waitForSelector('[data-settings-panel]', { timeout: 15000 })
+    expect(
+      await page.$eval('[data-group="lab"]', (el) => el.getAttribute('data-active')),
+      '深链先落到实验室组',
+    ).toBe('true')
+    await page.waitForFunction(
+      (id) => Boolean(document.querySelector(`[data-ai-memory-id="${id}"].artifact-flash`)),
+      { timeout: 5000 },
+      memId,
+    )
+    await click(page, '[data-settings-panel] .x')
+    await page.waitForFunction(() => !document.querySelector('[data-settings-panel]'), {
+      timeout: 5000,
+    })
+
+    // 技能 → 对话页侧栏，闪那一条技能
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
+    const skillId = await artifactTargetId(page, '技能：周报助手')
+    expect(skillId).toBeTruthy()
+    await clickArtifactByLabel(page, '技能：周报助手')
+    await page.waitForFunction(
+      (id) => Boolean(document.querySelector(`[data-skill="${id}"].artifact-flash`)),
+      { timeout: 10000 },
+      skillId,
+    )
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('F-22 产物深链：ledger_add 定位到账本卡并闪那一行', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        twins: true,
+        replies: ['@@act {"type":"ledger.add","cents":1234,"category":"餐饮","note":"午饭"}', '好。'],
+      },
+      errs,
+    )
+    await expand(page)
+    await ask(page, '记一笔午饭 12.34')
+    await page.waitForSelector('[data-ai-acts]', { timeout: 15000 })
+    await click(page, '[data-ai-act-run]')
+    await page.waitForSelector('[data-ai-acts-note]', { timeout: 10000 })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
+    const rowId = await artifactTargetId(page, '记账：')
+    expect(rowId).toBeTruthy()
+    await clickArtifactByLabel(page, '记账：')
+    await page.waitForFunction(
+      (id) => Boolean(document.querySelector(`[data-ledger-id="${id}"].artifact-flash`)),
+      { timeout: 5000 },
+      rowId,
+    )
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 
