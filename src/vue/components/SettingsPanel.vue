@@ -20,6 +20,13 @@ import VersionSection from './VersionSection.vue'
 import type { AppearanceApi } from '../useAppearance'
 import type { RemindersApi } from '../useReminders'
 
+const props = defineProps<{
+  /**
+   * F-22：从产物目标深链进来时先落到那一组（目前只有「实验室」的记忆条目用）。
+   * 只在挂载时读一次 —— 导航本身仍不落盘，用户点过别的组就听用户的。
+   */
+  initialGroup?: SettingsGroupId | null
+}>()
 defineEmits<{ (e: 'close'): void; (e: 'open-templates'): void }>()
 const appearance = inject<AppearanceApi>('appearance')!
 const a = appearance.state
@@ -35,7 +42,7 @@ useFocusTrap(panelEl)
  * 也不该被带进备份 —— 每次打开回第一组是"可预期"的那一边。
  */
 const groups = visibleGroups(isDesktop)
-const active = ref<SettingsGroupId>(resolveGroup(null, isDesktop).id)
+const active = ref<SettingsGroupId>(resolveGroup(props.initialGroup ?? null, isDesktop).id)
 const activeHint = computed(() => groups.find((g) => g.id === active.value)?.hint ?? '')
 
 /**

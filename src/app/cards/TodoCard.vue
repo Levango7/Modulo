@@ -93,7 +93,7 @@ function submit(e: KeyboardEvent) {
     </div>
     <div class="card-body">
       <ul v-if="showOpen" class="list" data-todo-list="open">
-        <li v-for="t in open" :key="t.id">
+        <li v-for="t in open" :key="t.id" :data-todo-id="t.id">
           <label>
             <input type="checkbox" :checked="t.done" @change="cards.toggleTodo(t.id, moduleId, instanceId)" />
             <span>{{ t.text }}</span>
@@ -104,7 +104,7 @@ function submit(e: KeyboardEvent) {
       <p v-if="showOpen && !open.length" class="muted empty">还没有待办</p>
       <template v-if="showDone && done.length">
         <ul class="list done" data-todo-list="done">
-          <li v-for="t in done" :key="t.id">
+          <li v-for="t in done" :key="t.id" :data-todo-id="t.id">
             <label><input type="checkbox" checked @change="cards.toggleTodo(t.id, moduleId, instanceId)" /><span>{{ t.text }}</span></label>
           </li>
         </ul>
