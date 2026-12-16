@@ -46,17 +46,47 @@ function makeDeps(over: Partial<ActionExecDeps> = {}) {
   }
   const cardData = {
     state,
-    addTodo: vi.fn(),
-    addLedger: vi.fn(),
+    // F-21：写入要返回真实行 id（真实实现会返回；桩默认给一个稳定 id）
+    addTodo: vi.fn(() => 't-new'),
+    addLedger: vi.fn(() => 'e-new'),
     toggleTodo: vi.fn(),
   }
   const docs = ref<KnowledgeDoc[]>([
     { id: 'd1', name: '周报模板', text: '正文', chars: 2, addedAt: 0, truncated: false },
   ])
   const skills = ref<Skill[]>([{ id: 's1', name: '总结', text: '三点', chars: 2, addedAt: 0 }])
-  const knowledge = { docs, add: vi.fn(() => [] as string[]) }
-  const skillsApi = { skills, add: vi.fn(() => [] as string[]) }
-  const memory = { add: vi.fn(() => [] as string[]) }
+  const knowledge = {
+    docs,
+    add: vi.fn(() => {
+      // 测试桩不实现闸门；成功时补一条新 doc（id 自增）供目标差分取回
+      docs.value = [
+        ...docs.value,
+        { id: `d${docs.value.length + 1}`, name: '新资料', text: '正文', chars: 2, addedAt: 0, truncated: false },
+      ]
+      return [] as string[]
+    }),
+  }
+  const skillsApi = {
+    skills,
+    add: vi.fn(() => {
+      skills.value = [
+        ...skills.value,
+        { id: `s${skills.value.length + 1}`, name: '新技能', text: '正文', chars: 2, addedAt: 0 },
+      ]
+      return [] as string[]
+    }),
+  }
+  const memoryEntries = ref<{ id: string; text: string; at: number }[]>([])
+  const memory = {
+    entries: memoryEntries,
+    add: vi.fn(() => {
+      memoryEntries.value = [
+        ...memoryEntries.value,
+        { id: `m${memoryEntries.value.length + 1}`, text: 'x', at: 1 },
+      ]
+      return [] as string[]
+    }),
+  }
   const firstTask = makeTask()
   const secondTask = makeTask({ id: 't2', goal: '做月报' })
   const tasksRef = ref<Task[]>([firstTask, secondTask])
@@ -72,7 +102,7 @@ function makeDeps(over: Partial<ActionExecDeps> = {}) {
   const deps = {
     store: store as unknown as LayoutStore,
     cardData: cardData as unknown as CardDataApi,
-    memory: memory as unknown as Pick<MemoryApi, 'add'>,
+    memory: memory as unknown as Pick<MemoryApi, 'add' | 'entries'>,
     knowledge: knowledge as unknown as Pick<KnowledgeApi, 'add' | 'docs'>,
     skills: skillsApi as unknown as Pick<SkillsApi, 'add' | 'skills'>,
     contextReader: contextReader as unknown as Pick<ContextReaderApi, 'read'>,
@@ -131,6 +161,51 @@ describe('B1 actionExec：唯一写入口', () => {
     )
   })
 
+  it('F-21：写成功带真实目标 id；读 / 纯状态变更不带（拿不到就不猜）', () => {
+    const { deps, store } = makeDeps()
+    const exec = createActionExec(deps)
+    expect(exec.apply({ type: 'todo.add', text: '买牛奶' }, SCOPE).target).toEqual({
+      kind: 'todo',
+      id: 't-new',
+      card: 'todo',
+    })
+    // 版面上没摆账本卡：行 id 照记，卡目标空着
+    expect(
+      exec.apply({ type: 'ledger.add', date: '2026-12-05', cents: 100, category: '吃饭', note: '' }, SCOPE)
+        .target,
+    ).toEqual({ kind: 'ledger', id: 'e-new' })
+    expect(exec.apply({ type: 'memory.add', text: '记一下' }, SCOPE).target).toEqual({
+      kind: 'memory',
+      id: 'm1',
+    })
+    expect(exec.apply({ type: 'knowledge.add', name: 'n', text: 't' }, SCOPE).target).toEqual({
+      kind: 'knowledge',
+      id: 'd2',
+    })
+    expect(exec.apply({ type: 'skill.add', name: 'n', text: 't' }, SCOPE).target).toEqual({
+      kind: 'skill',
+      id: 's2',
+    })
+    // 没有便签 / 倒数日卡：目标空着（写入仍发生，只是无法定位）
+    expect(exec.apply({ type: 'sticky.append', text: '补一句' }, SCOPE).target).toBeUndefined()
+    expect(exec.apply({ type: 'habit.check' }, SCOPE).target).toBeUndefined()
+    expect(exec.apply({ type: 'todo.done' }, SCOPE).target).toBeUndefined()
+    // 摆卡：写入路径没有可差分的返回值（stub 不真的加卡）⇒ 空；真加卡时取新实例 id
+    expect(exec.apply({ type: 'addCard', moduleId: 'sticky' }, SCOPE).target).toBeUndefined()
+    ;(store.add as unknown as { mockImplementationOnce: (f: () => void) => void }).mockImplementationOnce(
+      () => {
+        ;(store.doc.value.items as { id: string; module?: string }[]).push({
+          id: 'sticky:2',
+          module: 'sticky',
+        })
+      },
+    )
+    expect(exec.apply({ type: 'addCard', moduleId: 'sticky' }, SCOPE).target).toEqual({
+      kind: 'card',
+      id: 'sticky:2',
+    })
+  })
+
   it('批量勾待办 / 打卡：逐条解析模块与实例，重复打卡幂等', () => {
     const { deps, cardData, state } = makeDeps()
     const exec = createActionExec(deps)
@@ -159,7 +234,7 @@ describe('B1 actionExec：唯一写入口', () => {
   it('context.read 委托 App 级读取器，原样返回', () => {
     const { deps, contextReader } = makeDeps()
     const out = createActionExec(deps).apply({ type: 'context.read', moduleId: 'todo' }, SCOPE)
-    expect(out).toBe('读到 todo')
+    expect(out.value).toBe('读到 todo')
     expect(contextReader.read).toHaveBeenCalledWith({ type: 'context.read', moduleId: 'todo' })
   })
 
@@ -167,25 +242,25 @@ describe('B1 actionExec：唯一写入口', () => {
     const { deps } = makeDeps()
     const exec = createActionExec(deps)
     // 没有本轮 id（自动续轮）：才按会话回落
-    expect(exec.apply({ type: 'task.current' }, SCOPE)).toContain('做周报')
+    expect(exec.apply({ type: 'task.current' }, SCOPE).value).toContain('做周报')
     expect(
       exec.apply(
         { type: 'task.current' },
         { conversationId: null, taskId: 't2', actTaskId: null },
-      ),
+      ).value,
     ).toContain('做月报')
     // 有 actTaskId 时它优先：即使会话已指向别的任务，也只读这一条
     expect(
       exec.apply(
         { type: 'task.current' },
         { conversationId: 'c2', taskId: 't2', actTaskId: 't1' },
-      ),
+      ).value,
     ).toContain('做周报')
     // id 指向的任务被删：如实说没了，绝不改读同会话新建的那条
     const missing = exec.apply(
       { type: 'task.current' },
       { conversationId: 'c1', taskId: 'gone', actTaskId: null },
-    )
+    ).value
     expect(missing).toContain('任务已不存在')
     expect(missing).not.toContain('做周报')
   })
@@ -197,7 +272,7 @@ describe('B1 actionExec：唯一写入口', () => {
       { type: 'task.plan', steps: [{ title: '写提纲', status: 'doing' }] },
       SCOPE,
     )
-    expect(out).toBe('计划已更新（1 步）')
+    expect(out.value).toBe('计划已更新（1 步）')
     expect(tasks.setPlan).toHaveBeenCalledWith('t1', [{ title: '写提纲', status: 'doing' }])
 
     tasks.setPlan.mockClear()

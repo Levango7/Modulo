@@ -14,6 +14,8 @@ const props = defineProps<{
   gap: number
   /** 桌面壳才显示「脱离成浮窗」入口（2026-10-13 第一批） */
   canDetach?: boolean
+  /** F-21：任务页「打开卡片」定位到的那张卡（短暂高亮；null = 没有） */
+  flash?: string | null
 }>()
 const emit = defineEmits<{ (e: 'detach', id: string): void }>()
 
@@ -183,7 +185,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocKeydown, true
       v-for="r in rects"
       :key="r.id"
       class="cell"
+      :class="{ 'cell-flash': r.id === flash }"
       :data-module="r.module ?? r.id"
+      :data-card="r.id"
       :style="{ gridColumn: `${r.x + 1} / span ${r.w}`, gridRow: `${r.y + 1} / span ${r.h}` }"
     >
       <!--
@@ -241,6 +245,22 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onDocKeydown, true
   min-height: 0;
   display: flex;
   container-type: size;
+}
+/* F-21：任务页「打开卡片」的定位高亮 —— 只闪一下，不改变卡片自身状态 */
+.cell-flash {
+  animation: cell-flash 1.8s ease-out;
+}
+@keyframes cell-flash {
+  0%,
+  45% {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 10px;
+  }
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+  }
 }
 /* 浏览态的交互反馈。编辑态的 .cell（CanvasEditor）有 grab/selected 一套，
    这里缺一套，导致同一张卡在两个视图下手感不一致 —— 悬停像没反应。

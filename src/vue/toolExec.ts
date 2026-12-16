@@ -24,7 +24,7 @@
  * 现在组件只做一件事：把写入口与 MCP 通道**在构造时交进来一次**，之后只 `await`。
  */
 
-import type { ActionContext, AiAction } from './aiActions'
+import type { ActionContext, AiAction, ApplyActionFn } from './aiActions'
 import { actionFromToolCall, runOneAction } from './aiActions'
 import type { McpCallResult } from './mcpTools'
 import { mcpResultLine, policyReasonOf } from './mcpTools'
@@ -108,7 +108,7 @@ export interface ToolRunnerDeps {
   /** 动作校验上下文（`actionFromToolCall` 用） */
   actionCtx: () => ActionContext
   /** 真正的写入口（既有 store / cardData 写路径）。**整个仓只在这里被交给执行层一次**。 */
-  apply: (a: AiAction) => string | void | undefined
+  apply: ApplyActionFn
   /** MCP 调用（真 IPC）；连不上由它抛出 */
   mcpCall: (serverId: string, tool: string, args: Record<string, unknown>) => Promise<McpCallResult>
 }
@@ -153,7 +153,7 @@ export interface ToolRunner {
    */
   runStep(step: ToolStepLike, ask: ToolAsk): Promise<ToolResult>
   /** `@@act` 批处理的单条执行（原样转交给 `runActions`，首败即停仍由它保证） */
-  apply: (a: AiAction) => string | void | undefined
+  apply: ApplyActionFn
 }
 
 /**
@@ -241,6 +241,8 @@ export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
         error: null,
         truncated: cut.truncated,
         action: one,
+        // F-21：写入路径当场给出的真实目标（读类 / 拒收路径没有）
+        ...(run.target ? { target: run.target } : {}),
       })
     },
   }

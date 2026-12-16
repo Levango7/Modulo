@@ -6,6 +6,7 @@ import {
   acceptanceText,
   adoptPlan,
   appendTaskArtifact,
+  artifactVersion,
   appendToolTrace,
   appendToolTraceToTask,
   attachConversation,
@@ -42,6 +43,7 @@ import {
   pickCurrentTask,
   taskSummary,
   type Task,
+  type TaskArtifact,
 } from '../../src/vue/tasks'
 import type { PlanStep } from '../../src/vue/plan'
 
@@ -1083,6 +1085,199 @@ describe('C7：任务产物账本（artifacts）', () => {
       },
       { id: 'a5', kind: 'todo.add', label: '待办：空白来源', at: 6 },
     ])
+  })
+
+  it('F-21：身份稳定 —— 封顶挤出旧条目后，保留下来的 id 不改写', () => {
+    let list: readonly Task[] = [T({ id: 'a' })]
+    for (let i = 0; i < TASK_ARTIFACTS_MAX + 3; i++) {
+      list = appendTaskArtifact(list, 'a', { kind: 'todo.add', label: `产物 ${i}` }, i)
+    }
+    const artifacts = list[0]!.artifacts ?? []
+    // 前三条被挤出窗口；a4 不能回落成 a1（F-21 之前每次清洗都按顺序重发）
+    expect(artifacts[0]!.id).toBe('a4')
+    expect(artifacts[0]!.label).toBe('产物 3')
+    expect(artifacts.at(-1)!.id).toBe(`a${TASK_ARTIFACTS_MAX + 3}`)
+  })
+
+  it('F-21：读档保留合法 id；缺失 / 重号才补发，且不回填空洞', () => {
+    const raw = JSON.stringify({
+      tasks: [
+        {
+          id: 'a',
+          goal: '目标',
+          createdAt: 1,
+          updatedAt: 1,
+          status: 'done',
+          conversationId: null,
+          runs: [],
+          artifacts: [
+            { id: 'a2', kind: 'todo.add', label: '旧 a2', at: 1 },
+            { id: 'a2', kind: 'todo.add', label: '重号', at: 2 },
+            { id: 'nope', kind: 'todo.add', label: '坏 id', at: 3 },
+            { id: 'a9', kind: 'todo.add', label: '旧 a9', at: 4 },
+          ],
+        },
+      ],
+    })
+    expect(parseTasksDoc(raw)[0]!.artifacts).toEqual([
+      { id: 'a2', kind: 'todo.add', label: '旧 a2', at: 1 },
+      // 重号后的补发从「已认领的最大号」往后数，不会抢走后面的 a9
+      { id: 'a10', kind: 'todo.add', label: '重号', at: 2 },
+      { id: 'a11', kind: 'todo.add', label: '坏 id', at: 3 },
+      { id: 'a9', kind: 'todo.add', label: '旧 a9', at: 4 },
+    ])
+  })
+
+  it('F-21：目标字段往返；坏目标只丢字段，不丢产物', () => {
+    const target = { kind: 'todo' as const, id: 't7', card: 'todo' }
+    const next = appendTaskArtifact([T({ id: 'a' })], 'a', { kind: 'todo.add', label: '待办：x' }, 5, {
+      target,
+    })
+    expect(next[0]!.artifacts![0]!.target).toEqual(target)
+
+    const raw = JSON.stringify({
+      tasks: [
+        {
+          id: 'a',
+          goal: '目标',
+          createdAt: 1,
+          updatedAt: 1,
+          status: 'done',
+          conversationId: null,
+          runs: [],
+          artifacts: [
+            { kind: 'todo.add', label: '待办：a', at: 1, target: { kind: 'bogus', id: 't1' } },
+            { kind: 'todo.add', label: '待办：b', at: 2, target: { kind: 'todo', id: ' bad id ' } },
+            {
+              kind: 'card',
+              label: '便签：c',
+              at: 3,
+              target: { kind: 'card', id: 'sticky', card: 'sticky' },
+            },
+            {
+              kind: 'todo.add',
+              label: '待办：d',
+              at: 4,
+              target: { kind: 'todo', id: 't2', card: 'todo:2' },
+            },
+          ],
+        },
+      ],
+    })
+    expect(parseTasksDoc(raw)[0]!.artifacts).toEqual([
+      { id: 'a1', kind: 'todo.add', label: '待办：a', at: 1 },
+      { id: 'a2', kind: 'todo.add', label: '待办：b', at: 2 },
+      // 卡片类目标自己就是卡：重复的 card 字段被丢掉
+      { id: 'a3', kind: 'card', label: '便签：c', at: 3, target: { kind: 'card', id: 'sticky' } },
+      {
+        id: 'a4',
+        kind: 'todo.add',
+        label: '待办：d',
+        at: 4,
+        target: { kind: 'todo', id: 't2', card: 'todo:2' },
+      },
+    ])
+  })
+
+  it('F-21：同一目标再写一次才连修订链；新目标不连', () => {
+    let list: readonly Task[] = [T({ id: 'a' })]
+    list = appendTaskArtifact(list, 'a', { kind: 'sticky.append', label: '便签：一' }, 1, {
+      target: { kind: 'card', id: 'sticky' },
+    })
+    list = appendTaskArtifact(list, 'a', { kind: 'sticky.append', label: '便签：二' }, 2, {
+      target: { kind: 'card', id: 'sticky' },
+    })
+    list = appendTaskArtifact(list, 'a', { kind: 'sticky.append', label: '便签：三' }, 3, {
+      target: { kind: 'card', id: 'sticky' },
+    })
+    list = appendTaskArtifact(list, 'a', { kind: 'countdown.set', label: '倒数日：x' }, 4, {
+      target: { kind: 'card', id: 'countdown' },
+    })
+    const arts = list[0]!.artifacts!
+    expect(arts.map((x) => x.revises)).toEqual([undefined, 'a1', 'a2', undefined])
+    expect(artifactVersion(arts, 'a3')).toBe(3)
+    expect(artifactVersion(arts, 'a4')).toBe(1)
+    expect(artifactVersion(arts, 'missing')).toBe(1)
+  })
+
+  it('F-21：读档时坏修订链丢字段 —— 前向引用 / 跨目标 / 指向不存在都拒收', () => {
+    const raw = JSON.stringify({
+      tasks: [
+        {
+          id: 'a',
+          goal: '目标',
+          createdAt: 1,
+          updatedAt: 1,
+          status: 'done',
+          conversationId: null,
+          runs: [],
+          artifacts: [
+            {
+              kind: 'card',
+              label: '便签：一',
+              at: 1,
+              target: { kind: 'card', id: 'sticky' },
+              revises: 'a2',
+            },
+            {
+              kind: 'card',
+              label: '便签：二',
+              at: 2,
+              target: { kind: 'card', id: 'sticky' },
+              revises: 'a1',
+            },
+            {
+              kind: 'todo.add',
+              label: '待办：x',
+              at: 3,
+              target: { kind: 'todo', id: 't1' },
+              revises: 'a2',
+            },
+            {
+              kind: 'todo.add',
+              label: '待办：y',
+              at: 4,
+              target: { kind: 'todo', id: 't2' },
+              revises: 'a9',
+            },
+            { kind: 'todo.add', label: '待办：z', at: 5, revises: 'a2' },
+          ],
+        },
+      ],
+    })
+    expect(parseTasksDoc(raw)[0]!.artifacts!.map((x) => x.revises)).toEqual([
+      undefined,
+      'a1',
+      undefined,
+      undefined,
+      undefined,
+    ])
+  })
+
+  it('F-21：artifactVersion 遇到环停手（不无限回溯）', () => {
+    const list = [
+      {
+        id: 'a1',
+        kind: 'x',
+        label: 'x',
+        at: 1,
+        target: { kind: 'card', id: 'sticky' },
+        revises: 'a2',
+      },
+      {
+        id: 'a2',
+        kind: 'x',
+        label: 'y',
+        at: 2,
+        target: { kind: 'card', id: 'sticky' },
+        revises: 'a1',
+      },
+    ] as TaskArtifact[]
+    expect(artifactVersion(list, 'a1')).toBe(2)
+    // 链指向不存在的条目（清洗前的脏输入）：数到断点为止，不把缺失当一环
+    expect(
+      artifactVersion([{ id: 'a1', kind: 'x', label: 'x', at: 1, revises: 'gone' }] as TaskArtifact[], 'a1'),
+    ).toBe(1)
   })
 })
 

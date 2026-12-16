@@ -33,10 +33,12 @@ describe('待办与便签的写入规则', () => {
     const { api } = memStorage()
     const d = api()
     const before = d.state.todos.length
-    d.addTodo('')
-    d.addTodo('    ')
+    expect(d.addTodo('')).toBeUndefined()
+    expect(d.addTodo('    ')).toBeUndefined()
     expect(d.state.todos.length).toBe(before)
-    d.addTodo('  买奶油  ')
+    // F-21：返回新行 id（产物账本拿它当目标，不按「最后一条」反推）
+    const id = d.addTodo('  买奶油  ')
+    expect(id).toBe(d.state.todos.at(-1)?.id)
     expect(d.state.todos.at(-1)?.text).toBe('买奶油')
     expect(d.state.todos.at(-1)?.done).toBe(false)
   })
@@ -166,7 +168,9 @@ describe('记账：宁可少记一条，也不记半条错账', () => {
     d.addLedger('2026-01-05', Number.NaN, '餐饮', '')
     d.addLedger('2026-01-05', 10_000_000_001, '餐饮', '') // > MAX_CENTS
     expect(d.state.ledger.entries.length).toBe(0)
-    d.addLedger('2026-01-05', 1234, '餐饮', '午饭')
+    // F-21：成功返回新行 id；被闸门拒收时没有 id
+    const id = d.addLedger('2026-01-05', 1234, '餐饮', '午饭')
+    expect(id).toBe(d.state.ledger.entries[0].id)
     expect(d.state.ledger.entries.length).toBe(1)
   })
 

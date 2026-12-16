@@ -48,6 +48,8 @@ export const TASK_ARTIFACT_KIND_MAX = 48
 export const TASK_ARTIFACT_LABEL_MAX = 120
 /** 产物来源的工具名帽（注册表 wire 名最长 64） */
 export const TASK_ARTIFACT_TOOL_MAX = 64
+/** F-21：产物目标 id 帽（实例 id / 行 id / 文档 id 都远短于此；只做坏档防御） */
+export const TASK_ARTIFACT_TARGET_ID_MAX = 64
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'cancelled'
 /** 终态（结算只认这三个） */
@@ -71,6 +73,23 @@ export const TASK_STEP_STATUS_LABEL: Record<TaskStepStatus, string> = {
 export type ArtifactVia = 'act' | 'tool'
 
 /**
+ * F-21：产物目标 —— 这次写入真正落在哪一份东西上（**只有写入路径拿得到才填，不猜**）。
+ *
+ * `kind: 'card'` 是版面卡（便签 / 倒数日 / 新摆的卡）本身；行类目标（待办 / 记账）
+ * 与记忆 / 资料 / 技能是各自清单里的一行，`card` 只在这次写入落在某张版面卡上时给出
+ * （待办 / 记账的第二实例）。id 是持久化里的真实 id：卡片实例 id、待办 / 记账行 id、
+ * 记忆 / 资料 / 技能 id —— 不是运行序号，也不是标签序号。
+ */
+export type ArtifactTargetKind = 'card' | 'todo' | 'ledger' | 'memory' | 'knowledge' | 'skill'
+
+export interface ArtifactTarget {
+  kind: ArtifactTargetKind
+  id: string
+  /** 行类目标所在的那张卡（卡片类目标它自己就是卡，不重复填） */
+  card?: string
+}
+
+/**
  * F-18：产物来源的单次附加信息。**全部可选**：旧档没有就是未知，不迁移、不补默认值。
  * `runStartedAt` 与 `Turn.runStartedAt` 同口径，是那次运行的坐标（不是 run 索引 ——
  * `TASK_RUNS_MAX` 会把旧 run 挤出，索引不稳定）。
@@ -80,6 +99,8 @@ export interface ArtifactMeta {
   /** 注册表 wire 名；与 `runs[].tools[].name` 可 join */
   tool?: string
   runStartedAt?: number
+  /** F-21：真实目标（写入路径当场拿到的 id） */
+  target?: ArtifactTarget
 }
 
 /** C7：一次写入在任务账本里留下的产物（只有标签，不复制正文 / 不存结果） */
@@ -89,6 +110,12 @@ export interface TaskArtifact extends ArtifactMeta {
   kind: string
   label: string
   at: number
+  /**
+   * F-21：同一目标的上一条产物 —— 只有「再写一次同一个东西」才连
+   * （便签追加 / 倒数日重设）。新条目每次都是新目标，不产生修订链；
+   * 版本号沿这条链数出来，**不用 run 序号冒充**。
+   */
+  revises?: string
 }
 
 /**
@@ -474,17 +501,65 @@ function artifactOneLine(s: string): string {
   return resumeOneLine(s.replace(/\s*：\s*/g, '：'))
 }
 
-/** 读档 / 写盘共用的产物清洗：坏条目丢弃、上限、id 按顺序生成 */
+/** F-21：产物身份的形状（旧档 a1 / 新档 a7 都认；不符合的按坏值重发） */
+const ARTIFACT_ID_RE = /^a[1-9][0-9]{0,8}$/
+
+const TARGET_KINDS: readonly ArtifactTargetKind[] = ['card', 'todo', 'ledger', 'memory', 'knowledge', 'skill']
+
+/** F-21：目标字段清洗 —— 只收已知 kind + 合法 id；坏值丢字段，不丢整条产物 */
+function cleanTarget(v: unknown): ArtifactTarget | undefined {
+  if (!isRec(v)) return undefined
+  const kind = TARGET_KINDS.includes(v.kind as ArtifactTargetKind) ? (v.kind as ArtifactTargetKind) : null
+  if (!kind || typeof v.id !== 'string') return undefined
+  const id = v.id.trim()
+  if (!id || id.length > TASK_ARTIFACT_TARGET_ID_MAX || !ACCEPT_NAME_RE.test(id)) return undefined
+  const target: ArtifactTarget = { kind, id }
+  if (typeof v.card === 'string') {
+    const card = v.card.trim()
+    // 卡片类目标自己就是卡，不重复记一遍；行类目标只在真的落了某张卡时才填
+    if (card && card !== id && card.length <= TASK_ARTIFACT_TARGET_ID_MAX && ACCEPT_NAME_RE.test(card)) {
+      target.card = card
+    }
+  }
+  return target
+}
+
+/**
+ * 读档 / 写盘共用的产物清洗：坏条目丢弃、上限、**身份稳定**。
+ *
+ * F-21 起不再按顺序重发 id：旧档的 `a1..aN` 原样保留，新条目接着最大序号往下发。
+ * 只在 id 缺失 / 形状不对 / 重号时才补发 —— 追加与封顶挤出都不改写已有条目的身份。
+ */
 function cleanArtifacts(v: unknown): TaskArtifact[] | undefined {
   if (!Array.isArray(v)) return undefined
+  const raw = v.slice(-TASK_ARTIFACTS_MAX)
+  // 第一遍：认领所有合法 id（含已被封顶挤出范围的？不 —— 只认这一份保留窗口里的）
+  const used = new Set<string>()
+  let maxN = 0
+  for (const x of raw) {
+    if (!isRec(x) || typeof x.id !== 'string' || !ARTIFACT_ID_RE.test(x.id) || used.has(x.id)) continue
+    used.add(x.id)
+    maxN = Math.max(maxN, Number(x.id.slice(1)))
+  }
   const out: TaskArtifact[] = []
-  for (const x of v.slice(-TASK_ARTIFACTS_MAX)) {
+  /** 原档里写的 `revises`（第二轮确认引用真的存在于前面、且目标相同才保留） */
+  const claimed: (string | undefined)[] = []
+  for (const x of raw) {
     if (!isRec(x) || typeof x.kind !== 'string' || typeof x.label !== 'string') continue
     const kind = clipArtifact(x.kind, TASK_ARTIFACT_KIND_MAX)
     const label = clipArtifact(artifactOneLine(x.label), TASK_ARTIFACT_LABEL_MAX)
     const at = num(x.at)
     if (!kind || !label || at === null) continue
-    const item: TaskArtifact = { id: `a${out.length + 1}`, kind, label, at }
+    // 身份优先用原 id；缺失 / 坏形状 / 重号才补发（补发序号只会往后长，不回填空洞）
+    let id = typeof x.id === 'string' && ARTIFACT_ID_RE.test(x.id) && !out.some((a) => a.id === x.id) ? x.id : ''
+    if (!id) {
+      do {
+        maxN += 1
+      } while (used.has(`a${maxN}`))
+      id = `a${maxN}`
+      used.add(id)
+    }
+    const item: TaskArtifact = { id, kind, label, at }
     // F-18：来源字段有才写；坏值只丢该字段，不丢整条（旧档照常读）
     if (x.via === 'act' || x.via === 'tool') item.via = x.via
     if (typeof x.tool === 'string') {
@@ -493,7 +568,22 @@ function cleanArtifacts(v: unknown): TaskArtifact[] | undefined {
     }
     const runStartedAt = num(x.runStartedAt)
     if (runStartedAt !== null && runStartedAt > 0) item.runStartedAt = runStartedAt
+    const target = cleanTarget(x.target)
+    if (target) item.target = target
+    claimed.push(typeof x.revises === 'string' ? x.revises : undefined)
     out.push(item)
+  }
+  // 第二遍：修订链只许指向前面的、同目标的产物 —— 坏链丢字段，不丢条目
+  const byId = new Map(out.map((a, i) => [a.id, i]))
+  for (let i = 0; i < out.length; i++) {
+    const prevId = claimed[i]
+    const item = out[i]!
+    if (!prevId || !item.target) continue
+    const prevIdx = byId.get(prevId)
+    if (prevIdx === undefined || prevIdx >= i) continue
+    const prev = out[prevIdx]!
+    if (!prev.target || prev.target.kind !== item.target.kind || prev.target.id !== item.target.id) continue
+    item.revises = prevId
   }
   return out.length ? out : undefined
 }
@@ -555,6 +645,9 @@ export function setTaskPlan(
 /**
  * 追加一条任务产物（C7）。只存 kind / label / at，不复制结果正文；
  * 找不到任务 / 标签为空 ⇒ 原样返回同一引用（调用方据此跳过落盘）。
+ *
+ * F-21：`meta.target` 是写入路径当场拿到的真实目标；同一任务里目标重复出现时，
+ * 新条目自动挂 `revises` 指向上一条同目标产物（便签追加 / 倒数日重设）。
  */
 export function appendTaskArtifact(
   tasks: readonly Task[],
@@ -567,10 +660,36 @@ export function appendTaskArtifact(
   const idx = tasks.findIndex((t) => t.id === taskId)
   if (idx < 0) return tasks
   const task = tasks[idx]!
-  // 整表重新清洗：id 按最终顺序重排（C7.1 修掉每次追加都拿到 a1 的重复 id），同时封顶
-  const artifacts = cleanArtifacts([...(task.artifacts ?? []), { ...artifact, ...meta, at }])
+  const prev = task.artifacts ?? []
+  const target = meta?.target
+  const prior = target
+    ? [...prev].reverse().find((x) => x.target?.kind === target.kind && x.target.id === target.id)
+    : undefined
+  // 整表重新清洗：已认领的 id 原样保留（F-21），只给新条目发新号，同时封顶
+  const artifacts = cleanArtifacts([...prev, { ...artifact, ...meta, at, ...(prior ? { revises: prior.id } : {}) }])
   if (!artifacts) return tasks
   return tasks.map((t, i) => (i === idx ? { ...t, artifacts, updatedAt: at } : t))
+}
+
+/**
+ * F-21：同一目标的第几次写入（沿 `revises` 回溯数链长）。
+ *
+ * 不用 run 序号，也不用「在列表里排第几」—— 封顶会把旧条目挤出窗口，
+ * 那两个数都会跟着改口。链断在哪就数到哪（坏档攻击面在清洗那道已挡住）。
+ */
+export function artifactVersion(list: readonly TaskArtifact[], id: string): number {
+  const byId = new Map(list.map((a) => [a.id, a]))
+  let cur = byId.get(id)
+  let n = 1
+  const seen = new Set<string>([id])
+  while (cur?.revises && !seen.has(cur.revises)) {
+    seen.add(cur.revises)
+    const prev = byId.get(cur.revises)
+    if (!prev) break
+    n += 1
+    cur = prev
+  }
+  return n
 }
 
 function cleanTask(v: unknown): Task | null {

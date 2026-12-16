@@ -244,7 +244,7 @@ function makeActionExec(
   }
   return {
     actionCtx: ctx,
-    apply: (a) => apply(a),
+    apply: (a) => ({ value: apply(a) }),
     async runStep(step, ask) {
       // 审批策略在**真实闸门判定之后**才轮到：这里只负责把用户的决定送回去。
       // 定时器在 waitApproval 登记之后触发（ask → waitApproval 是同步登记）。
