@@ -270,6 +270,64 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(back.content).toContain('回声：你好')
   })
 
+  it('F-23：结果摘要只给本机内置来源；MCP 结果不落账', async () => {
+    const builtin = make({
+      supportsTools: true,
+      withTasks: true,
+      runStep: (id) => ({
+        id,
+        name: 'context_read',
+        ok: true,
+        result: '版面清单：待办卡（1 条）',
+        error: null,
+        truncated: false,
+        source: 'builtin',
+      }),
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '看完了' }, { t: 'done', reason: 'stop' }],
+    })
+    await builtin.api.runTurn('看一眼', [], [])
+    await vi.waitFor(() => expect(builtin.runStep).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => {
+      const trace = builtin.tasks!.tasks.value.flatMap((t) => t.runs.flatMap((r) => r.tools ?? []))
+      expect(trace.find((x) => x.name === 'context_read')?.resultHint).toContain('版面清单')
+    })
+
+    const mcp = make({
+      supportsTools: true,
+      withTasks: true,
+      runStep: (id) => ({
+        id,
+        name: 'remote_x',
+        ok: true,
+        result: '外部秘密',
+        error: null,
+        truncated: false,
+        source: 'mcp',
+      }),
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'remote_x', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '收到' }, { t: 'done', reason: 'stop' }],
+    })
+    await mcp.api.runTurn('问外部', [], [])
+    await vi.waitFor(() => expect(mcp.runStep).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => {
+      const trace = mcp.tasks!.tasks.value.flatMap((t) => t.runs.flatMap((r) => r.tools ?? []))
+      const one = trace.find((x) => x.name === 'remote_x')
+      expect(one).toBeTruthy()
+      expect(one!.resultHint).toBeUndefined()
+    })
+  })
+
   it('done{tool} 却无可执行步骤：直接按失败结算，不空转', async () => {
     const h = make({ supportsTools: true, script: () => [{ t: 'done', reason: 'tool' }] })
     await h.api.runTurn('加一条', [], [])

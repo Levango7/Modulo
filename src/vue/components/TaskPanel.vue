@@ -387,6 +387,9 @@ async function resume(t: Task): Promise<void> {
                     <span class="tname">{{ x.name }}</span>
                     <span class="tmeta">{{ traceMeta(x) }}</span>
                     <span v-if="x.argsHint" class="targs">{{ x.argsHint }}</span>
+                    <span v-if="x.resultHint" class="tres" data-tool-result-hint
+                      >结果：{{ x.resultHint }}</span
+                    >
                     <span v-if="x.error" class="terr">{{ x.error }}</span>
                   </li>
                 </ol>
@@ -685,10 +688,15 @@ async function resume(t: Task): Promise<void> {
   color: var(--text-3);
 }
 .targs,
+.tres,
 .terr {
   flex: 1 1 100%;
   color: var(--text-3);
   overflow-wrap: anywhere;
+}
+/* F-23：结果摘要与失败原因同一行宽；颜色比参数淡一档，失败原因仍最显眼 */
+.tres {
+  color: var(--text-2);
 }
 .terr {
   color: var(--c-red);

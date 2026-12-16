@@ -506,10 +506,12 @@ function runActs(i: number): void {
     let ok = false
     let failure: string | null = null
     let target: ApplyOutcome['target']
+    let readOut: string | undefined
     try {
       const out = actionExec.apply(a, writeScope)
       ok = true
       target = out.target
+      readOut = out.value
       return out
     } catch (err) {
       // MCP 服务端错误可能带路径 / 回显凭据：与 argsHint 同一套值级脱敏后才入账
@@ -529,6 +531,13 @@ function runActs(i: number): void {
           ...(entry ? { source: entry.source, risk: entry.risk, approval: entry.approval } : {}),
           decision: entry?.approval === 'auto' ? 'auto' : 'allowed',
           ...(failure ? { error: failure } : {}),
+          /**
+           * F-23：@@act 的读类动作有产出（写类没有）——只给本机内置来源记结果摘要，
+           * 值级脱敏后落账；MCP 在 @@act 里不存在，但清洗层仍会按 source 再挡一次。
+           */
+          ...(ok && readOut && entry?.source === 'builtin'
+            ? { resultHint: redactTraceError(readOut) }
+            : {}),
         }
         // 优先按本轮 task id 记：会话 id 可能还没挂上（done 先于 ai_chat 响应）
         if (turnTaskId) tasks.recordToolForTask(turnTaskId, trace)

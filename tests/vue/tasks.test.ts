@@ -35,6 +35,7 @@ import {
   TASK_GOAL_MAX,
   TASK_ARTIFACTS_MAX,
   TASK_ARTIFACT_TOOL_MAX,
+  TOOL_TRACE_RESULT_MAX,
   TASK_RESUME_MAX,
   TASK_RUNS_MAX,
   TASK_RUN_TOOLS_MAX,
@@ -1346,6 +1347,66 @@ describe('C4.1：轨迹富字段（向后兼容旧档）', () => {
     )
     const back = parseTasksDoc(serializeTasks(next))[0]!.runs[0]!.tools![0]!
     expect(back.error).toHaveLength(80)
+  })
+
+  it('F-23：内置来源的结果摘要落盘（单行、截到 160）；正文仍不落账', () => {
+    const next = appendToolTrace(
+      [withConv()],
+      'c1',
+      {
+        name: 'context_read',
+        argsHint: '',
+        ok: true,
+        ms: 2,
+        source: 'builtin',
+        resultHint: `版面清单： 待办卡\n（3 条）${'x'.repeat(300)}`,
+        result: '完整正文不该落账',
+      } as unknown as Parameters<typeof appendToolTrace>[2],
+      2,
+    )
+    const back = parseTasksDoc(serializeTasks(next))[0]!.runs[0]!.tools![0]!
+    expect(back.resultHint).toHaveLength(TOOL_TRACE_RESULT_MAX)
+    expect(back.resultHint).toContain('版面清单：待办卡 （3 条）')
+    expect(back.resultHint).not.toContain('\n')
+    expect(back).not.toHaveProperty('result')
+  })
+
+  it('F-23：MCP / 无来源 / 坏类型的结果摘要一律丢掉（隐私边界在清洗层）', () => {
+    const next = appendToolTrace(
+      [withConv()],
+      'c1',
+      { name: 'remote_x', argsHint: '', ok: true, ms: 1, source: 'mcp', resultHint: '外部秘密' },
+      2,
+    )
+    const back = parseTasksDoc(serializeTasks(next))[0]!.runs[0]!.tools![0]!
+    expect(back.resultHint).toBeUndefined()
+
+    const noSource = appendToolTrace(
+      [withConv()],
+      'c1',
+      { name: 'x', argsHint: '', ok: true, ms: 1, resultHint: '来历不明' },
+      3,
+    )
+    expect(parseTasksDoc(serializeTasks(noSource))[0]!.runs[0]!.tools![0]!.resultHint).toBeUndefined()
+
+    const badType = appendToolTrace(
+      [withConv()],
+      'c1',
+      { name: 'x', argsHint: '', ok: true, ms: 1, source: 'builtin', resultHint: 42 } as unknown as Parameters<
+        typeof appendToolTrace
+      >[2],
+      4,
+    )
+    expect(parseTasksDoc(serializeTasks(badType))[0]!.runs[0]!.tools![0]!.resultHint).toBeUndefined()
+
+    // 清洗后为空（只有零宽 / bidi 控制符）同样不留空摘要
+    const invisible = appendToolTrace(
+      [withConv()],
+      'c1',
+      { name: 'x', argsHint: '', ok: true, ms: 1, source: 'builtin', resultHint: '\u200b\u202e' },
+      5,
+    )
+    expect(parseTasksDoc(serializeTasks(invisible))[0]!.runs[0]!.tools![0]!.resultHint).toBeUndefined()
   })
 })
 

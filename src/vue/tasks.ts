@@ -37,6 +37,8 @@ const TOOL_TRACE_SCAN_MAX = 200
 /** 工具名 / 参数摘要的展示上限（摘要只用于审计，不存结果正文） */
 export const TOOL_TRACE_NAME_MAX = 64
 export const TOOL_TRACE_HINT_MAX = 80
+/** F-23：本机内置工具的结果摘要上限（比参数摘要略宽；仍不存正文） */
+export const TOOL_TRACE_RESULT_MAX = 160
 /** 目标（首条消息）截到多少字 —— 任务页一行放得下 */
 export const TASK_GOAL_MAX = 200
 /** C5：任务计划最多几步 / 每步标题上限（计划是给人看的，不写正文） */
@@ -165,6 +167,12 @@ export interface ToolTrace {
   decision?: TraceDecision
   /** 失败原因摘要（成功时缺省；与 argsHint 同一截断口径） */
   error?: string
+  /**
+   * F-23：结果摘要（**只在 `source === 'builtin'` 时才被接受**）。
+   * 隐私口径：只收本机内置工具的短摘要，MCP / 未知来源 / 无来源的结果一律不落账；
+   * 完整结果正文仍不入账。
+   */
+  resultHint?: string
 }
 
 /**
@@ -438,6 +446,14 @@ function cleanToolTrace(v: unknown): ToolTrace | null {
   // C4.1 富字段：**旧档没有这些键 = 原样通过**（不是坏条目）。形状不对就省掉那一个。
   const source = oneOf(v.source, TRACE_SOURCES)
   if (source) trace.source = source
+  /**
+   * F-23：结果摘要只认**本机内置**来源。没有 source 的旧档 / MCP / 未知来源
+   * 即便盘上有这个键也丢掉 —— 隐私边界在清洗层再钉一遍，不靠调用方自觉。
+   */
+  if (trace.source === 'builtin' && typeof v.resultHint === 'string' && v.resultHint.trim()) {
+    const hint = clipTrace(artifactOneLine(v.resultHint), TOOL_TRACE_RESULT_MAX)
+    if (hint) trace.resultHint = hint
+  }
   const risk = oneOf(v.risk, TRACE_RISKS)
   if (risk) trace.risk = risk
   const approval = oneOf(v.approval, TRACE_APPROVALS)

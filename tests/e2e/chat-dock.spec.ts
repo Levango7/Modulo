@@ -637,12 +637,18 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     const trace = await page.evaluate(() => {
       const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
       const doc = JSON.parse(raw) as {
-        tasks: { runs: { tools?: { name: string; ok: boolean; ms: number; argsHint: string }[] }[] }[]
+        tasks: {
+          runs: {
+            tools?: { name: string; ok: boolean; ms: number; argsHint: string; resultHint?: string }[]
+          }[]
+        }[]
       }
       return doc.tasks[0]!.runs.at(-1)!.tools ?? []
     })
     expect(trace).toEqual([expect.objectContaining({ name: 'task_current', ok: true })])
     expect(trace[0]!.ms).toBeGreaterThanOrEqual(0)
+    // F-23：本机内置只读工具的结果**摘要**落账（不是正文；MCP 不落）
+    expect(trace[0]!.resultHint).toContain('当前任务')
     // C4 reviewer I-3：任务页确实把轨迹摘要渲染出来（不是只有账本里写了）
     await gotoTasks(page)
     await page.waitForSelector('[data-task-tools]', { timeout: 15000 })
@@ -661,6 +667,11 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
       { timeout: 15000 },
     )
     expect(await text(page, `[data-task-run="${taskId}:0"] [data-run-tools]`)).toContain('task_current')
+    // F-23：任务页执行链展开后能看到结果摘要（只摘要，不是正文）
+    await page.click(`[data-run-trace="${taskId}:0"] summary`)
+    const resultHint = await text(page, `[data-task-run="${taskId}:0"] [data-tool-result-hint]`)
+    expect(resultHint).toContain('结果：')
+    expect(resultHint).toContain('当前任务')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -2386,6 +2397,21 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(last.at(-1)?.content).toContain('（工具结果）')
     expect(last.at(-1)?.content).toContain('看一眼「待办」卡：')
     expect(last.at(-1)?.content).toContain('交周报')
+    // F-23：@@act 读类动作的产出摘要也落任务账本（本机内置来源；正文仍不入账）
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as {
+          tasks?: { runs?: { tools?: { name?: string; resultHint?: string }[] }[] }[]
+        }
+        return Boolean(
+          doc.tasks?.[0]?.runs
+            ?.flatMap((r) => r.tools ?? [])
+            .some((x) => x.name === 'context_read' && (x.resultHint ?? '').includes('交周报')),
+        )
+      },
+      { timeout: 15000 },
+    )
     // 只读不写：版面卡数没动，盘上待办条数没动
     expect(await page.evaluate(() => document.querySelectorAll('.cell').length)).toBe(before)
     const stored = (await page.evaluate(() =>
