@@ -477,6 +477,13 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
           approval: entry?.approval ?? MCP_TOOL_META.approval,
           decision: askDecision,
           ...(r.ok || !r.error ? {} : { error: redactTraceError(r.error) }),
+          /**
+           * F-23：结果摘要只给**本机内置**工具（含成功只读）；MCP 结果一律不落账。
+           * 记之前先过与失败原因同一套值级脱敏，落盘清洗层还会再截一次。
+           */
+          ...(r.ok && r.source === 'builtin' && r.result
+            ? { resultHint: redactTraceError(r.result) }
+            : {}),
         }
         if (turnTaskId) tasks?.recordToolForTask(turnTaskId, trace)
         else if (convId) tasks?.recordTool(convId, trace)
