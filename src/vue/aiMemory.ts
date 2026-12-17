@@ -157,6 +157,32 @@ export function removeMemory(entries: readonly MemoryEntry[], id: string): Memor
 }
 
 /**
+ * F-26：用户改一条已有记忆（任务页「改这一条」走这里）。闸门与新增一致：
+ * 空 / 超长 / 与**别的**条目重复都拒收；id 缺失如实报。`at` / `source` 原样保留 ——
+ * 改正文不等于重新记了一次，来源时点不能被这次编辑洗掉。
+ */
+export function editMemory(
+  entries: readonly MemoryEntry[],
+  id: string,
+  text: string,
+): { entries: MemoryEntry[]; rejected: string[] } {
+  const kept = entries.slice()
+  const idx = kept.findIndex((e) => e.id === id)
+  if (idx < 0) return { entries: kept, rejected: ['这条记忆已经不在了（可能刚被删）'] }
+  const t = text.trim()
+  if (!t) return { entries: kept, rejected: ['要记的事是空的'] }
+  if (t.length > MEMORY_TEXT_MAX) {
+    return { entries: kept, rejected: [`这一条太长（上限 ${MEMORY_TEXT_MAX} 字）—— 超长不截断，请你精简后再说一次`] }
+  }
+  const key = memoryKey(t)
+  if (kept.some((e, i) => i !== idx && memoryKey(e.text) === key)) {
+    return { entries: kept, rejected: ['这条已经记过了'] }
+  }
+  kept[idx] = { ...kept[idx]!, text: t }
+  return { entries: kept, rejected: [] }
+}
+
+/**
  * 拼进 system 块的那段。超预算时**从最早的开始丢**（新的更重要）并明说 ——
  * 常驻注入的预算不能像滚雪球一样涨。
  */

@@ -6,8 +6,9 @@
  * 浮窗几何是窗口属性、持久化在 Rust 侧（detached.json），前端只维护**哪些卡在浮动**。
  */
 import { invoke } from '@tauri-apps/api/core'
-import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { isDesktop } from '../vue/useShell'
+import type { FloatLocate } from './locate'
 
 export interface FloatEntry {
   card_id: string
@@ -89,5 +90,22 @@ export function onDocWritten(cb: () => void): () => void {
   if (!isDesktop) return () => {}
   let un: UnlistenFn | null = null
   void listen('modulo:doc-written', () => cb()).then((u) => (un = u))
+  return () => un?.()
+}
+
+/**
+ * F-25：主窗 → 浮窗「定位到某一行」。只在桌面壳存在；网页版没有浮窗，静默。
+ * 浮窗自己按 `cardId` 认领，别的窗收到也忽略。
+ */
+export function emitFloatLocate(payload: FloatLocate): void {
+  if (!isDesktop) return
+  void emit('modulo:float-locate', payload).catch(() => {})
+}
+
+/** 浮窗监听定位消息：返回退订函数 */
+export function onFloatLocate(cb: (payload: unknown) => void): () => void {
+  if (!isDesktop) return () => {}
+  let un: UnlistenFn | null = null
+  void listen<unknown>('modulo:float-locate', (e) => cb(e.payload)).then((u) => (un = u))
   return () => un?.()
 }

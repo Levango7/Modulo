@@ -206,6 +206,30 @@ export function removeSkill(skills: readonly Skill[], id: string): Skill[] {
 }
 
 /**
+ * F-26：用户改一条已有技能的正文（任务页「改这一条」走这里）。
+ *
+ * 闸门与 `addSkills` 同一套：CRLF 归一、空 / 二进制 / 超长（码点与 UTF-16 双闸）拒收。
+ * 名字、id、创建时间原样保留 —— 只改正文。
+ */
+export function editSkillText(
+  skills: readonly Skill[],
+  id: string,
+  text: string,
+): { skills: Skill[]; rejected: string[] } {
+  const out = skills.slice()
+  const idx = out.findIndex((s) => s.id === id)
+  if (idx < 0) return { skills: out, rejected: ['这条技能已经不在了（可能刚被删）'] }
+  const body = text.replace(/\r\n/g, '\n')
+  if (!body.trim()) return { skills: out, rejected: ['正文是空的，没有可保存的内容'] }
+  if (isBinary(body)) return { skills: out, rejected: ['不像文本（读到了二进制内容）'] }
+  if (!withinLimits(body)) {
+    return { skills: out, rejected: [`太长（上限 ${SKILL_TEXT_MAX} 字），请改短再存`] }
+  }
+  out[idx] = { ...out[idx]!, text: body, chars: pointCount(body) }
+  return { skills: out, rejected: [] }
+}
+
+/**
  * 一条技能**进对话**时的正文：全文（trim 后），不摘录、不截断、不加后缀。
  * 技能是给模型的指令，不是只读素材；整块的 2000 字预算由 `contextBlock` 统一管。
  * 空正文回空串（界面负责说「没有可引用的内容」，模型侧不编）。

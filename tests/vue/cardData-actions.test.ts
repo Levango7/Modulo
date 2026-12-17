@@ -1004,3 +1004,31 @@ describe('四象限按实例：加 / 勾 / 挪 / 删各自写对地方', () => {
     expect(d.state.matrix[0].q).toBe('do')
   })
 })
+
+describe('F-26：任务页直接改文本字段', () => {
+  it('editTodo：只改正文，done / doneAt 原样；空 / 不存在如实报', () => {
+    const d = memStorage().api()
+    const id = d.state.todos[1]!.id
+    d.toggleTodo(id)
+    const doneAt = d.state.todos[1]!.doneAt
+    expect(d.editTodo(id, '  新文案  ')).toBeUndefined()
+    expect(d.state.todos[1]).toMatchObject({ id, text: '新文案', done: true, doneAt })
+    expect(d.editTodo(id, '   ')).toContain('不能为空')
+    expect(d.editTodo('gone', 'x')).toContain('已经不在了')
+  })
+
+  it('editLedgerNote：备注 trim 后截到 40 字；金额 / 日期 / 分类不动', () => {
+    const d = memStorage().api()
+    const id = d.addLedger('2026-01-05', 1234, '餐饮', '旧备注')!
+    const before = { ...d.state.ledger.entries[0]! }
+    expect(d.editLedgerNote(id, `  ${'z'.repeat(60)}  `)).toBeUndefined()
+    expect(d.state.ledger.entries[0]).toMatchObject({
+      id,
+      date: before.date,
+      cents: before.cents,
+      category: before.category,
+      note: 'z'.repeat(40),
+    })
+    expect(d.editLedgerNote('gone', 'x')).toContain('已经不在了')
+  })
+})

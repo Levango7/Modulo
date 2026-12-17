@@ -7,6 +7,8 @@
  *
  * 四条纪律：
  * 1. **零执行、零 invoke、零计时器**：这一页只读账本与跳会话（与定时页同一条边界）。
+ *    F-26 的「改这一条」也不破这条：本组件只调 App 给的窄口 `artifactEdit`，
+ *    不 import store / 数据层 / 执行器；真正的写在 App 里走各数据层既有写函数。
  * 2. **不复制消息正文**：任务只存目标一行 + `conversationId`；全文在那次对话里。
  * 3. **如实说清没并入的东西**：定时 / 工作流的运行**没有**变成任务（v1），页面上写明，
  *    不让用户以为这里能看到全部运行。
@@ -52,6 +54,15 @@ const artifactTarget = inject<{
   has: (t: ArtifactTarget) => boolean
   open: (t: ArtifactTarget) => boolean
 } | null>('artifactTarget', null)
+/**
+ * F-26：任务页「改这一条」的窄口（App 提供）。只改**文本字段**；写的是各数据层既有
+ * 写函数（用户编辑，与卡片输入同一信任域）。任务页仍不 import 任何 store / 写入口。
+ */
+const artifactEdit = inject<{
+  canEdit: (t: ArtifactTarget) => boolean
+  value: (t: ArtifactTarget) => string | null
+  save: (t: ArtifactTarget, text: string) => string | null
+} | null>('artifactEdit', null)
 
 const list = computed(() => api?.tasks.value ?? [])
 const confirm = ref<string | null>(null)
@@ -89,6 +100,41 @@ function canOpenArtifact(a: TaskArtifact): boolean {
 
 function openArtifact(a: TaskArtifact): void {
   if (a.target) artifactTarget?.open(a.target)
+}
+
+/** F-26：这一条产物是否支持在任务页直接改文本（目标还在 + 该类型有编辑写函数） */
+function canEditArtifact(a: TaskArtifact): boolean {
+  return Boolean(a.target && artifactEdit?.canEdit(a.target))
+}
+
+/** 正在编辑的产物 id / 草稿 / 拒收理由（一次只开一条） */
+const editingArtifact = ref<string | null>(null)
+const editDraft = ref('')
+const editError = ref<string | null>(null)
+
+function startEditArtifact(a: TaskArtifact): void {
+  if (!a.target) return
+  const v = artifactEdit?.value(a.target)
+  if (v === null || v === undefined) return
+  editingArtifact.value = a.id
+  editDraft.value = v
+  editError.value = null
+}
+
+function cancelEditArtifact(): void {
+  editingArtifact.value = null
+  editError.value = null
+}
+
+function saveEditArtifact(a: TaskArtifact): void {
+  if (!a.target || !artifactEdit) return
+  const err = artifactEdit.save(a.target, editDraft.value)
+  if (err) {
+    editError.value = err
+    return
+  }
+  editingArtifact.value = null
+  editError.value = null
 }
 
 function when(at: number): string {
@@ -311,6 +357,15 @@ async function resume(t: Task): Promise<void> {
                 >{{ artifactRev(a, t.artifacts) }}</span
               >
               <button
+                v-if="canEditArtifact(a)"
+                class="tp-artifact-edit"
+                data-artifact-edit
+                title="在任务页直接改这条文本"
+                @click="startEditArtifact(a)"
+              >
+                改
+              </button>
+              <button
                 v-if="canOpenArtifact(a)"
                 class="tp-artifact-open"
                 data-artifact-open
@@ -319,6 +374,24 @@ async function resume(t: Task): Promise<void> {
               >
                 打开卡片
               </button>
+              <div v-if="editingArtifact === a.id" class="tp-artifact-editor">
+                <textarea
+                  v-model="editDraft"
+                  class="tp-artifact-edit-input"
+                  data-artifact-edit-input
+                  rows="3"
+                  :aria-label="`改「${a.label}」的文本`"
+                />
+                <div class="tp-artifact-editor-actions">
+                  <button class="tp-artifact-edit-save" data-artifact-edit-save @click="saveEditArtifact(a)">
+                    保存
+                  </button>
+                  <button class="tp-artifact-edit-cancel" data-artifact-edit-cancel @click="cancelEditArtifact">
+                    取消
+                  </button>
+                  <span v-if="editError" class="tp-artifact-edit-err" data-artifact-edit-error>{{ editError }}</span>
+                </div>
+              </div>
             </li>
           </ul>
         </div>
@@ -741,6 +814,7 @@ async function resume(t: Task): Promise<void> {
   font-size: 11.5px;
   color: var(--text-2);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0;
   min-width: 0;
@@ -755,7 +829,8 @@ async function resume(t: Task): Promise<void> {
 }
 .tp-artifact-src,
 .tp-artifact-rev,
-.tp-artifact-open {
+.tp-artifact-open,
+.tp-artifact-edit {
   flex: 0 0 auto;
   white-space: nowrap;
 }
@@ -780,5 +855,61 @@ async function resume(t: Task): Promise<void> {
 .tp-artifact-open:hover {
   border-color: var(--accent);
   color: var(--text-1);
+}
+.tp-artifact-edit {
+  margin-left: 6px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  color: var(--text-2);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tp-artifact-edit:hover {
+  border-color: var(--accent);
+  color: var(--text-1);
+}
+/* F-26：编辑器独占一行（li 已允许换行），长文本三行起步 */
+.tp-artifact-editor {
+  flex: 1 1 100%;
+  margin-top: 4px;
+}
+.tp-artifact-edit-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 7px;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--text-1);
+  background: var(--bg-card-soft, transparent);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  resize: vertical;
+}
+.tp-artifact-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+.tp-artifact-edit-save,
+.tp-artifact-edit-cancel {
+  padding: 1px 8px;
+  font-size: 10.5px;
+  color: var(--text-2);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tp-artifact-edit-save {
+  color: var(--text-1);
+  border-color: var(--accent);
+}
+.tp-artifact-edit-err {
+  color: var(--c-red);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
 }
 </style>

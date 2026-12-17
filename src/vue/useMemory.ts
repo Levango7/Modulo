@@ -7,6 +7,7 @@ import { ref, type Ref } from 'vue'
 import type { StorageAdapter } from './store'
 import {
   addMemory,
+  editMemory,
   MEMORY_DOC_KEY,
   parseMemoryDoc,
   removeMemory,
@@ -20,6 +21,8 @@ export interface MemoryApi {
   /** 记一条；**拒收理由逐条回给调用方**（界面 / 动作负责说出来），空数组 = 记下了。
    *  M1：`meta.source` 由写入口说明这条是怎么来的（AI 提议 / 手动）。 */
   add(text: string, meta?: { source?: MemorySource }): string[]
+  /** F-26：改一条已有记忆的正文；拒收理由逐条回给调用方，空数组 = 改好了 */
+  edit(id: string, text: string): string[]
   remove(id: string): void
 }
 
@@ -31,6 +34,14 @@ export function createMemory(storage: StorageAdapter, now: () => number = Date.n
     entries,
     add(text, meta) {
       const r = addMemory(entries.value, text, now(), meta)
+      if (!r.rejected.length) {
+        entries.value = r.entries
+        save()
+      }
+      return r.rejected
+    },
+    edit(id, text) {
+      const r = editMemory(entries.value, id, text)
       if (!r.rejected.length) {
         entries.value = r.entries
         save()

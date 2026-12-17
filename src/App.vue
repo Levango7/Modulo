@@ -37,7 +37,7 @@ import NoticeStrip from './vue/components/NoticeStrip.vue'
 import CancelEditDialog from './vue/components/CancelEditDialog.vue'
 import { type CommandBus } from './vue/commandBus'
 import type { CommandContext } from './vue/commands'
-import { fetchFloats, floatCard, floatingSupported, focusFloat, moveFloat, unfloatCard } from './float/api'
+import { fetchFloats, floatCard, floatingSupported, focusFloat, moveFloat, unfloatCard, emitFloatLocate } from './float/api'
 import { floatArrangeTargets } from './vue/floatArrange'
 import { floatItems } from './vue/floatList'
 import GridLayout from './vue/components/GridLayout.vue'
@@ -88,6 +88,8 @@ import { createMcpExecution } from './vue/useMcpExecution'
 import { AI_DOC_KEY, parseAiAutoCorrect, parseAiDoc } from './vue/aiSettings'
 import { canShowDock, cardChoices, excerptFor, fullContentFor } from './vue/aiChat'
 import { briefFromCards } from './vue/aiBrief'
+import { flashElement } from './vue/flashElement'
+import { ledgerEntriesOf, todosOf } from './vue/instanceData'
 import type { SettingsGroupId } from './vue/settingsNav'
 
 const storage = inject<PersistentStorage>('storage')!
@@ -951,20 +953,6 @@ function artifactRowSelector(t: ArtifactTarget): string | null {
   if (t.kind === 'ledger') return `[data-ledger-id="${CSS.escape(t.id)}"]`
   return null
 }
-/** F-22：瞬态高亮一元素（类给测试认，描边动画给人看；1.8s 后自己摘掉） */
-function flashElement(el: Element | null): boolean {
-  if (!(el instanceof HTMLElement)) return false
-  el.classList.add('artifact-flash')
-  el.animate(
-    [
-      { outline: '2px solid var(--accent)', outlineOffset: '2px' },
-      { outline: '2px solid transparent', outlineOffset: '2px' },
-    ],
-    { duration: 1800, easing: 'ease-out' },
-  )
-  window.setTimeout(() => el.classList.remove('artifact-flash'), 1900)
-  return true
-}
 /** F-22：资料 / 技能 / 记忆这三类库内条目在不在（按钮据此显隐） */
 function artifactLibraryExists(t: ArtifactTarget): boolean {
   if (t.kind === 'memory') return isDesktop && memory.entries.value.some((e) => e.id === t.id)
@@ -978,6 +966,10 @@ function openArtifactCard(t: ArtifactTarget): boolean {
   if (detached.value.has(id)) {
     // 卡在桌面浮窗里：主区网格没有它的格子，提到最前才是真的「打开」
     void focusFloat(id)
+    // F-25：行级目标再让浮窗滚到那一行（跨窗事件；浮窗只在桌面存在）
+    if (t.kind === 'todo' || t.kind === 'ledger') {
+      emitFloatLocate({ cardId: id, kind: t.kind, id: t.id })
+    }
     return true
   }
   // 任务页等真页不是画布页：先回工作台，再在下一帧定位（GridLayout 那时才挂上）
@@ -1042,6 +1034,47 @@ provide('artifactTarget', {
     return id !== null && artifactCardVisible(id)
   },
   open: (t: ArtifactTarget) => openArtifact(t),
+})
+/**
+ * F-26：任务页「改这一条」的窄口 —— 只支持**文本字段**，写的是各数据层既有写函数
+ * （待办 / 记账走 cardData，记忆 / 资料 / 技能走各自 composable）。这是**用户编辑**，
+ * 与卡片输入同一信任域；AI 动作的写入口仍只有 `actionExec` 一个。
+ * 返回 null = 改好；字符串 = 人话拒收理由（界面显示）。
+ */
+function artifactEditCard(t: ArtifactTarget): { module: string; card: string } | null {
+  const card = t.kind === 'card' ? t.id : t.card
+  if (!card) return null
+  const item = store.doc.value.items.find((it) => it.id === card)
+  return item ? { module: E.moduleIdOf(item), card: item.id } : null
+}
+function artifactEditValue(t: ArtifactTarget): string | null {
+  if (t.kind === 'memory') return memory.entries.value.find((e) => e.id === t.id)?.text ?? null
+  if (t.kind === 'knowledge') return knowledge.docs.value.find((d) => d.id === t.id)?.text ?? null
+  if (t.kind === 'skill') return skills.skills.value.find((s) => s.id === t.id)?.text ?? null
+  const at = artifactEditCard(t)
+  if (!at) return null
+  if (t.kind === 'todo') {
+    return todosOf(cardDataApi.state, at.module, at.card).find((x) => x.id === t.id)?.text ?? null
+  }
+  if (t.kind === 'ledger') {
+    return ledgerEntriesOf(cardDataApi.state, at.module, at.card).find((r) => r.id === t.id)?.note ?? null
+  }
+  return null
+}
+function artifactEditSave(t: ArtifactTarget, text: string): string | null {
+  if (t.kind === 'memory') return memory.edit(t.id, text).join('；') || null
+  if (t.kind === 'knowledge') return knowledge.editText(t.id, text).join('；') || null
+  if (t.kind === 'skill') return skills.editText(t.id, text).join('；') || null
+  const at = artifactEditCard(t)
+  if (!at) return '这张卡已经不在版面上'
+  if (t.kind === 'todo') return cardDataApi.editTodo(t.id, text, at.module, at.card) ?? null
+  if (t.kind === 'ledger') return cardDataApi.editLedgerNote(t.id, text, at.module, at.card) ?? null
+  return '这类产物不支持直接改'
+}
+provide('artifactEdit', {
+  canEdit: (t: ArtifactTarget) => artifactEditValue(t) !== null,
+  value: (t: ArtifactTarget) => artifactEditValue(t),
+  save: (t: ArtifactTarget, text: string) => artifactEditSave(t, text),
 })
 
 /**

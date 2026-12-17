@@ -1015,6 +1015,52 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 
+  it('F-26 任务页直接改这一条：todo 文案改成功并落盘；空文案拒收且不写盘', async () => {
+    const errs: string[] = []
+    const page = await open({ replies: ['@@act {"type":"todo.add","text":"买牛奶"}', '好。'] }, errs)
+    await expand(page)
+    await ask(page, '加一条待办：买牛奶')
+    await page.waitForSelector('[data-ai-acts]', { timeout: 15000 })
+    await click(page, '[data-ai-act-run]')
+    await page.waitForSelector('[data-ai-acts-note]', { timeout: 10000 })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
+
+    // 打开编辑器：草稿是当前正文
+    await click(page, '[data-artifact-edit]')
+    expect(
+      await page.$eval('[data-artifact-edit-input]', (el) => (el as HTMLTextAreaElement).value),
+      '草稿预填当前待办正文',
+    ).toBe('买牛奶')
+
+    // 空文案：拒收理由可见，盘上不动
+    await page.$eval('[data-artifact-edit-input]', (el) => {
+      const t = el as HTMLTextAreaElement
+      t.value = '   '
+      t.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click(page, '[data-artifact-edit-save]')
+    expect(await text(page, '[data-artifact-edit-error]')).toContain('不能为空')
+
+    // 改成「买酸奶」：保存后编辑器收起、盘上待办确实变了
+    await page.$eval('[data-artifact-edit-input]', (el) => {
+      const t = el as HTMLTextAreaElement
+      t.value = '买酸奶'
+      t.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click(page, '[data-artifact-edit-save]')
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.carddata.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { todos?: { text?: string }[] }
+        return doc.todos?.some((t) => t.text === '买酸奶') === true
+      },
+      { timeout: 15000 },
+    )
+    expect(await exists(page, '[data-artifact-edit-input]'), '保存后编辑器收起').toBe(false)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
   it('F-21 产物修订：同一便签追加两次 → 第二次连上一条 id，任务页显示同目标第 2 次', async () => {
     const errs: string[] = []
     const page = await open(

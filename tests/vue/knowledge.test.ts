@@ -3,6 +3,7 @@ import {
   addDocs,
   docChoices,
   docExcerpt,
+  editDocText,
   excerptWithDocs,
   KNOWLEDGE_CHARS_MAX,
   KNOWLEDGE_EXCERPT_MAX,
@@ -276,5 +277,27 @@ describe('资料：盘上的正文也不可信（大小与字数）', () => {
     const out = parseKnowledge(raw)
     expect(out[0].chars).toBe(2)
     expect(out[1].chars).toBe(0)
+  })
+})
+
+describe('F-26：改一份已有资料的正文', () => {
+  it('只改正文：名字 / id / 导入时间保留；CRLF 归一、chars 重算', () => {
+    const list = [doc({ id: 'k1', name: '规格.md', text: '旧', chars: 1, addedAt: 7 })]
+    const r = editDocText(list, 'k1', '一\r\n二')
+    expect(r.rejected).toEqual([])
+    expect(r.docs[0]).toMatchObject({ id: 'k1', name: '规格.md', text: '一\n二', chars: 3, addedAt: 7, truncated: false })
+    expect(list[0]!.text, '原数组不被改').toBe('旧')
+  })
+
+  it('空 / 二进制 / id 不存在 → 拒收且不改；超长截断并标 truncated', () => {
+    const list = [doc()]
+    expect(editDocText(list, 'k1', '   ').rejected[0]).toContain('空的')
+    expect(editDocText(list, 'k1', 'a\u0000b').rejected[0]).toContain('二进制')
+    expect(editDocText(list, 'k1', '\uFFFD'.repeat(20)).rejected[0]).toContain('不是 UTF-8')
+    expect(editDocText(list, 'gone', 'x').rejected[0]).toContain('已经不在了')
+    const long = editDocText(list, 'k1', 'x'.repeat(KNOWLEDGE_CHARS_MAX + 10))
+    expect(long.rejected).toEqual([])
+    expect(long.docs[0]!.text).toHaveLength(KNOWLEDGE_CHARS_MAX)
+    expect(long.docs[0]!.truncated).toBe(true)
   })
 })
