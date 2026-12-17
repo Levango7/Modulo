@@ -307,7 +307,7 @@ async function resume(t: Task): Promise<void> {
                 v-if="artifactRev(a, t.artifacts)"
                 class="tp-artifact-rev"
                 data-artifact-rev
-                title="沿修订链回溯计数；旧档没有链，可能从更早的条目重新起算"
+                title="按当前任务保留的产物计数（同一目标第 N 条）；被上限挤出的旧条目不追认"
                 >{{ artifactRev(a, t.artifacts) }}</span
               >
               <button
