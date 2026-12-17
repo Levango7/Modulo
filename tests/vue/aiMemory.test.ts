@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   addMemory,
+  editMemory,
   MEMORY_MAX,
   MEMORY_TEXT_MAX,
   memoryBlock,
@@ -205,5 +206,30 @@ describe('M1 记忆 provenance（来源 / 时间 / 冲突 v1）', () => {
     const doc = JSON.parse(storage.get('modulo.memory.v1') ?? '{}')
     expect(doc.entries[0]).toMatchObject({ text: '我偏好先看结论', source: 'agent' })
     expect(createMemory(storage).entries.value[0]!.source).toBe('agent')
+  })
+})
+
+describe('F-26：改一条已有记忆', () => {
+  it('改正文：id / at / source 原样保留；落盘与 ref 同步', () => {
+    const storage = memoryStorage()
+    storage.set(
+      'modulo.memory.v1',
+      serializeMemoryDoc([entry({ id: 'm1', text: '旧', at: 5, source: 'agent' })]),
+    )
+    const mem = createMemory(storage)
+    expect(mem.edit('m1', '  新结论  ')).toEqual([])
+    expect(mem.entries.value[0]).toEqual({ id: 'm1', text: '新结论', at: 5, source: 'agent' })
+    expect(createMemory(storage).entries.value[0]!.text).toBe('新结论')
+  })
+
+  it('空 / 超长 / 与别的条目重复 / id 不存在 → 拒收且不改任何东西', () => {
+    const list = [entry({ id: 'm1', text: 'A' }), entry({ id: 'm2', text: 'B' })]
+    expect(editMemory(list, 'm1', '   ').rejected).toContain('要记的事是空的')
+    expect(editMemory(list, 'm1', 'x'.repeat(MEMORY_TEXT_MAX + 1)).rejected.length).toBe(1)
+    expect(editMemory(list, 'm1', 'B').rejected).toContain('这条已经记过了')
+    expect(editMemory(list, 'gone', 'C').rejected[0]).toContain('已经不在了')
+    // 改成自己原文（去空白后同值）不算重复
+    expect(editMemory(list, 'm1', ' A ').rejected).toEqual([])
+    expect(list.map((e) => e.text)).toEqual(['A', 'B'])
   })
 })

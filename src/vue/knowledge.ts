@@ -321,6 +321,31 @@ export function removeDoc(docs: readonly KnowledgeDoc[], id: string): KnowledgeD
 }
 
 /**
+ * F-26：用户改一份已有资料的正文（任务页「改这一条」走这里）。
+ *
+ * 闸门与 `addDocs` 同一套：CRLF 归一、空 / 二进制 / 非 UTF-8 拒收；超长按码点截断并
+ * 标 `truncated`（与新增时的口径一致）。名字、id、导入时间原样保留 —— 只改正文。
+ */
+export function editDocText(
+  docs: readonly KnowledgeDoc[],
+  id: string,
+  text: string,
+): { docs: KnowledgeDoc[]; rejected: string[] } {
+  const out = docs.slice()
+  const idx = out.findIndex((d) => d.id === id)
+  if (idx < 0) return { docs: out, rejected: ['这份资料已经不在了（可能刚被删）'] }
+  const body = text.replace(/\r\n/g, '\n')
+  if (!body.trim()) return { docs: out, rejected: ['正文是空的，没有可保存的内容'] }
+  if (body.includes('\u0000')) return { docs: out, rejected: ['不像文本（读到了二进制内容）'] }
+  if (replacementRatio(body) > KNOWLEDGE_FFMD_RATIO_MAX) {
+    return { docs: out, rejected: ['不是 UTF-8 文本（可能是 GBK 等编码）'] }
+  }
+  const { text: cut, truncated } = cutPoints(body, KNOWLEDGE_CHARS_MAX)
+  out[idx] = { ...out[idx]!, text: cut, chars: countPoints(cut), truncated }
+  return { docs: out, rejected: [] }
+}
+
+/**
  * 一份资料**进对话**时的摘录：前 1200 字；被截了就在末尾说明还剩多少 ——
  * 模型据此知道"这不是全部"，用户也看得见自己引用进去的是哪一段。
  */

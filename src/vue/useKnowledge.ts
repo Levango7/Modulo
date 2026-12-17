@@ -9,6 +9,7 @@ import { ref, type Ref } from 'vue'
 import type { StorageAdapter } from './store'
 import {
   addDocs,
+  editDocText,
   KNOWLEDGE_DOC_KEY,
   parseKnowledge,
   removeDoc,
@@ -21,6 +22,8 @@ export interface KnowledgeApi {
   docs: Ref<KnowledgeDoc[]>
   /** 入库并落盘；**拒收理由逐条回给调用方**（界面负责说出来） */
   add(picked: readonly PickedDoc[]): string[]
+  /** F-26：改正文；拒收理由逐条回给调用方，空数组 = 改好了 */
+  editText(id: string, text: string): string[]
   remove(id: string): void
   clearAll(): void
 }
@@ -37,6 +40,14 @@ export function createKnowledge(storage: StorageAdapter): KnowledgeApi {
       docs.value = r.docs
       // 有实际入库才落盘（一次全是拒收的导入不必空写一遍）
       if (docs.value.length !== before) save()
+      return r.rejected
+    },
+    editText(id, text) {
+      const r = editDocText(docs.value, id, text)
+      if (!r.rejected.length) {
+        docs.value = r.docs
+        save()
+      }
       return r.rejected
     },
     remove(id) {

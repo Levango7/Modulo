@@ -181,3 +181,17 @@ describe('useKnowledge：ref 响应式共享', () => {
     stop()
   })
 })
+
+describe('F-26：useKnowledge.editText 落盘', () => {
+  it('改正文即落盘；拒收理由回传且不写盘', () => {
+    const { api, disk, set } = makeKnowledge(serializeKnowledge([seedDoc()]))
+    expect(api.editText('k-seed', '新正文')).toEqual([])
+    expect(set).toHaveBeenCalledTimes(1)
+    expect(disk()[0]).toMatchObject({ id: 'k-seed', name: '种下的', text: '新正文', chars: 3 })
+
+    set.mockClear()
+    expect(api.editText('k-seed', '   ').length).toBe(1)
+    expect(set).not.toHaveBeenCalled()
+    expect(disk()[0]!.text).toBe('新正文')
+  })
+})

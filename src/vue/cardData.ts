@@ -156,6 +156,21 @@ export function createCardData(storage = browserStorage()) {
       return id
     },
     /**
+     * F-26：改一条已有待办的正文（任务页「改这一条」走这里）。
+     * 返回 `undefined` = 改好了；字符串 = 人话拒收理由。`done` / `doneAt` 原样保留。
+     */
+    editTodo(id: string, text: string, moduleId?: string, instanceId?: string): string | undefined {
+      const t = text.trim()
+      if (!t) return '待办内容不能为空'
+      const list = todosOf(state, moduleId, instanceId)
+      const idx = list.findIndex((x) => x.id === id)
+      if (idx < 0) return '这条待办已经不在了（可能刚被删）'
+      const next = list.slice()
+      next[idx] = { ...next[idx]!, text: t.slice(0, 2000) }
+      writeTodos(state, moduleId, instanceId, next)
+      return undefined
+    },
+    /**
      * 勾/取消勾。**改的是"读出来的那一份"**，改完整条写回 ——
      * 待办条目可能是第二实例自己那份数组里的对象，改完必须写回才会触发写盘。
      */
@@ -255,6 +270,20 @@ export function createCardData(storage = browserStorage()) {
         },
       ])
       return id
+    },
+    /**
+     * F-26：改一笔已有记账的备注（任务页「改这一条」只改文本字段）。
+     * 金额 / 日期 / 分类不动（它们不是文本编辑能安全改的）；备注 trim 后截到 40 字，
+     * 与写入同一条口径。返回 `undefined` = 改好了；字符串 = 人话拒收理由。
+     */
+    editLedgerNote(id: string, note: string, moduleId?: string, instanceId?: string): string | undefined {
+      const rows = ledgerEntriesOf(state, moduleId, instanceId)
+      const idx = rows.findIndex((r) => r.id === id)
+      if (idx < 0) return '这笔账已经不在了（可能刚被删）'
+      const next = rows.slice()
+      next[idx] = { ...next[idx]!, note: note.trim().slice(0, 40) }
+      writeLedgerEntries(state, moduleId, instanceId, next)
+      return undefined
     },
     /** 删一条：改的是"读出来的那一份"，改完整条写回（与 `removeTodo` 同一条理由） */
     removeLedger(id: string, moduleId?: string, instanceId?: string) {

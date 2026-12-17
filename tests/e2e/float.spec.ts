@@ -268,4 +268,106 @@ describe.skipIf(skip)('脱离浮窗：前端整链（Tauri 桩）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
     await page.close()
   })
+
+  it('F-25：浮窗收到定位事件后滚到那一行并闪一下', async () => {
+    const page = await browser.newPage()
+    await page.setViewport({ width: 520, height: 420, deviceScaleFactor: 1 })
+    await page.evaluateOnNewDocument((src: string) => {
+      new Function(src)()
+      localStorage.setItem(
+        'modulo.__stubdoc.modulo.carddata.v1',
+        JSON.stringify({ todos: [{ id: 't1', text: '交周报', done: false }], sticky: '' }),
+      )
+    }, STUB_SOURCE)
+    await page.goto(`${url}/float.html?card=todo`, { waitUntil: 'networkidle2', timeout: 30000 })
+    await page.waitForSelector('[data-todo-id="t1"]', { timeout: 10000 })
+    // 主窗那条链在这里用 Tauri 事件入口原样补上：载荷形状与 `emitFloatLocate` 一致
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (cmd: string, args: unknown) => Promise<unknown> }
+      }
+      return w.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+        event: 'modulo:float-locate',
+        payload: { cardId: 'todo', kind: 'todo', id: 't1' },
+      })
+    })
+    await page.waitForFunction(
+      () => Boolean(document.querySelector('[data-todo-id="t1"].artifact-flash')),
+      { timeout: 5000 },
+    )
+    await page.close()
+  })
+
+  it('F-25：任务页对浮窗里的卡点「定位」—— 提到最前并广播行级定位', async () => {
+    const page = await browser.newPage()
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 })
+    const taskDoc = JSON.stringify({
+      schemaVersion: 1,
+      tasks: [
+        {
+          id: 't1',
+          goal: '加一条待办',
+          createdAt: 1,
+          updatedAt: 1,
+          status: 'done',
+          conversationId: null,
+          runs: [],
+          artifacts: [
+            {
+              id: 'a1',
+              kind: 'todo.add',
+              label: '待办：交周报',
+              at: 1,
+              target: { kind: 'todo', id: 'row-1', card: 'todo' },
+            },
+          ],
+        },
+      ],
+    })
+    await page.evaluateOnNewDocument(
+      (src: string, tasks: string) => {
+        new Function(src)()
+        localStorage.setItem('modulo.template.v1', 'general')
+        localStorage.setItem('modulo.__stubdoc.modulo.tasks.v1', tasks)
+      },
+      STUB_SOURCE,
+      taskDoc,
+    )
+    await gotoWorkbench(page, url)
+    await wait(900)
+    // 把待办卡脱离成浮窗
+    await page.evaluate(() => document.querySelector<HTMLElement>('[data-card="todo"] .detach')!.click())
+    await wait(500)
+    expect(
+      await page.evaluate(() => Boolean(document.querySelector('.grid [data-card="todo"]'))),
+      '待办卡已离开主区',
+    ).toBe(false)
+
+    // 任务页 → 定位
+    await page.evaluate(() => (document.querySelector('[data-page="tasks"]') as HTMLElement).click())
+    await page.waitForSelector('[data-task-page]', { timeout: 15000 })
+    await page.waitForSelector('[data-artifact-open]', { timeout: 15000 })
+    await page.evaluate(() => (document.querySelector('[data-artifact-open]') as HTMLElement).click())
+    await wait(400)
+
+    const calls = await page.evaluate(
+      () =>
+        (window as unknown as { __STUB_CALLS__: { cmd: string; args: Record<string, unknown> }[] })
+          .__STUB_CALLS__ ?? [],
+    )
+    expect(calls.some((c) => c.cmd === 'focus_float' && c.args?.cardId === 'todo'), '浮窗被提到最前').toBe(true)
+    const emits = await page.evaluate(
+      () =>
+        (window as unknown as { __STUB_EMITS__: { event: string; payload: unknown }[] }).__STUB_EMITS__ ?? [],
+    )
+    expect(
+      emits.some(
+        (e) =>
+          e.event === 'modulo:float-locate' &&
+          JSON.stringify(e.payload) === JSON.stringify({ cardId: 'todo', kind: 'todo', id: 'row-1' }),
+      ),
+      '广播了行级定位（卡 id / kind / 行 id 都对）',
+    ).toBe(true)
+    await page.close()
+  })
 })

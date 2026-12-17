@@ -10,6 +10,7 @@ import { ref, type Ref } from 'vue'
 import type { StorageAdapter } from './store'
 import {
   addSkills,
+  editSkillText,
   SKILL_DOC_KEY,
   parseSkills,
   removeSkill,
@@ -22,6 +23,8 @@ export interface SkillsApi {
   skills: Ref<Skill[]>
   /** 存入并落盘；**拒收理由逐条回给调用方**（界面负责说出来） */
   add(picked: readonly PickedSkill[]): string[]
+  /** F-26：改正文；拒收理由逐条回给调用方，空数组 = 改好了 */
+  editText(id: string, text: string): string[]
   remove(id: string): void
   clearAll(): void
 }
@@ -38,6 +41,14 @@ export function createSkills(storage: StorageAdapter): SkillsApi {
       skills.value = r.skills
       // 有实际入库才落盘（一次全是拒收的导入不必空写一遍）
       if (skills.value.length !== before) save()
+      return r.rejected
+    },
+    editText(id, text) {
+      const r = editSkillText(skills.value, id, text)
+      if (!r.rejected.length) {
+        skills.value = r.skills
+        save()
+      }
       return r.rejected
     },
     remove(id) {

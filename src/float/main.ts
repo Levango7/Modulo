@@ -10,8 +10,10 @@ import { createApp, h, ref } from 'vue'
 import '../tokens/tokens.css'
 import { createCardData } from '../vue/cardData'
 import { createStorage } from '../vue/fileStorage'
+import { flashElement } from '../vue/flashElement'
 import FloatShell from './FloatShell.vue'
-import { fetchFloats, onDocWritten, unfloatCard } from './api'
+import { fetchFloats, onDocWritten, onFloatLocate, unfloatCard } from './api'
+import { floatLocateAttr } from './locate'
 
 void bootstrap()
 
@@ -42,6 +44,27 @@ async function bootstrap() {
   app.provide('storage', storage)
   app.provide('cardData', cardData)
   app.mount('#app')
+  /**
+   * F-25：主窗在任务页点「定位」时，浮窗滚到那一行并闪一下。
+   * 事件可能早于卡片首帧到达，最多重试 ~2s（40 × 50ms）；形状坏 / 别的卡直接忽略。
+   */
+  onFloatLocate((payload) => {
+    const attr = floatLocateAttr(payload)
+    if (!attr) return
+    const p = payload as { cardId: string; id: string }
+    if (p.cardId !== cardId) return
+    let tries = 0
+    const tick = (): void => {
+      const el = document.querySelector(`[${attr}="${CSS.escape(p.id)}"]`)
+      if (el) {
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+        flashElement(el)
+        return
+      }
+      if (++tries < 40) window.setTimeout(tick, 50)
+    }
+    tick()
+  })
   // 浮窗自己也核一次登记（防手拼 URL 开野窗）。**只在非空清单上判"不在其中"** ——
   // 命令失败会返回空数组，不能把"拿不到清单"当成"我是野窗"而自关。
   void fetchFloats().then((list) => {

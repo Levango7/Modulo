@@ -35,6 +35,9 @@
   }
   const unregisterCallback = (id) => callbacks.delete(id)
   const emit = (event, payload) => {
+    // F-25：记一份广播视图，E2E 要断言「主窗真的发出了定位事件」
+    window.__STUB_EMITS__ = window.__STUB_EMITS__ || []
+    window.__STUB_EMITS__.push({ event, payload })
     for (const id of eventListeners.get(event) ?? []) {
       const entry = callbacks.get(id)
       if (!entry) continue

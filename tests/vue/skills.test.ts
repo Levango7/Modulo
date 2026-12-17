@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   addSkills,
+  editSkillText,
   excerptWithSkills,
   newSkillId,
   parseSkills,
@@ -327,5 +328,24 @@ describe('权限行：技能是第三档，两参调用逐字不变（PR-F3）',
     expect(permNote(1, 1, 1)).toBe(
       `本次可读 1 张卡 + 1 份资料 + 1 份技能的内容（卡片各 ≤400 字、资料各 ≤${KNOWLEDGE_EXCERPT_MAX} 字、技能各 ≤${SKILL_TEXT_MAX} 字）`,
     )
+  })
+})
+
+describe('F-26：改一条已有技能的正文', () => {
+  it('只改正文：名字 / id / 创建时间保留；CRLF 归一、chars 重算', () => {
+    const list = [skill({ id: 's1', name: '周报助手', text: '旧', chars: 1, addedAt: 9 })]
+    const r = editSkillText(list, 's1', '一\r\n二')
+    expect(r.rejected).toEqual([])
+    expect(r.skills[0]).toMatchObject({ id: 's1', name: '周报助手', text: '一\n二', chars: 3, addedAt: 9 })
+    expect(list[0]!.text, '原数组不被改').toBe('旧')
+  })
+
+  it('空 / 二进制 / 超长 / id 不存在 → 拒收且不改', () => {
+    const list = [skill()]
+    expect(editSkillText(list, 's1', '   ').rejected[0]).toContain('空的')
+    expect(editSkillText(list, 's1', 'a\u0000b').rejected[0]).toContain('二进制')
+    expect(editSkillText(list, 's1', 'x'.repeat(SKILL_TEXT_MAX + 1)).rejected[0]).toContain('太长')
+    expect(editSkillText(list, 'gone', 'x').rejected[0]).toContain('已经不在了')
+    expect(list[0]!.text).toBe('把下面的要点写成三句话')
   })
 })
