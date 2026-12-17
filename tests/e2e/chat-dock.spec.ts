@@ -672,6 +672,42 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     const resultHint = await text(page, `[data-task-run="${taskId}:0"] [data-tool-result-hint]`)
     expect(resultHint).toContain('结果：')
     expect(resultHint).toContain('当前任务')
+
+    // F-23 v2 反例（同一条用例内，不另开 it）：往账本塞一条**无来源**却带 resultHint 的轨迹，
+    // 清洗层必须丢掉摘要 —— 执行链只画工具那一行，不画「结果：」。
+    await page.evaluate((id) => {
+      const key = 'modulo.__stubdoc.modulo.tasks.v1'
+      const doc = JSON.parse(localStorage.getItem(key) ?? '{}') as {
+        tasks: { id: string; runs: { tools?: unknown[] }[] }[]
+      }
+      const one = doc.tasks.find((t) => t.id === id)
+      if (!one) throw new Error('找不到刚落盘的任务')
+      one.runs[0]!.tools!.push({
+        name: 'mystery_tool',
+        argsHint: '',
+        ok: true,
+        ms: 1,
+        resultHint: '来历不明的结果',
+      })
+      localStorage.setItem(key, JSON.stringify(doc))
+    }, taskId)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await gotoTasks(page)
+    await click(page, `[data-task-runs-toggle="${taskId}"]`)
+    await page.waitForFunction(
+      (id) =>
+        document.querySelector(`[data-task-run="${id}:0"]`)?.getAttribute('data-run-status') === 'done',
+      { timeout: 15000 },
+      taskId,
+    )
+    await click(page, `[data-run-trace="${taskId}:0"] summary`)
+    const withNoSource = await text(page, `[data-task-run="${taskId}:0"] [data-run-tools]`)
+    expect(withNoSource).toContain('mystery_tool')
+    expect(withNoSource).not.toContain('来历不明的结果')
+    expect(
+      await page.$$eval(`[data-task-run="${taskId}:0"] [data-tool-result-hint]`, (els) => els.length),
+      '只有内置那条有结果行',
+    ).toBe(1)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 

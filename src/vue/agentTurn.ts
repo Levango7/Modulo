@@ -478,10 +478,10 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
           decision: askDecision,
           ...(r.ok || !r.error ? {} : { error: redactTraceError(r.error) }),
           /**
-           * F-23：结果摘要只给**本机内置**工具（含成功只读）；MCP 结果一律不落账。
-           * 记之前先过与失败原因同一套值级脱敏，落盘清洗层还会再截一次。
+           * F-23 v2：结果摘要给**内置与 MCP 外部**来源的成功工具（含只读）。
+           * 无来源的结果不落账；记之前先过与失败原因同一套值级脱敏，落盘清洗层还会再截一次。
            */
-          ...(r.ok && r.source === 'builtin' && r.result
+          ...(r.ok && (r.source === 'builtin' || r.source === 'mcp') && r.result
             ? { resultHint: redactTraceError(r.result) }
             : {}),
         }

@@ -47,6 +47,7 @@ import {
   type TaskArtifact,
 } from '../../src/vue/tasks'
 import type { PlanStep } from '../../src/vue/plan'
+import { redactTraceError } from '../../src/vue/aiChat'
 
 /**
  * 任务账本纯层（C3，2026-11-30）。
@@ -1392,15 +1393,30 @@ describe('C4.1：轨迹富字段（向后兼容旧档）', () => {
     expect(back).not.toHaveProperty('result')
   })
 
-  it('F-23：MCP / 无来源 / 坏类型的结果摘要一律丢掉（隐私边界在清洗层）', () => {
-    const next = appendToolTrace(
+  it('F-23 v2：MCP 结果摘要保留；无来源 / 坏类型 / 清洗后为空仍丢（清洗层隐私边界）', () => {
+    // v2：MCP 外部来源的单行摘要入账（仍不是正文；来源必须是已知且合法的 builtin | mcp）
+    const mcp = appendToolTrace(
       [withConv()],
       'c1',
-      { name: 'remote_x', argsHint: '', ok: true, ms: 1, source: 'mcp', resultHint: '外部秘密' },
+      {
+        name: 'remote_x',
+        argsHint: '',
+        ok: true,
+        ms: 1,
+        source: 'mcp',
+        resultHint: `外部结果：已同步3条\n下一行不该出现`,
+        result: '完整正文不该落账',
+      } as unknown as Parameters<typeof appendToolTrace>[2],
       2,
     )
-    const back = parseTasksDoc(serializeTasks(next))[0]!.runs[0]!.tools![0]!
-    expect(back.resultHint).toBeUndefined()
+    const back = parseTasksDoc(serializeTasks(mcp))[0]!.runs[0]!.tools![0]!
+    expect(back.source).toBe('mcp')
+    expect(back.resultHint).toBeDefined()
+    expect(back.resultHint).toBe('外部结果：已同步3条 下一行不该出现')
+    expect(Array.from(back.resultHint ?? '').length).toBeGreaterThan(0)
+    expect(Array.from(back.resultHint ?? '').length).toBeLessThanOrEqual(TOOL_TRACE_RESULT_MAX)
+    expect(back.resultHint).not.toContain('\n')
+    expect(back).not.toHaveProperty('result')
 
     const noSource = appendToolTrace(
       [withConv()],
@@ -1428,6 +1444,26 @@ describe('C4.1：轨迹富字段（向后兼容旧档）', () => {
       5,
     )
     expect(parseTasksDoc(serializeTasks(invisible))[0]!.runs[0]!.tools![0]!.resultHint).toBeUndefined()
+  })
+
+  it('F-23 v2：MCP 结果摘要同样过值级脱敏，凭据不落账', () => {
+    // 与 aiChat.ts 的失败原因同一套规则：MCP 外部正文里回显的 key / token 必须先打码
+    const raw = '外部返回 api_key=sk-live-abc12345&token=topsecret12345'
+    const redacted = redactTraceError(raw)
+    expect(redacted).toContain('（已隐藏）')
+    expect(redacted).not.toContain('sk-live-abc12345')
+    expect(redacted).not.toContain('topsecret12345')
+
+    const next = appendToolTrace(
+      [withConv()],
+      'c1',
+      { name: 'remote_x', argsHint: '', ok: true, ms: 1, source: 'mcp', resultHint: redacted },
+      2,
+    )
+    const back = parseTasksDoc(serializeTasks(next))[0]!.runs[0]!.tools![0]!
+    expect(back.resultHint).toBe(redacted)
+    expect(back.resultHint).not.toContain('sk-live-abc12345')
+    expect(back.resultHint).not.toContain('topsecret12345')
   })
 })
 
