@@ -688,22 +688,22 @@ export function appendTaskArtifact(
 }
 
 /**
- * F-21：同一目标的第几次写入（沿 `revises` 回溯数链长）。
+ * F-21.1：同一目标的第几条产物（**按当前任务保留窗口里的同目标条数数**）。
  *
- * 不用 run 序号，也不用「在列表里排第几」—— 封顶会把旧条目挤出窗口，
- * 那两个数都会跟着改口。链断在哪就数到哪（坏档攻击面在清洗那道已挡住）。
+ * 为什么不再沿 `revises` 回溯：F-21 之前的旧产物没有链，升级后第一条新写入
+ * 只会连到最近一条旧条目 —— 沿链数会把「第 3 次」报成「第 2 次」。`revises`
+ * 仍是同一产物血缘的身份（清洗 / 数据），但**计数**不能依赖它是否齐全。
+ * 口径与封顶一致：窗口外的旧条目不追认，数到窗口起点为止；不是 run 序号。
  */
 export function artifactVersion(list: readonly TaskArtifact[], id: string): number {
-  const byId = new Map(list.map((a) => [a.id, a]))
-  let cur = byId.get(id)
-  let n = 1
-  const seen = new Set<string>([id])
-  while (cur?.revises && !seen.has(cur.revises)) {
-    seen.add(cur.revises)
-    const prev = byId.get(cur.revises)
-    if (!prev) break
-    n += 1
-    cur = prev
+  const idx = list.findIndex((a) => a.id === id)
+  if (idx < 0) return 1
+  const target = list[idx]!.target
+  if (!target) return 1
+  let n = 0
+  for (let i = 0; i <= idx; i++) {
+    const t = list[i]!.target
+    if (t && t.kind === target.kind && t.id === target.id) n += 1
   }
   return n
 }

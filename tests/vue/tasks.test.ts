@@ -1255,8 +1255,29 @@ describe('C7：任务产物账本（artifacts）', () => {
     ])
   })
 
-  it('F-21：artifactVersion 遇到环停手（不无限回溯）', () => {
-    const list = [
+  it('F-21.1：计数按保留窗口内的同目标条数，不依赖 revises（旧档无链也数得对）', () => {
+    const old = [
+      // 无目标条目：不参与同目标计数
+      { id: 'a0', kind: 'sticky.append', label: '无目标', at: 0 },
+      { id: 'a1', kind: 'sticky.append', label: '一', at: 1, target: { kind: 'card', id: 'sticky' } },
+      { id: 'a2', kind: 'sticky.append', label: '二', at: 2, target: { kind: 'card', id: 'sticky' } },
+      {
+        id: 'a3',
+        kind: 'sticky.append',
+        label: '三',
+        at: 3,
+        target: { kind: 'card', id: 'sticky' },
+        // F-21 全量上线前写的旧产物没有链；升级后第一条新写入只连得到 a2
+        revises: 'a2',
+      },
+    ] as TaskArtifact[]
+    expect(artifactVersion(old, 'a1')).toBe(1)
+    // 关键回归：旧档没有 revises 也照保留窗口数，不能把第 3 条报成第 2 次
+    expect(artifactVersion(old, 'a3')).toBe(3)
+    expect(artifactVersion(old, 'gone')).toBe(1)
+
+    // 脏环也不回溯：只按位置数
+    const cyc = [
       {
         id: 'a1',
         kind: 'x',
@@ -1274,11 +1295,11 @@ describe('C7：任务产物账本（artifacts）', () => {
         revises: 'a1',
       },
     ] as TaskArtifact[]
-    expect(artifactVersion(list, 'a1')).toBe(2)
-    // 链指向不存在的条目（清洗前的脏输入）：数到断点为止，不把缺失当一环
-    expect(
-      artifactVersion([{ id: 'a1', kind: 'x', label: 'x', at: 1, revises: 'gone' }] as TaskArtifact[], 'a1'),
-    ).toBe(1)
+    expect(artifactVersion(cyc, 'a1')).toBe(1)
+    expect(artifactVersion(cyc, 'a2')).toBe(2)
+
+    // 目标本身缺失：无从比较，按 1
+    expect(artifactVersion([{ id: 'a1', kind: 'x', label: 'x', at: 1 }] as TaskArtifact[], 'a1')).toBe(1)
   })
 })
 
