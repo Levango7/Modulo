@@ -572,4 +572,78 @@ describe.skipIf(skip)('对话坞消费 MCP 工具（J1 执行半）', () => {
     expect(toolNamesOf(chats[0])).toEqual(LOCAL_TOOLS)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
+
+  /**
+   * F-23 v2：MCP 外部来源的成功结果也要进执行链 —— 账本里有单行摘要，
+   * 任务页展开执行链后能看见「结果：…」。仍然只摘要，完整正文不入账。
+   */
+  it('F-23 v2：MCP 成功结果的摘要入账，任务页执行链可见「结果：」（不是正文）', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        loop: [{ id: 'call-1', name: TOOL, args: { text: '你好' } }],
+        call: { [TOOL]: { text: 'MCP结果摘要：同步3条' } },
+        reply: '用完了。',
+      },
+      errs,
+    )
+    await expand(page)
+    await ask(page, '用一下回声工具')
+    await allowPendingTools(page, 1)
+    await page.waitForSelector('[data-tool-steps]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => document.querySelector('[data-tool-step]')?.getAttribute('data-tool-step') === 'ok',
+      { timeout: 15000 },
+    )
+
+    // 账本：MCP 这一步带着 resultHint（单行、160 码点内），而不是完整正文
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as {
+          tasks?: { runs?: { tools?: { name?: string; resultHint?: string }[] }[] }[]
+        }
+        return (doc.tasks ?? []).some((t) =>
+          (t.runs ?? []).some((r) =>
+            (r.tools ?? []).some((x) => x.name === 'echo_tool' && !!x.resultHint),
+          ),
+        )
+      },
+      { timeout: 15000 },
+    )
+    const hint = await page.evaluate(() => {
+      const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+      const doc = JSON.parse(raw) as {
+        tasks?: { runs?: { tools?: { name?: string; resultHint?: string }[] }[] }[]
+      }
+      for (const t of doc.tasks ?? []) {
+        for (const r of t.runs ?? []) {
+          for (const x of r.tools ?? []) if (x.name === 'echo_tool' && x.resultHint) return x.resultHint
+        }
+      }
+      return ''
+    })
+    expect(hint, 'MCP 结果摘要要入账').toContain('MCP结果摘要：同步3条')
+    expect(Array.from(hint).length).toBeLessThanOrEqual(160)
+    expect(hint).not.toContain('\n')
+
+    // 任务页：执行链展开后真的有「结果：…」这一行（渲染层通用，不挑来源）
+    await page.waitForSelector('[data-page="tasks"]', { timeout: 15000 })
+    await page.click('[data-page="tasks"]')
+    await page.waitForSelector('[data-task-page]', { timeout: 15000 })
+    const taskId = await page.$eval('[data-task]', (el) => el.getAttribute('data-task') ?? '')
+    expect(taskId).not.toBe('')
+    await page.click(`[data-task-runs-toggle="${taskId}"]`)
+    await page.waitForFunction(
+      (id) =>
+        document.querySelector(`[data-task-run="${id}:0"]`)?.getAttribute('data-run-status') === 'done',
+      { timeout: 15000 },
+      taskId,
+    )
+    await page.click(`[data-run-trace="${taskId}:0"] summary`)
+    const line = await text(page, `[data-task-run="${taskId}:0"] [data-tool-result-hint]`)
+    expect(line).toContain('结果：')
+    expect(line).toContain('MCP结果摘要：同步3条')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
 })

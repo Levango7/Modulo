@@ -37,7 +37,7 @@ const TOOL_TRACE_SCAN_MAX = 200
 /** 工具名 / 参数摘要的展示上限（摘要只用于审计，不存结果正文） */
 export const TOOL_TRACE_NAME_MAX = 64
 export const TOOL_TRACE_HINT_MAX = 80
-/** F-23：本机内置工具的结果摘要上限（比参数摘要略宽；仍不存正文） */
+/** F-23 v2：内置 / MCP 工具的结果摘要上限（比参数摘要略宽；仍不存正文） */
 export const TOOL_TRACE_RESULT_MAX = 160
 /** 目标（首条消息）截到多少字 —— 任务页一行放得下 */
 export const TASK_GOAL_MAX = 200
@@ -168,9 +168,9 @@ export interface ToolTrace {
   /** 失败原因摘要（成功时缺省；与 argsHint 同一截断口径） */
   error?: string
   /**
-   * F-23：结果摘要（**只在 `source === 'builtin'` 时才被接受**）。
-   * 隐私口径：只收本机内置工具的短摘要，MCP / 未知来源 / 无来源的结果一律不落账；
-   * 完整结果正文仍不入账。
+   * F-23 v2：结果摘要（**只在 `source === 'builtin' | 'mcp'` 时才被接受**）。
+   * 隐私口径：只收本机内置与 MCP 外部来源的单行短摘要，未知来源 / 无来源 / 坏类型
+   * 或脱敏后为空的结果一律不落账；完整结果正文仍不入账。
    */
   resultHint?: string
 }
@@ -447,10 +447,15 @@ function cleanToolTrace(v: unknown): ToolTrace | null {
   const source = oneOf(v.source, TRACE_SOURCES)
   if (source) trace.source = source
   /**
-   * F-23：结果摘要只认**本机内置**来源。没有 source 的旧档 / MCP / 未知来源
+   * F-23 v2：结果摘要只认 `builtin` 与 `mcp` 两种来源。没有 source 的旧档 / 未知来源
    * 即便盘上有这个键也丢掉 —— 隐私边界在清洗层再钉一遍，不靠调用方自觉。
+   * 坏类型、脱敏清洗后为空同样不留；完整正文永不入账。
    */
-  if (trace.source === 'builtin' && typeof v.resultHint === 'string' && v.resultHint.trim()) {
+  if (
+    (trace.source === 'builtin' || trace.source === 'mcp') &&
+    typeof v.resultHint === 'string' &&
+    v.resultHint.trim()
+  ) {
     const hint = clipTrace(artifactOneLine(v.resultHint), TOOL_TRACE_RESULT_MAX)
     if (hint) trace.resultHint = hint
   }

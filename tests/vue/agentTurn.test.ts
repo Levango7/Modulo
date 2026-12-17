@@ -270,7 +270,7 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(back.content).toContain('回声：你好')
   })
 
-  it('F-23：结果摘要只给本机内置来源；MCP 结果不落账', async () => {
+  it('F-23 v2：结果摘要给内置与 MCP 成功工具；无来源不落账', async () => {
     const builtin = make({
       supportsTools: true,
       withTasks: true,
@@ -305,7 +305,7 @@ describe('C11.3 agentTurn：运行循环', () => {
         id,
         name: 'remote_x',
         ok: true,
-        result: '外部秘密',
+        result: '外部摘要：已同步3条',
         error: null,
         truncated: false,
         source: 'mcp',
@@ -323,6 +323,35 @@ describe('C11.3 agentTurn：运行循环', () => {
     await vi.waitFor(() => {
       const trace = mcp.tasks!.tasks.value.flatMap((t) => t.runs.flatMap((r) => r.tools ?? []))
       const one = trace.find((x) => x.name === 'remote_x')
+      expect(one).toBeTruthy()
+      expect(one!.resultHint).toContain('外部摘要：已同步3条')
+    })
+
+    // 无来源：执行结果没带 source 就不记摘要（隐私边界不靠 entry 猜来源）
+    const noSource = make({
+      supportsTools: true,
+      withTasks: true,
+      runStep: (id) => ({
+        id,
+        name: 'context_read',
+        ok: true,
+        result: '来历不明的摘要',
+        error: null,
+        truncated: false,
+      }),
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '收到' }, { t: 'done', reason: 'stop' }],
+    })
+    await noSource.api.runTurn('无来源', [], [])
+    await vi.waitFor(() => expect(noSource.runStep).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => {
+      const trace = noSource.tasks!.tasks.value.flatMap((t) => t.runs.flatMap((r) => r.tools ?? []))
+      const one = trace.find((x) => x.name === 'context_read')
       expect(one).toBeTruthy()
       expect(one!.resultHint).toBeUndefined()
     })
