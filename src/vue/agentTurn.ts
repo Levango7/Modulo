@@ -484,6 +484,10 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
           ...(r.ok && (r.source === 'builtin' || r.source === 'mcp') && r.result
             ? { resultHint: redactTraceError(r.result) }
             : {}),
+          /** F-27：完整结果正文只给**本机内置**；MCP / 外部来源仍只有摘要。 */
+          ...(r.ok && r.source === 'builtin' && r.result
+            ? { resultBody: redactTraceError(r.result) }
+            : {}),
         }
         if (turnTaskId) tasks?.recordToolForTask(turnTaskId, trace)
         else if (convId) tasks?.recordTool(convId, trace)

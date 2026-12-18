@@ -36,6 +36,7 @@ import {
   TASK_ARTIFACTS_MAX,
   TASK_ARTIFACT_TOOL_MAX,
   TOOL_TRACE_RESULT_MAX,
+  TOOL_TRACE_BODY_MAX,
   TASK_RESUME_MAX,
   TASK_RUNS_MAX,
   TASK_RUN_TOOLS_MAX,
@@ -1444,6 +1445,64 @@ describe('C4.1：轨迹富字段（向后兼容旧档）', () => {
       5,
     )
     expect(parseTasksDoc(serializeTasks(invisible))[0]!.runs[0]!.tools![0]!.resultHint).toBeUndefined()
+  })
+
+  it('F-27：本机内置的结果正文入账（保留换行 / 去控制符 / 上限截断）；MCP 只留摘要', () => {
+    const builtin = appendToolTrace(
+      [withConv()],
+      'c1',
+      {
+        name: 'context_read',
+        argsHint: '',
+        ok: true,
+        ms: 2,
+        source: 'builtin',
+        resultBody: `第一行\r\n第二行\u202e${'x'.repeat(TOOL_TRACE_BODY_MAX + 10)}`,
+      } as unknown as Parameters<typeof appendToolTrace>[2],
+      2,
+    )
+    const back = parseTasksDoc(serializeTasks(builtin))[0]!.runs[0]!.tools![0]!
+    expect(back.resultBody).toContain('第一行\n第二行')
+    expect(back.resultBody).not.toContain('\r')
+    expect(back.resultBody).not.toContain('\u202e')
+    expect(Array.from(back.resultBody ?? '').length).toBe(TOOL_TRACE_BODY_MAX)
+    expect(back.resultTruncated).toBe(true)
+
+    // 短正文不标截断
+    const short = appendToolTrace(
+      [withConv()],
+      'c1',
+      { name: 'context_read', argsHint: '', ok: true, ms: 1, source: 'builtin', resultBody: '短正文' },
+      3,
+    )
+    const sb = parseTasksDoc(serializeTasks(short))[0]!.runs[0]!.tools![0]!
+    expect(sb.resultBody).toBe('短正文')
+    expect(sb.resultTruncated).toBeUndefined()
+
+    // MCP / 无来源：即便盘上有 resultBody 也丢掉（隐私边界）
+    const mcp = appendToolTrace(
+      [withConv()],
+      'c1',
+      { name: 'remote_x', argsHint: '', ok: true, ms: 1, source: 'mcp', resultBody: '外部正文' },
+      4,
+    )
+    expect(parseTasksDoc(serializeTasks(mcp))[0]!.runs[0]!.tools![0]!.resultBody).toBeUndefined()
+    const noSource = appendToolTrace(
+      [withConv()],
+      'c1',
+      { name: 'x', argsHint: '', ok: true, ms: 1, resultBody: '来历不明' },
+      5,
+    )
+    expect(parseTasksDoc(serializeTasks(noSource))[0]!.runs[0]!.tools![0]!.resultBody).toBeUndefined()
+
+    // 清洗后为空（只有 bidi / 零宽）不留空正文
+    const invisible = appendToolTrace(
+      [withConv()],
+      'c1',
+      { name: 'x', argsHint: '', ok: true, ms: 1, source: 'builtin', resultBody: '\u202e\u200b' },
+      6,
+    )
+    expect(parseTasksDoc(serializeTasks(invisible))[0]!.runs[0]!.tools![0]!.resultBody).toBeUndefined()
   })
 
   it('F-23 v2：MCP 结果摘要同样过值级脱敏，凭据不落账', () => {
