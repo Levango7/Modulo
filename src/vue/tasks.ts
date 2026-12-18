@@ -39,6 +39,8 @@ export const TOOL_TRACE_NAME_MAX = 64
 export const TOOL_TRACE_HINT_MAX = 80
 /** F-23 v2：内置 / MCP 工具的结果摘要上限（比参数摘要略宽；仍不存正文） */
 export const TOOL_TRACE_RESULT_MAX = 160
+/** F-27：本机内置工具的结果正文上限（MCP / 外部来源仍只存摘要） */
+export const TOOL_TRACE_BODY_MAX = 2000
 /** 目标（首条消息）截到多少字 —— 任务页一行放得下 */
 export const TASK_GOAL_MAX = 200
 /** C5：任务计划最多几步 / 每步标题上限（计划是给人看的，不写正文） */
@@ -170,9 +172,16 @@ export interface ToolTrace {
   /**
    * F-23 v2：结果摘要（**只在 `source === 'builtin' | 'mcp'` 时才被接受**）。
    * 隐私口径：只收本机内置与 MCP 外部来源的单行短摘要，未知来源 / 无来源 / 坏类型
-   * 或脱敏后为空的结果一律不落账；完整结果正文仍不入账。
+   * 或脱敏后为空的结果一律不落账。
    */
   resultHint?: string
+  /**
+   * F-27：**本机内置工具**的结果正文（≤2000 字；MCP / 外部来源仍只存摘要）。
+   * 保留换行；落盘前只做安全归一（CRLF→LF、去 NUL/控制符/bidi/零宽）。
+   */
+  resultBody?: string
+  /** F-27：结果正文被上限截断过（回看时必须说；没有正文时缺省） */
+  resultTruncated?: boolean
 }
 
 /**
@@ -449,7 +458,7 @@ function cleanToolTrace(v: unknown): ToolTrace | null {
   /**
    * F-23 v2：结果摘要只认 `builtin` 与 `mcp` 两种来源。没有 source 的旧档 / 未知来源
    * 即便盘上有这个键也丢掉 —— 隐私边界在清洗层再钉一遍，不靠调用方自觉。
-   * 坏类型、脱敏清洗后为空同样不留；完整正文永不入账。
+   * 坏类型、脱敏清洗后为空同样不留。
    */
   if (
     (trace.source === 'builtin' || trace.source === 'mcp') &&
@@ -458,6 +467,21 @@ function cleanToolTrace(v: unknown): ToolTrace | null {
   ) {
     const hint = clipTrace(artifactOneLine(v.resultHint), TOOL_TRACE_RESULT_MAX)
     if (hint) trace.resultHint = hint
+  }
+  /**
+   * F-27：结果正文**只给本机内置**；MCP / 外部来源即便盘上有 resultBody 也丢掉。
+   * 保留换行（正文不是摘要），只做安全归一 + 码点截断；截断过要标记。
+   */
+  if (trace.source === 'builtin' && typeof v.resultBody === 'string' && v.resultBody.trim()) {
+    const bodyText = traceBodyText(v.resultBody)
+    const body = clipTrace(bodyText, TOOL_TRACE_BODY_MAX)
+    if (body) {
+      trace.resultBody = body
+      // 重读已截断的正文时长度恰好等于上限：标记必须原样保留，不能重算成「没截断」
+      if (v.resultTruncated === true || Array.from(bodyText).length > TOOL_TRACE_BODY_MAX) {
+        trace.resultTruncated = true
+      }
+    }
   }
   const risk = oneOf(v.risk, TRACE_RISKS)
   if (risk) trace.risk = risk
@@ -520,6 +544,16 @@ function clipArtifact(s: string, max: number): string {
 /** 产物标签的一行归一：折空白 + 去控制 / bidi / 零宽；中文冒号两侧不收多余空白 */
 function artifactOneLine(s: string): string {
   return resumeOneLine(s.replace(/\s*：\s*/g, '：'))
+}
+
+/**
+ * F-27：工具结果正文的安全归一 —— CRLF 归一、去掉 NUL / 控制符 / bidi / 零宽，
+ * **保留换行**（正文不是一行标签）。不在这里截断；截断与标记由调用方按上限做。
+ */
+function traceBodyText(s: string): string {
+  return s
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069\u200B-\u200F\uFEFF]/g, '')
 }
 
 /** F-21：产物身份的形状（旧档 a1 / 新档 a7 都认；不符合的按坏值重发） */

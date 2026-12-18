@@ -464,6 +464,16 @@ async function resume(t: Task): Promise<void> {
                       >结果：{{ x.resultHint }}</span
                     >
                     <span v-if="x.error" class="terr">{{ x.error }}</span>
+                    <details
+                      v-if="x.resultBody"
+                      class="tp-tool-body"
+                      :data-tool-result-body="`${t.id}:${i}:${j}`"
+                    >
+                      <summary>
+                        完整结果{{ x.resultTruncated ? '（已截断到上限）' : '' }}
+                      </summary>
+                      <pre data-tool-result-body-text>{{ x.resultBody }}</pre>
+                    </details>
                   </li>
                 </ol>
               </details>
@@ -773,6 +783,27 @@ async function resume(t: Task): Promise<void> {
 }
 .terr {
   color: var(--c-red);
+}
+/* F-27：完整结果正文（本机内置工具）—— 折叠、限高、可滚动，不撑爆任务页 */
+.tp-tool-body {
+  flex: 1 1 100%;
+  font-size: 10.5px;
+  color: var(--text-2);
+}
+.tp-tool-body summary {
+  cursor: pointer;
+  color: var(--text-3);
+}
+.tp-tool-body pre {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  border-radius: 6px;
 }
 .tp-run-list li {
   border-left: 2px solid var(--line);

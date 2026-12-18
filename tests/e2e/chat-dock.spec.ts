@@ -672,6 +672,10 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     const resultHint = await text(page, `[data-task-run="${taskId}:0"] [data-tool-result-hint]`)
     expect(resultHint).toContain('结果：')
     expect(resultHint).toContain('当前任务')
+    // F-27：内置工具的结果正文可展开回看（不是只有摘要）
+    await page.click(`[data-tool-result-body] summary`)
+    const body = await text(page, `[data-task-run="${taskId}:0"] [data-tool-result-body-text]`)
+    expect(body).toContain('当前任务')
 
     // F-23 v2 反例（同一条用例内，不另开 it）：往账本塞一条**无来源**却带 resultHint 的轨迹，
     // 清洗层必须丢掉摘要 —— 执行链只画工具那一行，不画「结果：」。

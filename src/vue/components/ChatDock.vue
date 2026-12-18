@@ -538,6 +538,10 @@ function runActs(i: number): void {
           ...(ok && readOut && entry?.source === 'builtin'
             ? { resultHint: redactTraceError(readOut) }
             : {}),
+          /** F-27：@@act 读类产出的完整正文（本机内置；MCP 不经过这条路）。 */
+          ...(ok && readOut && entry?.source === 'builtin'
+            ? { resultBody: redactTraceError(readOut) }
+            : {}),
         }
         // 优先按本轮 task id 记：会话 id 可能还没挂上（done 先于 ai_chat 响应）
         if (turnTaskId) tasks.recordToolForTask(turnTaskId, trace)

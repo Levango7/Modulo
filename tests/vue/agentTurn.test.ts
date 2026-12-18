@@ -295,7 +295,10 @@ describe('C11.3 agentTurn：运行循环', () => {
     await vi.waitFor(() => expect(builtin.runStep).toHaveBeenCalledTimes(1))
     await vi.waitFor(() => {
       const trace = builtin.tasks!.tasks.value.flatMap((t) => t.runs.flatMap((r) => r.tools ?? []))
-      expect(trace.find((x) => x.name === 'context_read')?.resultHint).toContain('版面清单')
+      const one = trace.find((x) => x.name === 'context_read')
+      expect(one?.resultHint).toContain('版面清单')
+      // F-27：内置来源同时留完整正文
+      expect(one?.resultBody).toContain('版面清单')
     })
 
     const mcp = make({
@@ -325,6 +328,8 @@ describe('C11.3 agentTurn：运行循环', () => {
       const one = trace.find((x) => x.name === 'remote_x')
       expect(one).toBeTruthy()
       expect(one!.resultHint).toContain('外部摘要：已同步3条')
+      // F-27：MCP 外部来源不落完整正文
+      expect(one!.resultBody).toBeUndefined()
     })
 
     // 无来源：执行结果没带 source 就不记摘要（隐私边界不靠 entry 猜来源）
@@ -354,6 +359,7 @@ describe('C11.3 agentTurn：运行循环', () => {
       const one = trace.find((x) => x.name === 'context_read')
       expect(one).toBeTruthy()
       expect(one!.resultHint).toBeUndefined()
+      expect(one!.resultBody).toBeUndefined()
     })
   })
 
