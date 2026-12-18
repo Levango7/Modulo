@@ -41,6 +41,40 @@ pub fn fingerprint(cfg: &ServerCfg) -> String {
     out
 }
 
+/// F-29：`mcp_list_tools` 的**原生确认授权**（按 server id 记启动配置指纹）。
+///
+/// 与 [`Confirmed`] 的区别：`Confirmed` 是应用内「允许本会话使用」；这里记的是用户
+/// 在系统原生对话框里点过「是」（F-17 B 只覆盖 `tools/call`，F-29 把列工具也接上）。
+/// 语义：
+/// - 首次列清单（或配置变更后）必须过一次原生确认才记授权；
+/// - 同一份启动配置在本次进程运行内只弹一次（`gather` 每轮都拉清单，不能每轮弹框）；
+/// - 配置改了指纹对不上 ⇒ 视为未授权，下次列清单重新弹；
+/// - 只有内存态、重启清零；**授权不落盘**。
+#[derive(Default)]
+pub struct ListNativeGrant {
+    inner: Mutex<HashMap<String, String>>,
+}
+
+impl ListNativeGrant {
+    /// 当前这份配置是否已有原生列清单授权（指纹一致才算）。
+    pub fn granted(&self, cfg: &ServerCfg) -> bool {
+        self.inner
+            .lock()
+            .map(|m| m.get(&cfg.id) == Some(&fingerprint(cfg)))
+            .unwrap_or(false)
+    }
+
+    /// 原生确认放行后记录授权（绑定当前配置指纹）。
+    pub fn record(&self, cfg: &ServerCfg) -> Result<(), String> {
+        let mut map = self
+            .inner
+            .lock()
+            .map_err(|_| "列清单原生确认记录锁坏了".to_string())?;
+        let _ = map.insert(cfg.id.clone(), fingerprint(cfg));
+        Ok(())
+    }
+}
+
 /// 按 server id 记「用户确认的是哪一份启动配置」。
 #[derive(Default)]
 pub struct Confirmed {
@@ -157,5 +191,29 @@ mod tests {
             fingerprint(&b),
             "只有 command/args 决定进程"
         );
+    }
+
+    #[test]
+    fn 列清单原生授权_默认无_记录后同配置放行_换配置失效() {
+        let grant = ListNativeGrant::default();
+        let a = cfg(&["a.js"]);
+        assert!(!grant.granted(&a), "从未授权时必须要求原生确认");
+        grant.record(&a).expect("记录授权应当成功");
+        assert!(grant.granted(&a), "同一份配置应当免再弹框");
+        assert!(
+            grant.granted(&ServerCfg {
+                name: "改个名".to_string(),
+                enabled: false,
+                ..a.clone()
+            }),
+            "名字 / 启用态不参与指纹"
+        );
+        let b = cfg(&["b.js"]);
+        assert!(!grant.granted(&b), "换了启动配置旧授权必须失效");
+        let other = ServerCfg {
+            id: "s2".to_string(),
+            ..a.clone()
+        };
+        assert!(!grant.granted(&other), "授权按 server id 隔离");
     }
 }
