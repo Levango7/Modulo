@@ -187,3 +187,17 @@ describe('F-26：useSkills.editText 落盘', () => {
     expect(disk()[0]!.text).toBe('新正文')
   })
 })
+
+describe('F-28：useSkills.replaceAll 回填并落盘', () => {
+  it('整份替换后盘上同步；坏条目经 serialize→parse 清洗丢弃', () => {
+    const { api, disk, set } = makeSkills(serializeSkills([seedSkill()]))
+    api.replaceAll([seedSkill({ id: 's-2', name: '换上的', text: '新正文' })])
+    expect(set).toHaveBeenCalledTimes(1)
+    expect(api.skills.value.map((s) => s.id)).toEqual(['s-2'])
+    expect(disk()[0]).toMatchObject({ id: 's-2', name: '换上的', text: '新正文' })
+
+    api.replaceAll([{ ...seedSkill({ id: 's-3' }), name: '   ' }])
+    expect(api.skills.value).toEqual([])
+    expect(disk()).toEqual([])
+  })
+})

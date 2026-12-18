@@ -136,6 +136,17 @@ describe('AI 记忆：存储胶水（构造读档 / 变更落盘 / 拒收不写�
     storage.set('modulo.memory.v1', JSON.stringify({ entries: [] }))
     expect(mem.entries.value).toHaveLength(1)
   })
+
+  it('F-28 replaceAll：整份替换并落盘，清洗走 serialize→parse（坏条目丢弃）', () => {
+    const storage = memoryStorage()
+    const mem = createMemory(storage)
+    mem.replaceAll([entry({ id: 'm1', text: '改后的' })])
+    expect(mem.entries.value.map((e) => e.text)).toEqual(['改后的'])
+    expect(JSON.parse(storage.get('modulo.memory.v1')!).entries[0].text).toBe('改后的')
+    // 坏条目（空文本）被清洗掉，不整份报废
+    mem.replaceAll([{ id: 'bad', text: '   ', at: 1 }, entry({ id: 'm2', text: '留下的' })])
+    expect(mem.entries.value.map((e) => e.id)).toEqual(['m2'])
+  })
 })
 
 describe('M1 记忆 provenance（来源 / 时间 / 冲突 v1）', () => {

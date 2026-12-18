@@ -395,3 +395,32 @@ describe('F-20：markSelfCorrected 落盘', () => {
     expect(storage.get(TASKS_DOC_KEY), '幂等路径不空写盘').toBe(before)
   })
 })
+
+describe('F-28：addCorrection 追加式更正落盘', () => {
+  it('追加更正并落盘；原产物不变；重开读得到', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('整理')
+    a.recordArtifact(t.id, { kind: 'todo.add', label: '待办：买奶' })
+    const aid = a.tasks.value[0]!.artifacts![0]!.id
+    expect(a.addCorrection(t.id, aid, '实际买的是酸奶')).toBe(true)
+    const b = createTasks(storage, at(200))
+    expect(b.tasks.value[0]!.artifacts![0]).toMatchObject({ id: aid, label: '待办：买奶' })
+    expect(b.tasks.value[0]!.corrections).toEqual([
+      { id: 'c1', artifactId: aid, text: '实际买的是酸奶', at: 100 },
+    ])
+  })
+
+  it('找不到任务 / 产物 / 空文本：返回 false 且不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('整理')
+    a.recordArtifact(t.id, { kind: 'todo.add', label: '待办：买奶' })
+    const aid = a.tasks.value[0]!.artifacts![0]!.id
+    const before = storage.get(TASKS_DOC_KEY)
+    expect(a.addCorrection('nope', aid, 'x')).toBe(false)
+    expect(a.addCorrection(t.id, 'a99', 'x')).toBe(false)
+    expect(a.addCorrection(t.id, aid, '   ')).toBe(false)
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})

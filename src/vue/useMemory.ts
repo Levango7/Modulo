@@ -23,6 +23,8 @@ export interface MemoryApi {
   add(text: string, meta?: { source?: MemorySource }): string[]
   /** F-26：改一条已有记忆的正文；拒收理由逐条回给调用方，空数组 = 改好了 */
   edit(id: string, text: string): string[]
+  /** F-28：整份替换并落盘（撤销 / 重做回填用；清洗仍走 serialize→parse） */
+  replaceAll(list: readonly MemoryEntry[]): void
   remove(id: string): void
 }
 
@@ -47,6 +49,10 @@ export function createMemory(storage: StorageAdapter, now: () => number = Date.n
         save()
       }
       return r.rejected
+    },
+    replaceAll(list) {
+      entries.value = parseMemoryDoc(serializeMemoryDoc(list))
+      save()
     },
     remove(id) {
       entries.value = removeMemory(entries.value, id)

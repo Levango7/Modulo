@@ -6,6 +6,7 @@ import {
   acceptanceText,
   adoptPlan,
   appendTaskArtifact,
+  addTaskCorrection,
   artifactVersion,
   appendToolTrace,
   appendToolTraceToTask,
@@ -35,6 +36,8 @@ import {
   TASK_GOAL_MAX,
   TASK_ARTIFACTS_MAX,
   TASK_ARTIFACT_TOOL_MAX,
+  TASK_CORRECTIONS_MAX,
+  TASK_CORRECTION_TEXT_MAX,
   TOOL_TRACE_RESULT_MAX,
   TOOL_TRACE_BODY_MAX,
   TASK_RESUME_MAX,
@@ -1838,5 +1841,119 @@ describe('F-16：界面接线守卫', () => {
     expect(next[0]).toBe(a)
     expect(next[1]!.correctionUsed).toBe(true)
     expect(next[1]!.updatedAt).toBe(2000)
+  })
+})
+
+describe('F-28：产物的追加式更正 / 备注（账本只增不改）', () => {
+  const taskWithArtifact = (): Task => {
+    const t = newTask('整理', 't1', 1000)
+    return appendTaskArtifact([t], 't1', { kind: 'todo.add', label: '待办：买奶' }, 1100)[0]!
+  }
+
+  it('追加一条更正：原产物原样不动，更正带稳定 id / 时间', () => {
+    const t0 = taskWithArtifact()
+    const aid = t0.artifacts![0]!.id
+    const next = addTaskCorrection([t0], 't1', aid, '  实际买的是酸奶  ', 1200) as Task[]
+    expect(next[0]!.artifacts).toEqual(t0.artifacts)
+    expect(next[0]!.corrections).toEqual([{ id: 'c1', artifactId: aid, text: '实际买的是酸奶', at: 1200 }])
+    expect(next[0]!.updatedAt).toBe(1200)
+
+    const second = addTaskCorrection(next, 't1', aid, '第二行\n也要单行', 1300) as Task[]
+    expect(second[0]!.corrections!.map((c) => c.id)).toEqual(['c1', 'c2'])
+    expect(second[0]!.corrections![1]!.text).not.toContain('\n')
+  })
+
+  it('正文超长截到 120 字（码点口径）', () => {
+    const t0 = taskWithArtifact()
+    const aid = t0.artifacts![0]!.id
+    const next = addTaskCorrection([t0], 't1', aid, '字'.repeat(TASK_CORRECTION_TEXT_MAX + 5), 1200) as Task[]
+    expect(Array.from(next[0]!.corrections![0]!.text)).toHaveLength(TASK_CORRECTION_TEXT_MAX)
+  })
+
+  it('找不到任务 / 产物 / 空文本 ⇒ 返回原引用（调用方不空写盘）', () => {
+    const t0 = taskWithArtifact()
+    const aid = t0.artifacts![0]!.id
+    const arr = [t0]
+    expect(addTaskCorrection(arr, 'nope', aid, 'x', 1)).toBe(arr)
+    expect(addTaskCorrection(arr, 't1', 'a999', 'x', 1)).toBe(arr)
+    expect(addTaskCorrection(arr, 't1', aid, '   ', 1)).toBe(arr)
+    expect(addTaskCorrection(arr, '', aid, 'x', 1)).toBe(arr)
+    expect(addTaskCorrection(arr, 't1', '', 'x', 1)).toBe(arr)
+    // 任务还没写入过任何产物（artifacts 字段缺省）⇒ 同样原样返回
+    expect(addTaskCorrection([newTask('空任务', 't2', 1000)], 't2', 'a1', 'x', 1)).toEqual([
+      expect.objectContaining({ id: 't2' }),
+    ])
+    // 坏时间（负数）清洗后为空 ⇒ 不收
+    expect(addTaskCorrection(arr, 't1', aid, 'x', -1)).toBe(arr)
+  })
+
+  it('已有更正 id 不是 cN 形状时：序号从 0 起算；同表其它任务原对象不被替换', () => {
+    const t0 = taskWithArtifact()
+    const aid = t0.artifacts![0]!.id
+    const weird: Task = { ...t0, corrections: [{ id: 'cX', artifactId: aid, text: '旧', at: 1 }] }
+    const other = newTask('别的任务', 't9', 1000)
+    const next = addTaskCorrection([weird, other], 't1', aid, '新的', 2) as Task[]
+    expect(next[1]).toBe(other)
+    // 旧 cX 被清洗重发（c2），新条目拿到 c1
+    expect(next[0]!.corrections).toEqual([
+      { id: 'c2', artifactId: aid, text: '旧', at: 1 },
+      { id: 'c1', artifactId: aid, text: '新的', at: 2 },
+    ])
+  })
+
+  it('上限 20 条：超出丢最旧的，id 仍往后长', () => {
+    let list: readonly Task[] = [taskWithArtifact()]
+    const aid = list[0]!.artifacts![0]!.id
+    for (let i = 0; i < TASK_CORRECTIONS_MAX + 2; i++) {
+      list = addTaskCorrection(list, 't1', aid, `第 ${i} 条`, 1200 + i)
+    }
+    const cs = list[0]!.corrections!
+    expect(cs).toHaveLength(TASK_CORRECTIONS_MAX)
+    expect(cs[0]).toMatchObject({ id: 'c3', text: '第 2 条' })
+    expect(cs[cs.length - 1]).toMatchObject({ id: 'c22', text: `第 ${TASK_CORRECTIONS_MAX + 1} 条` })
+  })
+
+  it('读档清洗：孤儿更正 / 坏条目 / 坏 id 重发（只丢坏记录，不丢任务）', () => {
+    const t0 = taskWithArtifact()
+    const aid = t0.artifacts![0]!.id
+    const doc = JSON.parse(serializeTasks([t0]))
+    doc.tasks[0].corrections = [
+      'nope',
+      { id: 'c1', artifactId: aid, text: '留下', at: 5 },
+      { id: 'c1', artifactId: aid, text: '重号重发', at: 6 },
+      { id: 'bad', artifactId: aid, text: '坏 id 重发', at: 7 },
+      { id: 'c9', artifactId: 'a999', text: '孤儿', at: 8 },
+      { id: 'c10', artifactId: aid, text: '   ', at: 9 },
+      { id: 'c11', artifactId: aid, text: '坏时间', at: -1 },
+      { id: 12, artifactId: aid, text: '数字 id 重发', at: 10 },
+      { id: 'c1', artifactId: 42, text: '坏 artifactId', at: 11 },
+      { id: 'c1', artifactId: aid, text: 42, at: 12 },
+    ]
+    const t1 = parseTasksDoc(JSON.stringify(doc))[0]!
+    // 预扫时坏条目里的合法 id 也算占位（与 cleanArtifacts 同口径），重发从最大序号往后
+    expect(t1.corrections).toEqual([
+      { id: 'c1', artifactId: aid, text: '留下', at: 5 },
+      { id: 'c12', artifactId: aid, text: '重号重发', at: 6 },
+      { id: 'c13', artifactId: aid, text: '坏 id 重发', at: 7 },
+      { id: 'c14', artifactId: aid, text: '数字 id 重发', at: 10 },
+    ])
+
+    // 全是坏更正 / 没有产物引用的档：任务照常读，corrections 字段不出现
+    const dirty = JSON.parse(serializeTasks([t0]))
+    dirty.tasks[0].corrections = [{ id: 'c1', artifactId: 'a999', text: '孤儿', at: 5 }]
+    expect(parseTasksDoc(JSON.stringify(dirty))[0]!.corrections).toBeUndefined()
+    dirty.tasks[0].corrections = 'nope'
+    expect(parseTasksDoc(JSON.stringify(dirty))[0]!.corrections).toBeUndefined()
+  })
+
+  it('产物被上限挤出时挂在它上面的更正一并丢', () => {
+    let list: readonly Task[] = addTaskCorrection([taskWithArtifact()], 't1', 'a1', '最早的更正', 1150)
+    const firstId = list[0]!.artifacts![0]!.id
+    expect(firstId).toBe('a1')
+    for (let i = 0; i < TASK_ARTIFACTS_MAX; i++) {
+      list = appendTaskArtifact(list, 't1', { kind: 'todo.add', label: `第 ${i} 条` }, 1200 + i)
+    }
+    expect(list[0]!.artifacts!.some((a) => a.id === 'a1')).toBe(false)
+    expect(list[0]!.corrections).toBeUndefined()
   })
 })

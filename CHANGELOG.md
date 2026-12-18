@@ -11,6 +11,17 @@
 
 ## 未发布
 
+### F-28 库内编辑的撤销 + 产物账本的追加式更正（2026-12-18）
+
+- `contentHistory` 新增 `setExtra` / `extraSnapshot` / `recordExternal`：App 把记忆 / 资料 / 技能
+  三份库的快照挂进同一条内容撤销栈；三份 composable 补 `replaceAll`（清洗后落盘）。
+  任务页改这三类库成功后登记一步，Ctrl+Z / Ctrl+Shift+Z 撤回 / 重做，盘上同步回填。
+- 产物账本**不原地改写**：新增 `Task.corrections`（`{id, artifactId, text, at}`，≤20 条、
+  正文 ≤120 字、只增不改），`useTasks.addCorrection` 落盘；任务页产物行「备注」可追加更正，
+  空 / 超长 / 产物已不在就地拒收，已追加的更正列在原产物下方。
+- 仍不做富文本编辑器（字段有意保持纯文本）；原账本记录不可改。
+- 单测 +17（3273 条 / 177 文件）、E2E +2（244 条）。
+
 ### F-27 结果正文 v1：本机内置工具（2026-12-18）
 
 - `ToolTrace.resultBody` / `resultTruncated`：本机内置工具的成功结果正文（≤2000 字，

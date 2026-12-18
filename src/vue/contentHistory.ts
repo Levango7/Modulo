@@ -26,7 +26,21 @@ import type { CardData } from './cardDataTypes'
 
 interface Step {
   data: CardData
+  /** F-28：与卡片数据同一步的库快照（记忆 / 资料 / 技能）；未挂 extra 时为 undefined */
+  extra?: unknown
   at: number
+}
+
+/**
+ * F-28：卡片数据之外的库状态钩子（App 把记忆 / 资料 / 技能接进同一条撤销栈）。
+ * 两边共用同一个 `past` / `future` 栈，一步里同时存卡片快照与库快照 ——
+ * 否则任务页改记忆后 Ctrl+Z 只能撤卡片、撤不回库。
+ */
+export interface ContentHistoryExtra {
+  /** 取当前库状态的纯 JSON 快照（自己负责深拷贝） */
+  snapshot(): unknown
+  /** 回填库状态；由 App 负责写回 ref 并落盘（撤销/重做时调用） */
+  restore(snap: unknown): void
 }
 
 export interface ContentHistoryApi {
@@ -36,6 +50,15 @@ export interface ContentHistoryApi {
   lastAt: Ref<number>
   /** 把尚未落定的连续输入立刻合并成一步（测试、切方案/关闭前用） */
   flush(): void
+  /** F-28：挂上卡片外内容（记忆 / 资料 / 技能）的快照钩子 */
+  setExtra(hooks: ContentHistoryExtra): void
+  /** F-28：取当前库快照（改之前调用，作为撤销目标传给 recordExternal） */
+  extraSnapshot(): unknown
+  /**
+   * F-28：登记一次外部（库）改动。`before` 必须是改动前 `extraSnapshot()` 的返回值；
+   * 调用时机在改动成功之后 —— 栈里记的是改动前的状态，Ctrl+Z 才能退回去。
+   */
+  recordExternal(before: unknown): void
   undo(): boolean
   redo(): boolean
   clear(): void
@@ -65,6 +88,10 @@ export function createContentHistory(state: CardData, opts: ContentHistoryOption
   let live: CardData = snapshot()
   /** 当前这一段连续输入的起点（null = 没有未落定的输入） */
   let burstBase: CardData | null = null
+  /** F-28：与 burstBase 对应的库快照；以及最近一次已落定的库快照 */
+  let burstBaseExtra: unknown = undefined
+  let liveExtra: unknown = undefined
+  let extraHooks: ContentHistoryExtra | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
   let suppress = false
 
@@ -78,11 +105,13 @@ export function createContentHistory(state: CardData, opts: ContentHistoryOption
       timer = null
     }
     if (!burstBase) return
-    past.push({ data: burstBase, at: now() })
+    past.push({ data: burstBase, extra: burstBaseExtra, at: now() })
     if (past.length > limit) past.splice(0, past.length - limit)
     future.length = 0
     burstBase = null
+    burstBaseExtra = undefined
     live = snapshot()
+    liveExtra = extraHooks ? extraHooks.snapshot() : undefined
     lastAt.value = now()
     bump()
   }
@@ -97,7 +126,7 @@ export function createContentHistory(state: CardData, opts: ContentHistoryOption
    * 单测读的是 `state` 本身 —— 代理读会拿到新值，所以这条缺陷在单测里一直是绿的，
    * 只有端到端（`tests/e2e/undo.spec.ts`）看得见。
    */
-  function apply(data: CardData): void {
+  function apply(data: CardData, extra?: unknown): void {
     const target = state as unknown as Record<string, unknown>
     suppress = true
     try {
@@ -106,14 +135,20 @@ export function createContentHistory(state: CardData, opts: ContentHistoryOption
     } finally {
       suppress = false
     }
+    // F-28：库钩子在卡片回填之后走 —— 钩子改的是各自的 ref，不碰 cardData.state，不受 suppress 影响
+    if (extraHooks) extraHooks.restore(extra)
     live = snapshot()
+    liveExtra = extraHooks ? extraHooks.snapshot() : undefined
   }
 
   watch(
     () => state,
     () => {
       if (suppress) return
-      if (!burstBase) burstBase = live
+      if (!burstBase) {
+        burstBase = live
+        burstBaseExtra = liveExtra
+      }
       if (timer) clearTimeout(timer)
       timer = setTimeout(commitBurst, windowMs)
       bump()
@@ -126,12 +161,30 @@ export function createContentHistory(state: CardData, opts: ContentHistoryOption
     canRedo,
     lastAt,
     flush: commitBurst,
+    setExtra(hooks: ContentHistoryExtra): void {
+      extraHooks = hooks
+      liveExtra = hooks.snapshot()
+    },
+    extraSnapshot(): unknown {
+      return extraHooks ? extraHooks.snapshot() : undefined
+    },
+    recordExternal(before: unknown): void {
+      // 先把挂起的连续输入落定（若有），再记这一笔 —— 时间顺序与用户操作一致
+      commitBurst()
+      past.push({ data: snapshot(), extra: before, at: now() })
+      if (past.length > limit) past.splice(0, past.length - limit)
+      future.length = 0
+      live = snapshot()
+      liveExtra = extraHooks ? extraHooks.snapshot() : undefined
+      lastAt.value = now()
+      bump()
+    },
     undo(): boolean {
       commitBurst()
       const prev = past.pop()
       if (!prev) return false
-      future.push({ data: snapshot(), at: now() })
-      apply(prev.data)
+      future.push({ data: snapshot(), extra: liveExtra, at: now() })
+      apply(prev.data, prev.extra)
       lastAt.value = now()
       bump()
       return true
@@ -140,9 +193,9 @@ export function createContentHistory(state: CardData, opts: ContentHistoryOption
       commitBurst()
       const next = future.pop()
       if (!next) return false
-      past.push({ data: snapshot(), at: now() })
+      past.push({ data: snapshot(), extra: liveExtra, at: now() })
       if (past.length > limit) past.splice(0, past.length - limit)
-      apply(next.data)
+      apply(next.data, next.extra)
       lastAt.value = now()
       bump()
       return true
@@ -153,7 +206,9 @@ export function createContentHistory(state: CardData, opts: ContentHistoryOption
       past.length = 0
       future.length = 0
       burstBase = null
+      burstBaseExtra = undefined
       live = snapshot()
+      liveExtra = extraHooks ? extraHooks.snapshot() : undefined
       bump()
     },
   }

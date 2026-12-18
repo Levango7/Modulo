@@ -153,3 +153,115 @@ describe('内容级撤销', () => {
     expect(seen, '观察者读到的是撤销后的值').toBe(start)
   })
 })
+
+describe('F-28：库快照（记忆 / 资料 / 技能）接进同一条撤销栈', () => {
+  const setupExtra = (limit?: number) => {
+    const state = reactive(createFallbackCardData())
+    const hist = createContentHistory(state, { limit, windowMs: 500 })
+    let lib: string[] = ['a']
+    hist.setExtra({
+      snapshot: () => JSON.parse(JSON.stringify({ lib })) as { lib: string[] },
+      restore: (snap) => {
+        lib = (snap as { lib: string[] }).lib
+      },
+    })
+    return {
+      state,
+      hist,
+      lib: () => lib,
+      setLib: (v: string[]) => {
+        lib = v
+      },
+    }
+  }
+
+  it('recordExternal 记下改动前的库快照：撤销退回，重做再变过去', () => {
+    const { state, hist, lib, setLib } = setupExtra()
+    const before = hist.extraSnapshot()
+    setLib(['b'])
+    hist.recordExternal(before)
+    expect(hist.canUndo.value).toBe(true)
+
+    const cardBefore = JSON.stringify(state)
+    expect(hist.undo()).toBe(true)
+    expect(lib()).toEqual(['a'])
+    expect(JSON.stringify(state), '库撤销不动卡片数据').toBe(cardBefore)
+    expect(hist.undo(), '只有这一步库改动').toBe(false)
+
+    expect(hist.redo()).toBe(true)
+    expect(lib()).toEqual(['b'])
+    expect(hist.redo()).toBe(false)
+  })
+
+  it('登记之后未记录的库改动不会被算进历史（撤销只回到登记那一刻）', () => {
+    const { hist, lib, setLib } = setupExtra()
+    const before = hist.extraSnapshot()
+    setLib(['b'])
+    hist.recordExternal(before)
+    setLib(['c']) // 未登记（例如直接改盘/别处改）——不在栈里
+    expect(hist.undo()).toBe(true)
+    expect(lib()).toEqual(['a'])
+    expect(hist.canUndo.value).toBe(false)
+  })
+
+  it('卡片连续输入尚未落定 + 库改动：时间顺序先撤库、再撤卡片，快照两两对齐', () => {
+    const { state, hist, lib, setLib } = setupExtra()
+    state.sticky = 'x'
+    const before = hist.extraSnapshot() // 此时 lib 仍是 ['a']
+    setLib(['b'])
+    hist.recordExternal(before)
+
+    expect(hist.undo()).toBe(true) // 先撤库改动
+    expect(state.sticky).toBe('x')
+    expect(lib()).toEqual(['a'])
+    expect(hist.undo()).toBe(true) // 再撤卡片输入
+    expect(state.sticky).toBe('')
+    expect(lib()).toEqual(['a'])
+
+    expect(hist.redo()).toBe(true)
+    expect(state.sticky).toBe('x')
+    expect(lib()).toEqual(['a'])
+    expect(hist.redo()).toBe(true)
+    expect(lib()).toEqual(['b'])
+  })
+
+  it('新库改动清空重做栈；上限对库步同样生效', () => {
+    const { hist, lib, setLib } = setupExtra(1)
+    const b1 = hist.extraSnapshot()
+    setLib(['b'])
+    hist.recordExternal(b1)
+    expect(hist.undo()).toBe(true)
+    expect(hist.canRedo.value).toBe(true)
+    const b2 = hist.extraSnapshot() // 撤销后回到 ['a']
+    setLib(['c'])
+    hist.recordExternal(b2)
+    expect(hist.canRedo.value, '新登记清掉旧重做').toBe(false)
+
+    const b3 = hist.extraSnapshot() // ['c']
+    setLib(['d'])
+    hist.recordExternal(b3)
+    let n = 0
+    while (hist.undo()) n++
+    expect(n).toBe(1)
+    // limit=1：只留最近一步（登记前的快照是 ['c']，撤销回到它）
+    expect(lib()).toEqual(['c'])
+  })
+
+  it('clear 清空库历史；没挂 extra 时 extraSnapshot 为 undefined 且卡片撤销照常', () => {
+    const { hist, setLib } = setupExtra()
+    setLib(['b'])
+    hist.recordExternal(hist.extraSnapshot())
+    hist.clear()
+    expect(hist.canUndo.value).toBe(false)
+    expect(hist.undo()).toBe(false)
+
+    const state = reactive(createFallbackCardData())
+    const bare = createContentHistory(state, { windowMs: 500 })
+    expect(bare.extraSnapshot()).toBeUndefined()
+    bare.recordExternal(undefined)
+    state.sticky = 'z'
+    bare.flush()
+    expect(bare.undo()).toBe(true)
+    expect(state.sticky).toBe('')
+  })
+})

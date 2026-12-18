@@ -54,6 +54,9 @@ export const TASK_ARTIFACT_LABEL_MAX = 120
 export const TASK_ARTIFACT_TOOL_MAX = 64
 /** F-21：产物目标 id 帽（实例 id / 行 id / 文档 id 都远短于此；只做坏档防御） */
 export const TASK_ARTIFACT_TARGET_ID_MAX = 64
+/** F-28：追加式更正的上限与正文帽（不改原产物，只在后面追一条） */
+export const TASK_CORRECTIONS_MAX = 20
+export const TASK_CORRECTION_TEXT_MAX = 120
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'cancelled'
 /** 终态（结算只认这三个） */
@@ -120,6 +123,19 @@ export interface TaskArtifact extends ArtifactMeta {
    * 版本号沿这条链数出来，**不用 run 序号冒充**。
    */
   revises?: string
+}
+
+/**
+ * F-28：产物账本的**追加式更正 / 备注**。账本条目只增不改（审计记录不可被改写）；
+ * 用户发现某条产物写错了或想补充说明时，追加一条指向该产物的更正记录 ——
+ * 原产物与其来源 / 目标 / 时间原样保留。
+ */
+export interface TaskCorrection {
+  id: string
+  /** 被更正的那条产物 id（必须仍在当前保留窗口里） */
+  artifactId: string
+  text: string
+  at: number
 }
 
 /**
@@ -270,6 +286,8 @@ export interface Task {
   plan?: TaskStep[]
   /** C7：任务写入过的产物（只记标签；可选，旧档没有字段 = 空） */
   artifacts?: TaskArtifact[]
+  /** F-28：产物的追加式更正 / 备注（只增不改；可选，旧档没有字段 = 无） */
+  corrections?: TaskCorrection[]
   /** 2026-12-08：最近一次完成前核验（可选，旧档没有字段 = 未核验） */
   verification?: TaskVerification
   /** F-19：任务级验收条件（可选，旧档没有字段 = 不启用） */
@@ -643,6 +661,45 @@ function cleanArtifacts(v: unknown): TaskArtifact[] | undefined {
   return out.length ? out : undefined
 }
 
+const CORRECTION_ID_RE = /^c[1-9][0-9]{0,8}$/
+
+/**
+ * F-28：更正记录的清洗（与产物同一套身份稳定纪律）：
+ *  - 只认指向**当前保留窗口内产物**的记录 —— 产物被上限挤出后孤儿更正一并丢；
+ *  - 空文本 / 坏时间丢弃；正文走单行 + 码点截断（不存换行与控制符）；
+ *  - id 保留合法原值，缺失 / 重号才补发，补发只往后长；
+ *  - 上限 `TASK_CORRECTIONS_MAX`，超出丢最旧的。
+ */
+function cleanCorrections(v: unknown, artifactIds: ReadonlySet<string>): TaskCorrection[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  const raw = v.slice(-TASK_CORRECTIONS_MAX)
+  const used = new Set<string>()
+  let maxN = 0
+  for (const x of raw) {
+    if (!isRec(x) || typeof x.id !== 'string' || !CORRECTION_ID_RE.test(x.id) || used.has(x.id)) continue
+    used.add(x.id)
+    maxN = Math.max(maxN, Number(x.id.slice(1)))
+  }
+  const out: TaskCorrection[] = []
+  for (const x of raw) {
+    if (!isRec(x) || typeof x.artifactId !== 'string' || typeof x.text !== 'string') continue
+    if (!artifactIds.has(x.artifactId)) continue
+    const text = clipArtifact(artifactOneLine(x.text), TASK_CORRECTION_TEXT_MAX)
+    const at = num(x.at)
+    if (!text || at === null) continue
+    let id = typeof x.id === 'string' && CORRECTION_ID_RE.test(x.id) && !out.some((c) => c.id === x.id) ? x.id : ''
+    if (!id) {
+      do {
+        maxN += 1
+      } while (used.has(`c${maxN}`))
+      id = `c${maxN}`
+      used.add(id)
+    }
+    out.push({ id, artifactId: x.artifactId, text, at })
+  }
+  return out.length ? out : undefined
+}
+
 /** 读档：核验结果只认 `{ok, reason, at}` 形状；坏值整个丢掉（旧档没有字段 = 未核验）。 */
 function cleanVerification(v: unknown): TaskVerification | undefined {
   if (!isRec(v) || typeof v.ok !== 'boolean') return undefined
@@ -723,7 +780,49 @@ export function appendTaskArtifact(
   // 整表重新清洗：已认领的 id 原样保留（F-21），只给新条目发新号，同时封顶
   const artifacts = cleanArtifacts([...prev, { ...artifact, ...meta, at, ...(prior ? { revises: prior.id } : {}) }])
   if (!artifacts) return tasks
-  return tasks.map((t, i) => (i === idx ? { ...t, artifacts, updatedAt: at } : t))
+  return tasks.map((t, i) => {
+    if (i !== idx) return t
+    const nextTask: Task = { ...t, artifacts, updatedAt: at }
+    // F-28：产物被封顶挤出时，挂在它上面的更正一并丢（读档同口径）
+    if (t.corrections) {
+      const kept = cleanCorrections(t.corrections, new Set(artifacts.map((a) => a.id)))
+      if (kept) nextTask.corrections = kept
+      else delete nextTask.corrections
+    }
+    return nextTask
+  })
+}
+
+/**
+ * F-28：给某条产物追加一条更正 / 备注。**不改原产物**（账本只增不改），
+ * 只往 `task.corrections` 后面追一条带时间的记录。
+ * 找不到任务 / 产物不在保留窗口里 / 文本清洗后为空 ⇒ 原样返回同一引用。
+ */
+export function addTaskCorrection(
+  tasks: readonly Task[],
+  taskId: string,
+  artifactId: string,
+  text: string,
+  at: number,
+): readonly Task[] {
+  if (!taskId || !artifactId) return tasks
+  const idx = tasks.findIndex((t) => t.id === taskId)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const artifacts = task.artifacts ?? []
+  const ids = new Set(artifacts.map((a) => a.id))
+  if (!ids.has(artifactId)) return tasks
+  const clean = clipArtifact(artifactOneLine(text), TASK_CORRECTION_TEXT_MAX)
+  if (!clean) return tasks
+  const prev = task.corrections ?? []
+  let maxN = 0
+  for (const c of prev) {
+    const n = Number(c.id.slice(1))
+    if (Number.isFinite(n)) maxN = Math.max(maxN, n)
+  }
+  const next = cleanCorrections([...prev, { id: `c${maxN + 1}`, artifactId, text: clean, at }], ids)
+  if (!next) return tasks
+  return tasks.map((t, i) => (i === idx ? { ...t, corrections: next, updatedAt: at } : t))
 }
 
 /**
@@ -775,6 +874,8 @@ function cleanTask(v: unknown): Task | null {
   if (plan) task.plan = plan
   const artifacts = cleanArtifacts(v.artifacts)
   if (artifacts) task.artifacts = artifacts
+  const corrections = cleanCorrections(v.corrections, new Set((artifacts ?? []).map((a) => a.id)))
+  if (corrections) task.corrections = corrections
   const verification = cleanVerification(v.verification)
   if (verification) task.verification = verification
   const accept = cleanAcceptance(v.accept)
