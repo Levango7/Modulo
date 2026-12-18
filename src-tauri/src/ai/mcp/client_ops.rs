@@ -13,16 +13,58 @@ use crate::ai::mcp::views::{parse_call_tool_result, parse_tools_list};
 
 use super::{gate, session_for, shape_call, CallOut, McpState, ToolOut, ToolsOut};
 
-/// 列一个服务的工具清单，**成功才替换 allowlist**（复审 I1：一次瞬时失败不该让已确认的
-/// 服务突然"全部调不动"；清单与配置指纹绑定，配置变了会由 `check` 自然拒绝）。
+/// 列一个服务的工具清单（测试专用：自动放行原生确认）。
+///
+/// 成功才替换 allowlist（复审 I1：一次瞬时失败不该让已确认的服务突然"全部调不动"；
+/// 清单与配置指纹绑定，配置变了会由 `check` 自然拒绝）。
+#[cfg(test)]
 pub(super) async fn list_impl(
     doc: &pure::McpDoc,
     state: &McpState,
     server_id: &str,
 ) -> Result<ToolsOut, String> {
+    list_impl_with(doc, state, server_id, |_: &pure::ServerCfg| async {
+        Ok::<(), String>(())
+    })
+    .await
+}
+
+/// F-29：与 `list_impl` 相同，但在真正起进程 / 连会话之前多一道**原生确认**。
+///
+/// 与 `call_impl_with` 的差别：调用工具是每次都要问；列清单只问**首次（按配置指纹）** ——
+/// 同一份配置的授权记在 `state.list_native`，后续 `gather` 再拉清单不再弹框；
+/// 配置改了指纹对不上，旧授权自动失效，下次列清单会重新弹。
+/// 闸门顺序：总开关 → pick → J4 应用内确认 → **原生确认** → session_for（拒绝路径不起进程）。
+pub(super) async fn list_impl_with<F, Fut>(
+    doc: &pure::McpDoc,
+    state: &McpState,
+    server_id: &str,
+    confirm: F,
+) -> Result<ToolsOut, String>
+where
+    F: FnOnce(&pure::ServerCfg) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
     pure::require_mcp_enabled(doc.gate)?;
     let cfg = pure::pick(&doc.servers, server_id)?;
     gate(state, cfg)?;
+
+    if !state.list_native.granted(cfg) {
+        let confirm_turn = state
+            .confirm_gate
+            .try_lock()
+            .map_err(|_| format!("{DENY_PREFIX}另一个原生确认还没处理，这次列工具没有执行"))?;
+        let verdict = confirm(cfg).await;
+        drop(confirm_turn);
+        if let Err(reason) = verdict {
+            return Err(format!("{DENY_PREFIX}{reason}"));
+        }
+        // 弹框可能等很久：期间别处可能重新确认了配置。按同一份 cfg 重跑 gate，
+        // 旧确认快照不再成立就拒绝（不会用旧配置把新会话顶掉）。
+        gate(state, cfg).map_err(|e| format!("{POLICY_PREFIX}{e}"))?;
+        state.list_native.record(cfg)?;
+    }
+
     let slot = session_for(state, cfg).await?;
     let mut s = slot.lock().await;
 

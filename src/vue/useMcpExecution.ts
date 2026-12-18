@@ -72,8 +72,10 @@ export interface McpExecutionApi {
   isConfirmed(id: string): boolean
   /** 记确认；成功返回 null，失败返回要念给用户听的那句话 */
   confirm(server: McpServer): Promise<string | null>
-  /** 拉一个服务的工具清单；成功返回条目（已补 serverName），失败返回 `{ error }` */
-  listTools(server: McpServer): Promise<ListToolsResult>
+  /** 拉一个服务的工具清单；成功返回条目（已补 serverName），失败返回 `{ error }`。
+   *  F-29：原生确认被拒（`MCP_DENY:`）后本会话记住这次拒绝，`gather` 不再每轮重新弹框；
+   *  用户显式重试（设置页「列工具」）传 `{ retry: true }` 清掉记忆再问一次。 */
+  listTools(server: McpServer, opts?: { retry?: boolean }): Promise<ListToolsResult>
   /** 调一个工具；RPC 层失败抛错由调用方折成人话，工具自己报的失败在返回值的 `isError` 里 */
   callTool(
     serverId: string,
@@ -97,6 +99,11 @@ export function createMcpExecution(): McpExecutionApi {
    * 的响应式；深代理会让同一个 entry 在两次调用里拿到不同对象，白花开销还搅乱身份比较。
    */
   const cache = shallowRef<Record<string, { tools: McpToolEntry[]; notice?: string }>>({})
+  /**
+   * F-29：本会话里原生「列工具确认」被拒的服务（serverId → 当次错误）。
+   * 记住它是为了**不让 gather 每轮重试都再弹一次模态框**；显式重试 / 重新允许 / forget 才清。
+   */
+  const listDenied = new Map<string, string>()
 
   const isConfirmed = (id: string): boolean => confirmed.value.includes(id)
 
@@ -107,15 +114,20 @@ export function createMcpExecution(): McpExecutionApi {
       await invoke('mcp_confirm', { serverId: server.id })
       // 幂等：重复确认不重复入数组（与 Rust 侧 `HashSet::insert` 同一条语义）
       if (!isConfirmed(server.id)) confirmed.value = [...confirmed.value, server.id]
+      // F-29：重新允许本会话使用 = 给原生列清单确认一次重新询问的机会
+      listDenied.delete(server.id)
       return null
     } catch (err) {
       return String(err)
     }
   }
 
-  async function listTools(server: McpServer): Promise<ListToolsResult> {
+  async function listTools(server: McpServer, opts?: { retry?: boolean }): Promise<ListToolsResult> {
     if (Object.hasOwn(cache.value, server.id)) return cache.value[server.id]
     if (!isDesktop) return { error: MCP_OFFLINE }
+    if (opts?.retry) listDenied.delete(server.id)
+    const denied = listDenied.get(server.id)
+    if (denied) return { error: denied }
     try {
       const out = await invoke<ToolsWire>('mcp_list_tools', { serverId: server.id })
       const tools: McpToolEntry[] = out.tools.map((t) => {
@@ -134,10 +146,13 @@ export function createMcpExecution(): McpExecutionApi {
       })
       const fresh: { tools: McpToolEntry[]; notice?: string } = { tools }
       if (out.notice) fresh.notice = out.notice
+      listDenied.delete(server.id)
       cache.value = { ...cache.value, [server.id]: fresh }
       return fresh
     } catch (err) {
-      return { error: String(err) }
+      const msg = err instanceof Error ? err.message : String(err)
+      if (msg.startsWith('MCP_DENY:')) listDenied.set(server.id, msg)
+      return { error: msg }
     }
   }
 
@@ -193,6 +208,7 @@ export function createMcpExecution(): McpExecutionApi {
 
   function forget(id: string): void {
     if (isConfirmed(id)) confirmed.value = confirmed.value.filter((x) => x !== id)
+    listDenied.delete(id)
     if (Object.hasOwn(cache.value, id)) {
       const next = { ...cache.value }
       delete next[id]

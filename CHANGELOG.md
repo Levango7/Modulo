@@ -11,6 +11,15 @@
 
 ## 未发布
 
+### F-29 MCP 列工具也过原生确认（2026-12-19）
+
+- `mcp_list_tools` 起子进程前也过 Windows 原生 MessageBox 确认（`ListNativeGrant` 按 server id
+  + 启动配置指纹记授权；同一配置本次运行只弹一次，配置改过重新弹；与 `mcp_call` 共用单飞
+  闸门；拒绝 / 非 Windows 都 fail closed，不记授权、不起进程）。
+- 前端 `useMcpExecution` 记住本会话 `MCP_DENY:` 拒绝，`gather` 不再每轮重弹；设置页「列工具」
+  显式重试（`{ retry: true }`）、重新允许或 `forget` 才清掉记忆。
+- Rust +5 条单测（270）、前端 +2 条（3275）；E2E 仍 249。
+
 ### 组件层 E2E 第三批：工作流建流程（2026-12-19）
 
 - 新增 `tests/e2e/workflow-create.spec.ts` 五条真浏览器用例，补上「建流程」表单此前只有单测口径的
