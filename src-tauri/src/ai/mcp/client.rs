@@ -32,7 +32,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use super::allow::ToolAllowState;
 use super::limits::{truncate_by_points, MCP_RESULT_MAX};
-use super::policy::{self, Confirmed};
+use super::policy::{self, Confirmed, ListNativeGrant};
 use super::pure;
 use super::types::{CallToolResult, ContentKind};
 use super::wire::Session;
@@ -65,6 +65,9 @@ pub struct McpState {
     /// F-17 B：原生确认单飞闸门。同一时刻只允许一个 MessageBox；后面的调用直接拒绝，
     /// 不给并发调用堆出一叠模态框、也不让永久等待的框占满阻塞线程池。
     confirm_gate: AsyncMutex<()>,
+    /// F-29：`mcp_list_tools` 的原生确认授权（按 server id 绑定启动配置指纹）；
+    /// 同一份配置本次运行只弹一次，配置改了旧授权自动失效。
+    list_native: ListNativeGrant,
 }
 
 /// J4 闸门：**列工具与调工具都要先过**，而且必须确认过**当前这份配置**。
@@ -202,15 +205,27 @@ fn shape_call(r: CallToolResult) -> CallOut {
     }
 }
 
-/// 列一个服务的工具清单。**首次也会起子进程，所以要过 J4 闸门**（同 `mcp_call`）。
-/// 实现见 `client_ops::list_impl`（可离开 `AppHandle` 做真子进程测试）。
+/// 列一个服务的工具清单。**首次也会起子进程，所以要过 J4 闸门**（同 `mcp_call`），
+/// 并在真正列清单前过一次**原生确认**（F-29：同一份配置只弹一次，配置改了重新弹）。
+/// 实现见 `client_ops::list_impl_with`（可离开 `AppHandle` 做真子进程测试）。
 #[tauri::command]
 pub async fn mcp_list_tools(app: AppHandle, server_id: String) -> Result<ToolsOut, String> {
-    // 顺序固定：读盘 → 总开关 → pick → 确认闸门 → session_for。总开关关着时连
+    // 顺序固定：读盘 → 总开关 → pick → 确认闸门 → 原生确认 → session_for。总开关关着时连
     // 「盘上配了哪些 server」都不该泄露，所以它必须在 `pick` 之前。
     let doc = load_doc(&app)?;
     let state = app.state::<McpState>();
-    ops::list_impl(&doc, &state, &server_id).await
+    ops::list_impl_with(&doc, &state, &server_id, |cfg: &pure::ServerCfg| {
+        let cfg = cfg.clone();
+        async move {
+            match tauri::async_runtime::spawn_blocking(move || confirm::native_confirm_list(&cfg))
+                .await
+            {
+                Ok(r) => r,
+                Err(_) => Err("原生确认没能完成，这次列工具没有执行".to_string()),
+            }
+        }
+    })
+    .await
 }
 
 /// 调一个工具。**J4：没确认过的服务一律拒，且拒绝发生在起进程之前。**

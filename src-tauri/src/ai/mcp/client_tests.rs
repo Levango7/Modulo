@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::ops::{call_impl, call_impl_with, list_impl};
+use super::ops::{call_impl, call_impl_with, list_impl, list_impl_with};
 use super::{gate, session_for, shape_call, McpState};
 use crate::ai::mcp::pure::{self, ServerCfg};
 use crate::ai::mcp::views::parse_call_tool_result;
@@ -593,6 +593,185 @@ fn gate_未确认时确认回调不被调用() {
             0,
             "gate 拒绝时不许弹原生确认"
         );
+    })
+}
+
+/// F-29：列工具的原生确认拒绝 —— 必须发生在 `session_for` 之前（counter 不出现），
+/// 错误带 `MCP_DENY:`，且不留下授权。
+#[test]
+fn 列表原生确认拒绝时不起进程也不列清单() {
+    block_on(async {
+        let counter = counter_path("list-confirm-deny");
+        let c = cfg_with(&[
+            "--tools=ping",
+            &format!("--counter={}", counter.to_string_lossy()),
+        ]);
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.confirmed.record(&c).expect("确认应当成功");
+
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let err = list_impl_with(&d, &state, "s1", |cfg: &ServerCfg| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(cfg.id, "s1", "确认回调应当收到被列清单的服务配置");
+            async { Err::<(), String>("测试：用户在原生确认里点了否".to_string()) }
+        })
+        .await
+        .expect_err("原生确认拒绝后必须中止");
+
+        assert!(
+            err.starts_with("MCP_DENY:"),
+            "原生拒绝要带 DENY 前缀：{err}"
+        );
+        assert!(err.contains("点了否"), "理由应当原样透出：{err}");
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "应当恰好问一次原生确认"
+        );
+        assert!(
+            !counter.exists(),
+            "拒绝必须发生在起进程之前，counter 不该出现"
+        );
+        assert!(!state.list_native.granted(&c), "拒绝不能留下原生授权");
+    })
+}
+
+/// F-29：列工具原生确认放行 → 同配置第二次列清单不再弹框（授权按指纹记），且复用同一进程。
+#[test]
+fn 列表原生确认放行后同配置只弹一次() {
+    block_on(async {
+        let counter = counter_path("list-confirm-allow");
+        let c = cfg_with(&[
+            "--tools=ping",
+            &format!("--counter={}", counter.to_string_lossy()),
+        ]);
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.confirmed.record(&c).expect("确认应当成功");
+
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let first = list_impl_with(&d, &state, "s1", |cfg: &ServerCfg| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(cfg.id, "s1");
+            assert!(!counter.exists(), "第一次确认时还不该起进程");
+            async { Ok::<(), String>(()) }
+        })
+        .await
+        .expect("确认放行后应当列清单成功");
+        assert_eq!(
+            first.tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            vec!["ping"],
+            "清单应当来自假服务"
+        );
+
+        list_impl_with(&d, &state, "s1", |_: &ServerCfg| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { Ok::<(), String>(()) }
+        })
+        .await
+        .expect("第二次同配置列清单应当成功");
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "同一份配置只问一次原生确认"
+        );
+        let lines = std::fs::read_to_string(&counter).expect("假服务应当写下 init");
+        assert_eq!(
+            lines.lines().collect::<Vec<_>>(),
+            vec!["init"],
+            "两次列清单应当复用同一进程"
+        );
+        let _ = std::fs::remove_file(&counter);
+    })
+}
+
+/// F-29：配置变更后旧原生授权失效 —— 重新列清单必须再弹一次，并起新进程。
+#[test]
+fn 列表原生确认配置变更后重新弹() {
+    block_on(async {
+        let counter = counter_path("list-confirm-cfg");
+        let a = cfg_with(&[
+            "--tools=ping",
+            &format!("--counter={}", counter.to_string_lossy()),
+        ]);
+        let state = McpState::default();
+        state.confirmed.record(&a).expect("确认应当成功");
+        list_impl_with(&doc(vec![a.clone()]), &state, "s1", |_| async {
+            Ok::<(), String>(())
+        })
+        .await
+        .expect("第一次列清单应当成功");
+
+        let mut b = a.clone();
+        b.args.push("--changed".to_string());
+        assert!(
+            !state.list_native.granted(&b),
+            "配置变了旧原生授权必须失效"
+        );
+        state.confirmed.record(&b).expect("重新确认应当成功");
+
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        list_impl_with(&doc(vec![b.clone()]), &state, "s1", |cfg: &ServerCfg| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(cfg.args, b.args, "确认回调应当收到新配置");
+            async { Ok::<(), String>(()) }
+        })
+        .await
+        .expect("配置变更后重新原生确认应当能列清单");
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "配置变更后必须重新弹一次"
+        );
+        let lines = std::fs::read_to_string(&counter).expect("假服务应当写下 init");
+        assert_eq!(
+            lines.lines().collect::<Vec<_>>(),
+            vec!["init", "init"],
+            "换配置应当起新进程"
+        );
+        let _ = std::fs::remove_file(&counter);
+    })
+}
+
+/// F-29：原生确认单飞闸门是列工具与调工具**共用**的 —— 已有确认未决时列清单直接拒绝，
+/// 不堆第二个模态框、不起进程、不记授权。
+#[test]
+fn 列表原生确认并发时只留一个() {
+    block_on(async {
+        let counter = counter_path("list-confirm-busy");
+        let c = cfg_with(&[
+            "--tools=ping",
+            &format!("--counter={}", counter.to_string_lossy()),
+        ]);
+        let d = doc(vec![c.clone()]);
+        let state = McpState::default();
+        state.confirmed.record(&c).expect("确认应当成功");
+
+        let held = state
+            .confirm_gate
+            .try_lock()
+            .expect("测试应当能占住确认闸门");
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let err = list_impl_with(&d, &state, "s1", |_: &ServerCfg| {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async { Ok::<(), String>(()) }
+        })
+        .await
+        .expect_err("已有确认未决时必须拒绝并发列清单");
+        drop(held);
+
+        assert!(
+            err.starts_with("MCP_DENY:"),
+            "并发占位要带 DENY 前缀：{err}"
+        );
+        assert_eq!(
+            calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "占位拒绝不应该再弹一次确认"
+        );
+        assert!(!counter.exists(), "占位拒绝不该起进程");
+        assert!(!state.list_native.granted(&c), "占位拒绝不能留下授权");
     })
 }
 

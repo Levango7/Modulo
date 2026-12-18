@@ -141,6 +141,62 @@ describe('listTools：补 serverName、透传 notice、只缓存成功', () => {
     expect('error' in good).toBe(false)
     expect(calls('mcp_list_tools')).toHaveLength(2)
   })
+
+  it('F-29 原生确认被拒（MCP_DENY:）被本会话记住：gather 不再每轮重问，显式 retry 才重新 invoke', async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'mcp_confirm') return null
+      if (cmd === 'mcp_list_tools') throw new Error('MCP_DENY:用户在原生确认里拒绝了这次列工具')
+      return null
+    })
+    const api = await make()
+    await api.confirm(server())
+
+    const denied = await api.listTools(server())
+    expect(denied).toEqual({ error: 'MCP_DENY:用户在原生确认里拒绝了这次列工具' })
+    expect(calls('mcp_list_tools')).toHaveLength(1)
+
+    // gather 每轮都会跑：记住拒绝后不能再 invoke（否则每轮都弹一次原生模态框）
+    const g = await api.gather([server()])
+    expect(calls('mcp_list_tools')).toHaveLength(1)
+    expect(g.skipped[0]).toContain('MCP_DENY:')
+    expect(g.skipped[0]).toContain('「文件服务」')
+
+    // 用户显式点「列工具」：retry=true 清掉记忆，重新问后端
+    invoke.mockResolvedValueOnce(toolsOut('s1'))
+    const good = await api.listTools(server(), { retry: true })
+    expect('error' in good).toBe(false)
+    expect(calls('mcp_list_tools')).toHaveLength(2)
+  })
+
+  it('F-29 重新允许本会话使用 / forget 也会清掉原生拒绝记忆', async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'mcp_confirm') return null
+      if (cmd === 'mcp_list_tools') throw new Error('MCP_DENY:用户拒绝')
+      return null
+    })
+    const api = await make()
+    await api.confirm(server())
+    await api.listTools(server())
+    expect(calls('mcp_list_tools')).toHaveLength(1)
+
+    // 再点一次「允许」= 重新给一次原生询问机会
+    await api.confirm(server())
+    invoke.mockResolvedValueOnce(toolsOut('s1'))
+    const good = await api.listTools(server())
+    expect('error' in good).toBe(false)
+    expect(calls('mcp_list_tools')).toHaveLength(2)
+
+    // forget 同样清记忆（配置变更 / 停用路径）
+    invoke.mockRejectedValueOnce('MCP_DENY:用户拒绝')
+    const api2 = await make()
+    await api2.confirm(server())
+    await api2.listTools(server())
+    api2.forget('s1')
+    await api2.confirm(server())
+    invoke.mockResolvedValueOnce(toolsOut('s1'))
+    const again = await api2.listTools(server())
+    expect('error' in again).toBe(false)
+  })
 })
 
 describe('gather：只拉「已确认且 enabled」，失败折成 skipped 且不拖垮整批', () => {
