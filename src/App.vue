@@ -77,8 +77,9 @@ import type { ReadToolSpec } from './vue/agentLane'
 import { createContextReader } from './vue/contextRead'
 import { createActionExec } from './vue/actionExec'
 import { createAgentForeground } from './vue/agentForeground'
-import { excerptWithDocs } from './vue/knowledge'
-import { excerptWithSkills } from './vue/skills'
+import { excerptWithDocs, type KnowledgeDoc } from './vue/knowledge'
+import { excerptWithSkills, type Skill } from './vue/skills'
+import type { MemoryEntry } from './vue/aiMemory'
 import { toolSpecs } from './vue/aiActions'
 import type { ArtifactTarget, TaskResumeRequest } from './vue/tasks'
 import { createSkills } from './vue/useSkills'
@@ -711,6 +712,33 @@ provide('memory', memory)
 const skills = createSkills(storage)
 provide('skills', skills)
 /**
+ * F-28：把记忆 / 资料 / 技能接进同一条内容撤销栈 —— 任务页直接改这三类库，Ctrl+Z 也能退回去。
+ * 快照与回填都在 App 级（三份 ref 由 App 持有），栈本身在 `contentHistory`（main.ts 提供）。
+ */
+interface LibrarySnapshot {
+  memory: MemoryEntry[]
+  docs: KnowledgeDoc[]
+  skills: Skill[]
+}
+function snapshotLibraries(): LibrarySnapshot {
+  return JSON.parse(
+    JSON.stringify({
+      memory: memory.entries.value,
+      docs: knowledge.docs.value,
+      skills: skills.skills.value,
+    }),
+  ) as LibrarySnapshot
+}
+contentHistory.setExtra({
+  snapshot: snapshotLibraries,
+  restore: (s) => {
+    const snap = s as LibrarySnapshot
+    memory.replaceAll(snap.memory)
+    knowledge.replaceAll(snap.docs)
+    skills.replaceAll(snap.skills)
+  },
+})
+/**
  * C11.4b：只读上下文读取器（主对话 context.read 与只读旁路共用）。
  * 依赖都在 App 级；reader 只取不写，不碰 toolRunner / 审批 / 任务账本。
  */
@@ -1062,9 +1090,18 @@ function artifactEditValue(t: ArtifactTarget): string | null {
   return null
 }
 function artifactEditSave(t: ArtifactTarget, text: string): string | null {
-  if (t.kind === 'memory') return memory.edit(t.id, text).join('；') || null
-  if (t.kind === 'knowledge') return knowledge.editText(t.id, text).join('；') || null
-  if (t.kind === 'skill') return skills.editText(t.id, text).join('；') || null
+  // F-28：库内编辑不进 cardData 的 deep watch，改之前先拍快照、成功后登记一步外部改动
+  if (t.kind === 'memory' || t.kind === 'knowledge' || t.kind === 'skill') {
+    const before = contentHistory.extraSnapshot()
+    const err =
+      t.kind === 'memory'
+        ? memory.edit(t.id, text).join('；')
+        : t.kind === 'knowledge'
+          ? knowledge.editText(t.id, text).join('；')
+          : skills.editText(t.id, text).join('；')
+    if (!err) contentHistory.recordExternal(before)
+    return err || null
+  }
   const at = artifactEditCard(t)
   if (!at) return '这张卡已经不在版面上'
   if (t.kind === 'todo') return cardDataApi.editTodo(t.id, text, at.module, at.card) ?? null

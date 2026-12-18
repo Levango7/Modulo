@@ -1065,6 +1065,99 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 
+  it('F-28 任务页改记忆 → Ctrl+Z 退回（库与盘都复原）→ Ctrl+Shift+Z 再改过去', async () => {
+    const errs: string[] = []
+    const page = await open({ replies: ['@@act {"type":"memory.add","text":"我偏好四象限"}', '好。'] }, errs)
+    await expand(page)
+    await ask(page, '记一下我的偏好')
+    await page.waitForSelector('[data-ai-acts]', { timeout: 15000 })
+    await click(page, '[data-ai-act-run]')
+    await page.waitForSelector('[data-ai-acts-note]', { timeout: 10000 })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
+
+    const memRaw = () =>
+      page.evaluate(() => localStorage.getItem('modulo.__stubdoc.modulo.memory.v1') ?? '')
+    expect(await memRaw()).toContain('我偏好四象限')
+
+    await click(page, '[data-artifact-edit]')
+    await page.$eval('[data-artifact-edit-input]', (el) => {
+      const t = el as HTMLTextAreaElement
+      t.value = '我偏好三栏'
+      t.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click(page, '[data-artifact-edit-save]')
+    await page.waitForFunction(
+      () => (localStorage.getItem('modulo.__stubdoc.modulo.memory.v1') ?? '').includes('我偏好三栏'),
+      { timeout: 10000 },
+    )
+
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.())
+    await page.keyboard.down('Control')
+    await page.keyboard.press('z')
+    await page.keyboard.up('Control')
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.memory.v1') ?? ''
+        return raw.includes('我偏好四象限') && !raw.includes('我偏好三栏')
+      },
+      { timeout: 10000 },
+    )
+
+    await page.keyboard.down('Control')
+    await page.keyboard.down('Shift')
+    await page.keyboard.press('z')
+    await page.keyboard.up('Shift')
+    await page.keyboard.up('Control')
+    await page.waitForFunction(
+      () => (localStorage.getItem('modulo.__stubdoc.modulo.memory.v1') ?? '').includes('我偏好三栏'),
+      { timeout: 10000 },
+    )
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('F-28 产物追加式备注：空备注拒收；写入后原产物不变、更正落盘且可见', async () => {
+    const errs: string[] = []
+    const page = await open({ replies: ['@@act {"type":"todo.add","text":"买牛奶"}', '好。'] }, errs)
+    await expand(page)
+    await ask(page, '加一条待办：买牛奶')
+    await page.waitForSelector('[data-ai-acts]', { timeout: 15000 })
+    await click(page, '[data-ai-act-run]')
+    await page.waitForSelector('[data-ai-acts-note]', { timeout: 10000 })
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-artifacts]', { timeout: 15000 })
+
+    const artifactBefore = await page.evaluate(() =>
+      JSON.stringify(JSON.parse(localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}').tasks?.[0]?.artifacts),
+    )
+
+    await click(page, '[data-artifact-note]')
+    await click(page, '[data-artifact-note-save]')
+    expect(await text(page, '[data-artifact-note-error]')).toContain('不能为空')
+
+    await page.$eval('[data-artifact-note-input]', (el) => {
+      const t = el as HTMLTextAreaElement
+      t.value = '实际买的是酸奶'
+      t.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click(page, '[data-artifact-note-save]')
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const cs = JSON.parse(raw).tasks?.[0]?.corrections ?? []
+        return cs.some((c: { text?: string }) => c.text === '实际买的是酸奶')
+      },
+      { timeout: 10000 },
+    )
+    expect(await text(page, '[data-artifact-correction]')).toContain('实际买的是酸奶')
+    expect(await exists(page, '[data-artifact-note-input]'), '保存后备注编辑器收起').toBe(false)
+    const artifactAfter = await page.evaluate(() =>
+      JSON.stringify(JSON.parse(localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}').tasks?.[0]?.artifacts),
+    )
+    expect(artifactAfter, '原产物记录不被改写').toBe(artifactBefore)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
   it('F-21 产物修订：同一便签追加两次 → 第二次连上一条 id，任务页显示同目标第 2 次', async () => {
     const errs: string[] = []
     const page = await open(

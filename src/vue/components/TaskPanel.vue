@@ -9,6 +9,8 @@
  * 1. **零执行、零 invoke、零计时器**：这一页只读账本与跳会话（与定时页同一条边界）。
  *    F-26 的「改这一条」也不破这条：本组件只调 App 给的窄口 `artifactEdit`，
  *    不 import store / 数据层 / 执行器；真正的写在 App 里走各数据层既有写函数。
+ *    F-28 的「备注」走本页已有的 tasks 窄口 `api.addCorrection`（与删除任务同一个口），
+ *    只追加、不改原产物记录。
  * 2. **不复制消息正文**：任务只存目标一行 + `conversationId`；全文在那次对话里。
  * 3. **如实说清没并入的东西**：定时 / 工作流的运行**没有**变成任务（v1），页面上写明，
  *    不让用户以为这里能看到全部运行。
@@ -18,11 +20,13 @@ import { computed, inject, nextTick, ref, type Ref } from 'vue'
 import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { TasksApi } from '../useTasks'
-import type { Task, TaskArtifact, TaskResumeRequest } from '../tasks'
+import type { Task, TaskArtifact, TaskCorrection, TaskResumeRequest } from '../tasks'
 import {
   TASK_STATUS_LABEL as STATUS_TEXT,
   TASK_STEP_STATUS_LABEL as STEP_TEXT,
   TASK_ARTIFACTS_MAX,
+  TASK_CORRECTIONS_MAX,
+  TASK_CORRECTION_TEXT_MAX,
   acceptanceText,
   artifactVersion,
   canResume,
@@ -135,6 +139,45 @@ function saveEditArtifact(a: TaskArtifact): void {
   }
   editingArtifact.value = null
   editError.value = null
+}
+
+/** F-28：某条产物下挂的追加式更正 / 备注（按时间正序；原产物本身不被改） */
+function notesOf(t: Task, a: TaskArtifact): TaskCorrection[] {
+  return (t.corrections ?? []).filter((c) => c.artifactId === a.id)
+}
+
+/** 正在写备注的产物 id / 草稿 / 拒收理由（一次只开一条） */
+const notingArtifact = ref<string | null>(null)
+const noteDraft = ref('')
+const noteError = ref<string | null>(null)
+
+function startNoteArtifact(a: TaskArtifact): void {
+  notingArtifact.value = a.id
+  noteDraft.value = ''
+  noteError.value = null
+}
+
+function cancelNoteArtifact(): void {
+  notingArtifact.value = null
+  noteError.value = null
+}
+
+function saveNoteArtifact(taskId: string, a: TaskArtifact): void {
+  const text = noteDraft.value.trim()
+  if (!text) {
+    noteError.value = '备注不能为空'
+    return
+  }
+  if (Array.from(text).length > TASK_CORRECTION_TEXT_MAX) {
+    noteError.value = `备注最多 ${TASK_CORRECTION_TEXT_MAX} 字`
+    return
+  }
+  if (!api?.addCorrection(taskId, a.id, text)) {
+    noteError.value = '这条产物已经不在了'
+    return
+  }
+  notingArtifact.value = null
+  noteError.value = null
 }
 
 function when(at: number): string {
@@ -339,6 +382,9 @@ async function resume(t: Task): Promise<void> {
               最近 {{ t.artifacts.length }} 项
             </template>
             <template v-else>产物：{{ t.artifacts.length }} 项</template>
+            <span v-if="t.corrections?.length" class="tp-artifact-notes-cap" data-artifact-notes-cap>
+              备注 {{ t.corrections.length }} 条{{ t.corrections.length >= TASK_CORRECTIONS_MAX ? `（仅保留最近 ${TASK_CORRECTIONS_MAX} 条）` : '' }}
+            </span>
           </span>
           <ul>
             <li v-for="a in t.artifacts" :key="a.id" :data-artifact-kind="a.kind">
@@ -364,6 +410,14 @@ async function resume(t: Task): Promise<void> {
                 @click="startEditArtifact(a)"
               >
                 改
+              </button>
+              <button
+                class="tp-artifact-note"
+                data-artifact-note
+                title="给这条产物追加一条更正 / 备注（不改原记录）"
+                @click="startNoteArtifact(a)"
+              >
+                备注
               </button>
               <button
                 v-if="canOpenArtifact(a)"
@@ -392,6 +446,31 @@ async function resume(t: Task): Promise<void> {
                   <span v-if="editError" class="tp-artifact-edit-err" data-artifact-edit-error>{{ editError }}</span>
                 </div>
               </div>
+              <div v-if="notingArtifact === a.id" class="tp-artifact-editor tp-artifact-note-editor">
+                <textarea
+                  v-model="noteDraft"
+                  class="tp-artifact-edit-input"
+                  data-artifact-note-input
+                  rows="2"
+                  :placeholder="`写更正或备注（最多 ${TASK_CORRECTION_TEXT_MAX} 字，不改原记录）`"
+                  :aria-label="`给「${a.label}」写更正或备注`"
+                />
+                <div class="tp-artifact-editor-actions">
+                  <button class="tp-artifact-edit-save tp-artifact-note-save" data-artifact-note-save @click="saveNoteArtifact(t.id, a)">
+                    追加
+                  </button>
+                  <button class="tp-artifact-edit-cancel tp-artifact-note-cancel" data-artifact-note-cancel @click="cancelNoteArtifact">
+                    取消
+                  </button>
+                  <span v-if="noteError" class="tp-artifact-edit-err" data-artifact-note-error>{{ noteError }}</span>
+                </div>
+              </div>
+              <ul v-if="notesOf(t, a).length" class="tp-artifact-notes" :data-artifact-notes="a.id">
+                <li v-for="c in notesOf(t, a)" :key="c.id" :data-artifact-correction="c.id">
+                  <span class="tp-artifact-note-text">更正 / 备注：{{ c.text }}</span>
+                  <span class="tp-artifact-note-time">{{ when(c.at) }}</span>
+                </li>
+              </ul>
             </li>
           </ul>
         </div>
@@ -861,7 +940,8 @@ async function resume(t: Task): Promise<void> {
 .tp-artifact-src,
 .tp-artifact-rev,
 .tp-artifact-open,
-.tp-artifact-edit {
+.tp-artifact-edit,
+.tp-artifact-note {
   flex: 0 0 auto;
   white-space: nowrap;
 }
@@ -887,7 +967,8 @@ async function resume(t: Task): Promise<void> {
   border-color: var(--accent);
   color: var(--text-1);
 }
-.tp-artifact-edit {
+.tp-artifact-edit,
+.tp-artifact-note {
   margin-left: 6px;
   padding: 0 6px;
   font-size: 10.5px;
@@ -897,9 +978,36 @@ async function resume(t: Task): Promise<void> {
   border-radius: 6px;
   cursor: pointer;
 }
-.tp-artifact-edit:hover {
+.tp-artifact-edit:hover,
+.tp-artifact-note:hover {
   border-color: var(--accent);
   color: var(--text-1);
+}
+/* F-28：追加式更正列表 —— 挂在被更正的产物行下面，不顶掉原产物 */
+.tp-artifacts ul.tp-artifact-notes {
+  flex: 1 1 100%;
+  margin: 2px 0 2px 10px;
+  padding-left: 8px;
+  border-left: 2px solid var(--line);
+  gap: 1px;
+}
+.tp-artifacts ul.tp-artifact-notes li {
+  font-size: 10.5px;
+  color: var(--text-3);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tp-artifact-note-text {
+  overflow-wrap: anywhere;
+}
+.tp-artifact-note-time {
+  opacity: 0.8;
+}
+.tp-artifact-notes-cap {
+  margin-left: 6px;
+  font-size: 10px;
+  color: var(--text-3);
 }
 /* F-26：编辑器独占一行（li 已允许换行），长文本三行起步 */
 .tp-artifact-editor {

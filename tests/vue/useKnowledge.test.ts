@@ -182,6 +182,20 @@ describe('useKnowledge：ref 响应式共享', () => {
   })
 })
 
+describe('F-28：useKnowledge.replaceAll 回填并落盘', () => {
+  it('整份替换后盘上同步；坏条目经 serialize→parse 清洗丢弃', () => {
+    const { api, disk, set } = makeKnowledge(serializeKnowledge([seedDoc()]))
+    api.replaceAll([seedDoc({ id: 'k-2', name: '换上的', text: '新正文' })])
+    expect(set).toHaveBeenCalledTimes(1)
+    expect(api.docs.value.map((d) => d.id)).toEqual(['k-2'])
+    expect(disk()[0]).toMatchObject({ id: 'k-2', name: '换上的', text: '新正文' })
+
+    api.replaceAll([{ ...seedDoc({ id: 'k-3' }), name: '   ' }])
+    expect(api.docs.value).toEqual([])
+    expect(disk()).toEqual([])
+  })
+})
+
 describe('F-26：useKnowledge.editText 落盘', () => {
   it('改正文即落盘；拒收理由回传且不写盘', () => {
     const { api, disk, set } = makeKnowledge(serializeKnowledge([seedDoc()]))

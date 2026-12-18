@@ -25,6 +25,8 @@ export interface SkillsApi {
   add(picked: readonly PickedSkill[]): string[]
   /** F-26：改正文；拒收理由逐条回给调用方，空数组 = 改好了 */
   editText(id: string, text: string): string[]
+  /** F-28：整份替换并落盘（撤销 / 重做回填用；清洗仍走 serialize→parse） */
+  replaceAll(list: readonly Skill[]): void
   remove(id: string): void
   clearAll(): void
 }
@@ -50,6 +52,10 @@ export function createSkills(storage: StorageAdapter): SkillsApi {
         save()
       }
       return r.rejected
+    },
+    replaceAll(list) {
+      skills.value = parseSkills(serializeSkills(list))
+      save()
     },
     remove(id) {
       skills.value = removeSkill(skills.value, id)

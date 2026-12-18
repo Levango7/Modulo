@@ -17,6 +17,7 @@ import {
   normalizeTasks,
   parseTasksDoc,
   appendTaskArtifact,
+  addTaskCorrection,
   recordVerification,
   removeTask,
   serializeTasks,
@@ -82,6 +83,8 @@ export interface TasksApi {
     artifact: { kind: string; label: string },
     meta?: ArtifactMeta,
   ): void
+  /** F-28：给某条产物追加一条更正 / 备注（不改原产物；找不到任务/产物或文本为空时静默跳过）；返回是否写入 */
+  addCorrection(taskId: string, artifactId: string, text: string): boolean
   /** 两步删除的第二下 */
   remove(id: string): void
 }
@@ -167,6 +170,12 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     recordArtifact(taskId, artifact, meta) {
       const next = appendTaskArtifact(tasks.value, taskId, artifact, stamp(), meta)
       if (next !== tasks.value) commit([...next])
+    },
+    addCorrection(taskId, artifactId, text) {
+      const next = addTaskCorrection(tasks.value, taskId, artifactId, text, stamp())
+      if (next === tasks.value) return false
+      commit([...next])
+      return true
     },
     findByConversation(conversationId) {
       return findTaskByConversation(tasks.value, conversationId)
