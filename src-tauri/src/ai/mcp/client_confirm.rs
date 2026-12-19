@@ -55,30 +55,17 @@ fn args_preview(args: &serde_json::Value) -> String {
     safe_display(&text, 240)
 }
 
+/// 弹系统原生「是 / 否」框：`Some(true)` = 用户点是，`Some(false)` = 用户点否 / 关框，
+/// `None` = 框根本没显示出来（系统失败，不能归咎于用户）。
 #[cfg(windows)]
-pub(super) fn native_confirm(
-    cfg: &ServerCfg,
-    tool: &str,
-    args: &serde_json::Value,
-) -> Result<(), String> {
+fn ask_native(caption: &str, text: &str) -> Option<bool> {
     use windows::core::HSTRING;
     use windows::Win32::UI::WindowsAndMessaging::{
         MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_YESNO,
     };
 
-    let server = safe_display(&cfg.name, 48);
-    let tool = safe_display(tool, 72);
-    let cmdline = command_preview(cfg);
-    let args = args_preview(args);
-    let text = HSTRING::from(format!(
-        "允许 Modulo 调用 MCP 服务「{server}」的工具「{tool}」吗？\n\n\
-         将运行：{cmdline}\n\
-         本次参数：{args}\n\n\
-         这会使用或启动一个外部程序，工具将按它自己的权限执行。\n\
-         参数超过显示上限时只显示前 240 个字符。\n\
-         选「否」或直接关闭对话框都不会执行。"
-    ));
-    let caption = HSTRING::from("Modulo · MCP 调用确认");
+    let text = HSTRING::from(text);
+    let caption = HSTRING::from(caption);
     // 不用 GetForegroundWindow 当 owner：那可能是别的进程的窗口，会把对话框挂错地方，
     // 甚至禁用用户正在用的应用。无 owner + MB_SETFOREGROUND 至少保证对话框被带到前台。
     let r = unsafe {
@@ -90,13 +77,56 @@ pub(super) fn native_confirm(
         )
     };
     if r == IDYES {
-        Ok(())
+        Some(true)
     } else if r.0 == 0 {
-        // 0 = 对话框根本没显示出来（可能是会话/桌面异常）。仍是 fail closed，但别把
-        // 系统失败说成「用户拒绝」，否则安全控件失效会被静默归咎于用户。
-        Err("原生确认无法显示，这次调用没有执行".to_string())
+        None
     } else {
-        Err("用户在原生确认里拒绝了这次 MCP 调用（没有执行）".to_string())
+        Some(false)
+    }
+}
+
+#[cfg(windows)]
+pub(super) fn native_confirm(
+    cfg: &ServerCfg,
+    tool: &str,
+    args: &serde_json::Value,
+) -> Result<(), String> {
+    let server = safe_display(&cfg.name, 48);
+    let tool = safe_display(tool, 72);
+    let cmdline = command_preview(cfg);
+    let args = args_preview(args);
+    let text = format!(
+        "允许 Modulo 调用 MCP 服务「{server}」的工具「{tool}」吗？\n\n\
+         将运行：{cmdline}\n\
+         本次参数：{args}\n\n\
+         这会使用或启动一个外部程序，工具将按它自己的权限执行。\n\
+         参数超过显示上限时只显示前 240 个字符。\n\
+         选「否」或直接关闭对话框都不会执行。"
+    );
+    match ask_native("Modulo · MCP 调用确认", &text) {
+        Some(true) => Ok(()),
+        None => Err("原生确认无法显示，这次调用没有执行".to_string()),
+        Some(false) => Err("用户在原生确认里拒绝了这次 MCP 调用（没有执行）".to_string()),
+    }
+}
+
+/// F-29：列工具清单的原生确认。列清单同样会启动外部进程，所以复用同一条
+/// 原生确认真值；文案写清「读取工具清单」而不是调用某个工具，避免误导。
+#[cfg(windows)]
+pub(super) fn native_confirm_list(cfg: &ServerCfg) -> Result<(), String> {
+    let server = safe_display(&cfg.name, 48);
+    let cmdline = command_preview(cfg);
+    let text = format!(
+        "允许 Modulo 启动 MCP 服务「{server}」并读取它的工具清单吗？\n\n\
+         将运行：{cmdline}\n\n\
+         这会使用或启动一个外部程序，它将以自己的权限执行。\n\
+         选「否」或直接关闭对话框都不会启动或连接这个服务。\n\
+         同一份连接配置在本次运行里只确认一次；配置改过会重新询问。"
+    );
+    match ask_native("Modulo · MCP 列工具确认", &text) {
+        Some(true) => Ok(()),
+        None => Err("原生确认无法显示，这次列工具没有执行".to_string()),
+        Some(false) => Err("用户在原生确认里拒绝了这次列工具（没有启动服务）".to_string()),
     }
 }
 
@@ -107,4 +137,9 @@ pub(super) fn native_confirm(
     _args: &serde_json::Value,
 ) -> Result<(), String> {
     Err("这个平台还没有原生确认，已拒绝这次 MCP 调用（不会在无确认的情况下执行）".to_string())
+}
+
+#[cfg(not(windows))]
+pub(super) fn native_confirm_list(_cfg: &ServerCfg) -> Result<(), String> {
+    Err("这个平台还没有原生确认，已拒绝这次列工具（不会在无确认的情况下启动服务）".to_string())
 }

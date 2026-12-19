@@ -202,7 +202,7 @@ function toolsHint(s: McpServer): string {
   if (!gate.value) return '总开关关着，开了才能连'
   if (!s.enabled) return '这条服务已停用，先启用它'
   if (!mcpExec.isConfirmed(s.id)) return '先允许本会话使用，再列工具'
-  return '看这个服务有哪些工具；第一次要拉起子进程，可能要几秒'
+  return '看这个服务有哪些工具；第一次要拉起子进程并弹系统原生确认，可能要几秒'
 }
 
 /**
@@ -226,7 +226,8 @@ async function showTools(s: McpServer): Promise<void> {
   // 连点两下不发两趟：第一次就要 spawn 子进程，第二趟纯属白等
   if (!canListTools(s) || rowOf(s.id).loading) return
   setRow(s.id, { ...emptyRow(), loading: true })
-  const r = await mcpExec.listTools(s)
+  // F-29：显式点「列工具」= 重试意图，清掉「原生确认被拒」的本会话记忆重新询问
+  const r = await mcpExec.listTools(s, { retry: true })
   // 联合类型靠 `'error' in r` 分（与 `mcp.ts` 的 AddResult 同一手法）
   if ('error' in r) {
     setRow(s.id, { ...emptyRow(), error: r.error })
