@@ -11,6 +11,15 @@
 
 ## 未发布
 
+### F-31 上下文来源回执 v1（RAG 溯源，2026-12-19）
+
+- `aiChat` 新增 `ContextReceipt` + `contextReceipt(...)`；`aiMemory.memoryInjectedCount` 与
+  `memoryBlock` 共用预算挑选逻辑。用户首轮在 `ChatTurn.sources` 记下 chip / 附件 / 常驻记忆
+  实际注入条数 / 引用块是否超预算截断（自动续轮不重复记）。
+- ChatDock 在用户气泡下显示「本轮上下文来源」回执：资料 / 技能 / 卡片 chip（点开复用深链）、
+  文件、常驻记忆条数、截断提示；只记确定注入的事实，不证明模型实际引用。
+- 单测 +6（3281）、E2E +1（250）。
+
 ### F-30 MCP 子进程环境变量收紧（2026-12-19）
 
 - `wire.rs` 起 MCP 子进程前 `env_clear()` + 按系统必需变量白名单（Windows：PATH / PATHEXT /

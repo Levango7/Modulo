@@ -12,6 +12,7 @@ import {
   MEMORY_MAX,
   MEMORY_TEXT_MAX,
   memoryBlock,
+  memoryInjectedCount,
   memoryWhen,
   newMemoryId,
   parseMemoryDoc,
@@ -109,6 +110,17 @@ describe('AI 记忆：注入 system 块（预算从最早的开始丢）', () =>
 
   it('预算小到一条都放不下 → null（不注入半截头）', () => {
     expect(memoryBlock([entry()], 10)).toBeNull()
+    expect(memoryInjectedCount([], 400)).toBe(0)
+    expect(memoryInjectedCount([entry()], 10)).toBe(0)
+  })
+
+  it('F-31 memoryInjectedCount 与 memoryBlock 同口径：超预算只数真正放下的', () => {
+    const entries = Array.from({ length: 30 }, (_, i) => entry({ id: `m${i}`, text: `记忆条目第 ${i} 号` }))
+    const b = memoryBlock(entries, 400)!
+    const body = b.split('\n').filter((l) => l.startsWith('- '))
+    expect(memoryInjectedCount(entries, 400)).toBe(body.length)
+    expect(memoryInjectedCount(entries, 400)).toBeLessThan(entries.length)
+    expect(memoryInjectedCount([entry()], 10000)).toBe(1)
   })
 })
 

@@ -1158,6 +1158,33 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 
+  it('F-31 上下文来源回执：@资料 发送后用户气泡下列出注入来源，点开跳知识库', async () => {
+    const errs: string[] = []
+    const page = await open(
+      { docs: [{ id: 'k-ctx', name: '验收清单.md', text: '交付 A' }], reply: '好。' },
+      errs,
+    )
+    await expand(page)
+    await page.type('[data-chat-input]', '@')
+    await page.waitForSelector('[data-chat-picker] [data-pick]', { timeout: 10000 })
+    await click(page, '[data-chat-picker] [data-pick]')
+    await ask(page, '按资料列要点')
+    await page.waitForSelector('[data-chat-sources]', { timeout: 15000 })
+    const srcText = await text(page, '[data-chat-sources]')
+    expect(srcText).toContain('本轮上下文来源')
+    expect(srcText).toContain('资料《验收清单.md》')
+
+    const chip = await page.$eval('[data-chat-sources] [data-source-kind="knowledge"]', (el) => ({
+      id: el.getAttribute('data-source-id'),
+      text: el.textContent?.trim() ?? '',
+    }))
+    expect(chip).toEqual({ id: 'k-ctx', text: '资料《验收清单.md》' })
+
+    await page.click('[data-chat-sources] [data-source-kind="knowledge"]')
+    await page.waitForSelector('[data-knowledge-page]', { timeout: 10000 })
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
   it('F-21 产物修订：同一便签追加两次 → 第二次连上一条 id，任务页显示同目标第 2 次', async () => {
     const errs: string[] = []
     const page = await open(

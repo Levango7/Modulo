@@ -170,6 +170,24 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(h.calls).toHaveLength(0)
   })
 
+  it('F-31 用户首轮在 user turn 上记上下文来源回执；自动续轮不重复记', async () => {
+    const h = make()
+    const chip = { id: 'd1', module: 'knowledge', title: '验收清单.md', label: '验收清单.md' }
+    h.deps.memoryEntries.value = [{ id: 'm1', text: '偏好', at: 1 }]
+    h.deps.excerptOf = () => '资料正文'
+    await h.api.runTurn('按资料说', [chip], [])
+    const firstUser = h.turns.value.find((t) => t.role === 'user')
+    expect(firstUser?.sources).toEqual({
+      chips: [chip],
+      files: [],
+      memory: { included: 1, total: 1 },
+      truncated: false,
+    })
+    await h.api.runTurn('结果回喂', [chip], [], 'auto')
+    const users = h.turns.value.filter((t) => t.role === 'user')
+    expect(users.at(-1)?.sources, '自动续轮不重复记来源回执').toBeUndefined()
+  })
+
   it('正常收尾：建任务、done 结算、清 busy、交回队列', async () => {
     const h = make()
     await h.api.runTurn('你好', [], [])

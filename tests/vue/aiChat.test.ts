@@ -14,6 +14,7 @@ import {
   charsLabel,
   compactHistory,
   contextBlock,
+  contextReceipt,
   contextUsage,
   excerptFor,
   filesSummary,
@@ -674,6 +675,49 @@ describe('组装请求', () => {
     const u2 = contextUsage([choice()], () => 'x'.repeat(5000))
     expect(u2.over, '5000 字远超 2000 预算 ⇒ over').toBe(true)
     expect(u2.cards).toBe(1)
+  })
+})
+
+describe('F-31：上下文来源回执（RAG 溯源 v1）', () => {
+  const chip = choice({ id: 'd1', module: 'knowledge', title: '验收清单.md', label: '验收清单.md' })
+  const file = { name: 'a.txt', content: 'x', chars: 1, truncated: true }
+
+  it('什么都没带 → null（不渲染空气回执）', () => {
+    expect(contextReceipt([], [], [], () => '')).toBeNull()
+  })
+
+  it('chip + 附件 + 记忆照实记；引用块超预算标 truncated', () => {
+    const r = contextReceipt([chip], [file], [{ id: 'm1', text: '偏好', at: 1 }], () => '正文')!
+    expect(r).toEqual({
+      chips: [chip],
+      files: [{ name: 'a.txt', chars: 1, truncated: true }],
+      memory: { included: 1, total: 1 },
+      truncated: false,
+    })
+    const over = contextReceipt([chip], [], [], () => 'x'.repeat(5000))!
+    expect(over.truncated).toBe(true)
+    expect(over.memory).toEqual({ included: 0, total: 0 })
+  })
+
+  it('只带文件 / 只带记忆也能成立（chips 为空不是 null）', () => {
+    expect(contextReceipt([], [file], [], () => '')?.files).toEqual([
+      { name: 'a.txt', chars: 1, truncated: true },
+    ])
+    const memOnly = contextReceipt([], [], [{ id: 'm1', text: '偏好', at: 1 }], () => '')!
+    expect(memOnly.chips).toEqual([])
+    expect(memOnly.memory).toEqual({ included: 1, total: 1 })
+  })
+
+  it('记忆超预算：included < total 如实标注入了几条', () => {
+    const entries = Array.from({ length: 30 }, (_, i) => ({
+      id: `m${i}`,
+      text: `记忆条目第 ${i} 号` + '长'.repeat(150),
+      at: 1,
+    }))
+    const r = contextReceipt([], [], entries, () => '')!
+    expect(r.memory.total).toBe(30)
+    expect(r.memory.included).toBeGreaterThan(0)
+    expect(r.memory.included).toBeLessThan(30)
   })
 })
 

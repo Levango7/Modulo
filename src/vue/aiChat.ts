@@ -33,7 +33,7 @@ import type {
 import { TOOL_ENTRIES } from './toolRegistry'
 import { actionPrompt, stripActionLines, type ActStep, type AiAction, type PlanRange } from './aiActions'
 import { TASK_STEP_STATUS_LABEL, type ArtifactTarget } from './tasks'
-import { memoryBlock, type MemoryEntry } from './aiMemory'
+import { memoryBlock, memoryInjectedCount, type MemoryEntry } from './aiMemory'
 import { countdownOf, elapsedOf, habitOf, ledgerEntriesOf, matrixOf, notesOf, stickyOf, todosOf } from './instanceData'
 // 单向依赖：knowledge 只从这边拿**类型**（`import type`，运行时擦除），这边从这里拿一个常量。
 // 反过来 import 会成环 —— 别把 `docExcerpt` 挪进来。
@@ -80,6 +80,11 @@ export interface ChatTurn {
   actionsNote?: string
   /** v1.2：这一轮请求用到的引用快照 —— 「照做」之后的自动续轮沿用它（@卡片 的上下文不丢） */
   usedChips?: CardChoice[]
+  /**
+   * F-31：这一轮**注入给模型的上下文来源回执**（会话内、不落盘）。
+   * 只在用户首轮（round 1 / origin user）填；历史回放不带（未改 Rust 历史 schema）。
+   */
+  sources?: ContextReceipt
 }
 
 /**
@@ -902,6 +907,35 @@ export function contextUsage(
     used += 2 + `## ${c.label}\n${body}`.length
   }
   return { used, max, cards: chips.length, over: used > max }
+}
+
+export interface ContextReceipt {
+  chips: CardChoice[]
+  files: { name: string; chars: number; truncated: boolean }[]
+  memory: { included: number; total: number }
+  /** 引用块超过 CONTEXT_MAX 被 contextBlock 截断（块尾已明说） */
+  truncated: boolean
+}
+
+/**
+ * F-31：这一轮注入给模型的上下文来源回执。**只记确定的事实**：选了哪些 chip、
+ * 带了哪些附件、按预算实际注入几条记忆、引用块是否被截断。
+ * 不声称「模型实际引用了哪一条」—— 模型如何使用上下文无法由前端证明。
+ */
+export function contextReceipt(
+  chips: readonly CardChoice[],
+  files: readonly MountedFile[],
+  memoryEntries: readonly MemoryEntry[],
+  excerptOf: (c: CardChoice) => string,
+  max: number = CONTEXT_MAX,
+): ContextReceipt | null {
+  if (!chips.length && !files.length && !memoryEntries.length) return null
+  return {
+    chips: chips.map((c) => ({ id: c.id, module: c.module, title: c.title, label: c.label })),
+    files: files.map((f) => ({ name: f.name, chars: f.chars, truncated: f.truncated })),
+    memory: { included: memoryInjectedCount(memoryEntries), total: memoryEntries.length },
+    truncated: contextUsage(chips, excerptOf, max).over,
+  }
 }
 
 /**
