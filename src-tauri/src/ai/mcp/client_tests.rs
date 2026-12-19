@@ -822,3 +822,58 @@ fn 原生确认并发时只留一个() {
         assert!(!counter.exists(), "占位拒绝不该起进程");
     })
 }
+
+/// F-30：MCP 子进程只继承白名单系统环境变量 —— 父进程里的密钥类 / 可注入代码变量
+/// 看不到，但 PATH、HOME / USERPROFILE 等启动必需变量还在（真 node 子进程 + 协议回显）。
+#[test]
+fn 子进程不继承父进程密钥类环境变量() {
+    block_on(async {
+        let secret = "modulo-test-secret-9f3a";
+        std::env::set_var("MODULO_TEST_SECRET", secret);
+        // NODE_OPTIONS 是可注入代码的环境变量（也不在白名单里）；用无害值，万一被测窗口内
+        // 有别的测试起 node 也不会被影响。
+        std::env::set_var("NODE_OPTIONS", "--no-warnings");
+        let c = cfg_with(&["--env-echo"]);
+        let spawned = Session::spawn_with_timeout(&c, Duration::from_secs(5));
+        std::env::remove_var("MODULO_TEST_SECRET");
+        std::env::remove_var("NODE_OPTIONS");
+        let mut s = spawned.expect("会话应当起得来");
+        s.ensure_ready().await.expect("initialize 应当成功");
+
+        let v = s
+            .request(
+                "tools/call",
+                Some(pure::call_params("env_probe", Some(json!({})))),
+            )
+            .await
+            .expect("tools/call 应当成功");
+        let r = parse_call_tool_result(&v).expect("结果形状应当合法");
+        let text = r
+            .content
+            .iter()
+            .filter_map(|c| c.text.as_deref())
+            .collect::<Vec<_>>()
+            .join("");
+        let dump: Value = serde_json::from_str(&text).expect("假服务应当回 JSON 环境快照");
+        assert!(
+            dump["secret"].is_null(),
+            "MODULO_TEST_SECRET 不该传给 MCP 子进程：{text}"
+        );
+        assert!(
+            !text.contains(secret),
+            "密钥值不能出现在子进程环境里：{text}"
+        );
+        assert!(
+            dump["nodeOptions"].is_null(),
+            "NODE_OPTIONS 不该传给 MCP 子进程：{text}"
+        );
+        assert!(
+            dump["path"].is_string() && !dump["path"].as_str().unwrap_or("").is_empty(),
+            "PATH 等启动必需变量应保留：{text}"
+        );
+        assert!(
+            dump["home"].is_string() && !dump["home"].as_str().unwrap_or("").is_empty(),
+            "HOME / USERPROFILE 应保留：{text}"
+        );
+    })
+}

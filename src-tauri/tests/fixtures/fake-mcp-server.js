@@ -19,6 +19,9 @@
 //   --counter=<file>     initialize 记 `init`，每次 tools/call 记 `call <name>`；
 //                        拒绝路径是否起过进程、成功路径起了几次，都靠它取证。
 //
+// F-30 追加（可选参数，可与任意模式组合）：
+//   --env-echo           tools/call 的文本结果改成环境快照 JSON（证明密钥不继承、PATH 还在）。
+//
 // 协议取 `state.rs` 的固定 id：initialize 的 id 是数字 1，回包必须带同一个 id 与 jsonrpc 2.0。
 
 // 注意：仓根 `package.json` 是 `"type": "module"`，这里必须用 ESM import —— 写 `require`
@@ -49,6 +52,14 @@ const counterFile = counterArg
 
 function note(line) {
   if (counterFile) fs.appendFileSync(counterFile, line + '\n')
+}
+
+// F-30：--env-echo 让 tools/call 回一份环境快照（不写文件，只走协议结果）。
+// 按不区分大小写取键：Windows 的环境变量名大小写不敏感。
+const envEcho = process.argv.slice(2).includes('--env-echo')
+const pickEnv = (name) => {
+  const hit = Object.keys(process.env).find((k) => k.toLowerCase() === name.toLowerCase())
+  return hit === undefined ? null : process.env[hit]
 }
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
@@ -97,7 +108,17 @@ rl.on('line', (line) => {
   if (msg.method === 'tools/call') {
     const name = String(msg.params && msg.params.name ? msg.params.name : '')
     note('call ' + name)
-    const text = toolNames.length > 0 ? 'called ' + name : 'ok'
+    const text = envEcho
+      ? JSON.stringify({
+          name,
+          secret: pickEnv('MODULO_TEST_SECRET'),
+          path: pickEnv('PATH'),
+          home: pickEnv('USERPROFILE') ?? pickEnv('HOME'),
+          nodeOptions: pickEnv('NODE_OPTIONS'),
+        })
+      : toolNames.length > 0
+        ? 'called ' + name
+        : 'ok'
     reply(msg.id, { content: [{ type: 'text', text }], isError: false })
   }
 })
