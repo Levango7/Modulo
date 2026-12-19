@@ -302,6 +302,12 @@ async fn run_chat(
             let Some(frame) = parse_sse_data_line(&line) else {
                 continue;
             };
+            // HTTP 200 的 SSE 里也可能来一帧 `{"error":…}`（上游限流/过载常见）。
+            // 以前它没有 choices 就被 parse 当空帧跳过 —— 用户看到的半截回答按正常
+            // 收尾结算。流内错误必须走与 HTTP 错误同一条 Error → Done{error} 路径。
+            if let Some(message) = frame.error {
+                return Err(format!("模型服务在流中报错：{message}"));
+            }
             if let Some(delta) = frame.content {
                 reply.push_str(&delta);
                 sink.send(AiEvent::Text { delta })

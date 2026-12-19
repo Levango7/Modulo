@@ -26,6 +26,25 @@ pub(crate) struct SseFrame {
     pub content: Option<String>,
     /// 工具调用增量（一帧可能带多个 index 的片）
     pub tool_calls: Vec<ToolCallDelta>,
+    /// 流内错误帧（HTTP 200 的 SSE 里也可能带 `{"error": …}`）。
+    /// 以前这种帧的 `choices` 缺省为空，会被当"什么都没带"静默跳过 —— 整轮反而按
+    /// 正常收尾结算。这里如实搬出来，由命令层记成 Error。
+    pub error: Option<String>,
+}
+
+/// 流内错误 → 一句能给用户看的文本（折成一行、限 200 字；空 / 畸形给稳定兜底）。
+fn sse_error_text(err: &serde_json::Value) -> String {
+    let raw = match err {
+        serde_json::Value::String(s) => s.as_str(),
+        _ => err.get("message").and_then(|m| m.as_str()).unwrap_or(""),
+    };
+    let one = raw.replace('\r', " ").replace('\n', " ");
+    let text: String = one.trim().chars().take(200).collect();
+    if text.is_empty() {
+        "模型服务在流中报错".to_string()
+    } else {
+        text
+    }
 }
 
 /// 一行 `data:` 载荷 → 一帧。忽略注释行/心跳/畸形行（诚实跳过，不中断流）；
@@ -42,6 +61,9 @@ pub(crate) fn parse_sse_data_line(line: &str) -> Option<SseFrame> {
     struct Wire {
         #[serde(default)]
         choices: Vec<WireChoice>,
+        /// OpenAI 兼容服务的流内错误形状：`{"error":{"message":"…"}}` 或 `{"error":"…"}`
+        #[serde(default)]
+        error: Option<serde_json::Value>,
     }
     #[derive(Deserialize)]
     struct WireChoice {
@@ -70,6 +92,12 @@ pub(crate) fn parse_sse_data_line(line: &str) -> Option<SseFrame> {
         arguments: Option<String>,
     }
     let wire: Wire = serde_json::from_str(payload).ok()?;
+    if let Some(err) = wire.error {
+        return Some(SseFrame {
+            error: Some(sse_error_text(&err)),
+            ..SseFrame::default()
+        });
+    }
     let delta = wire.choices.into_iter().next()?.delta;
     // 空串不是增量：每轮开头都有一帧只带 role 的 delta，推给前端只是白跑一次 IPC
     let content = delta.content.filter(|c| !c.is_empty());
@@ -92,6 +120,7 @@ pub(crate) fn parse_sse_data_line(line: &str) -> Option<SseFrame> {
         done: false,
         content,
         tool_calls,
+        error: None,
     })
 }
 
@@ -159,5 +188,25 @@ mod tests {
         assert_eq!(frame.tool_calls[0].index, 1);
         assert!(frame.tool_calls[0].id.is_none());
         assert_eq!(frame.tool_calls[0].args.as_deref(), Some("{}"));
+    }
+
+    /// 流内错误帧以前被 "choices 为空" 静默跳过 —— 用户看到的是半截回答按正常收尾。
+    #[test]
+    fn sse_流内错误如实搬出() {
+        let frame = parse_sse_data_line(
+            r#"data: {"error":{"message":"upstream overloaded","type":"server_error"}}"#,
+        )
+        .expect("错误帧不是空帧");
+        assert_eq!(frame.error.as_deref(), Some("upstream overloaded"));
+        assert!(frame.content.is_none());
+        assert!(frame.tool_calls.is_empty());
+        assert!(!frame.done);
+        // 字符串形状仍然收；空 message 给稳定兜底；换行折成一行
+        let as_string = parse_sse_data_line(r#"data: {"error":"rate limited"}"#).unwrap();
+        assert_eq!(as_string.error.as_deref(), Some("rate limited"));
+        let empty = parse_sse_data_line(r#"data: {"error":{"type":"x"}}"#).unwrap();
+        assert_eq!(empty.error.as_deref(), Some("模型服务在流中报错"));
+        let wrapped = parse_sse_data_line("data: {\"error\":{\"message\":\"a\\nb\"}}").unwrap();
+        assert_eq!(wrapped.error.as_deref(), Some("a b"));
     }
 }
