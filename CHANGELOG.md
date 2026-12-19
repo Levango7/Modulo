@@ -11,6 +11,15 @@
 
 ## 未发布
 
+### F-30 MCP 子进程环境变量收紧（2026-12-19）
+
+- `wire.rs` 起 MCP 子进程前 `env_clear()` + 按系统必需变量白名单（Windows：PATH / PATHEXT /
+  SystemRoot / ComSpec / TEMP / TMP / USERPROFILE / APPDATA / LOCALAPPDATA / ProgramFiles 等；
+  非 Windows：PATH / HOME / USER / TMPDIR / LANG 等）从父进程复制；父进程里的 token / 密钥类
+  变量与 `NODE_OPTIONS` 不再传给 MCP server。
+- 假 server 新增 `--env-echo`，真子进程测试断言 `MODULO_TEST_SECRET` 不可见、`PATH` 与
+  HOME/USERPROFILE 仍在；Rust 单测 270 → 271。
+
 ### F-29 MCP 列工具也过原生确认（2026-12-19）
 
 - `mcp_list_tools` 起子进程前也过 Windows 原生 MessageBox 确认（`ListNativeGrant` 按 server id

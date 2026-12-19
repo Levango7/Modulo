@@ -45,6 +45,57 @@ impl Drop for Session {
     }
 }
 
+/// F-30：MCP 子进程只继承**运行必需的系统环境变量**，不裸继承父进程全部环境 ——
+/// 否则任何登记过的 MCP server 都能读到本机环境里的 token / 密钥。
+///
+/// 白名单故意只覆盖定位可执行文件、解释器 / 运行时和临时目录所需的最小集合；
+/// `NODE_OPTIONS` 之类可注入代码的变量**不放行**。配置级显式 env 通道另立切片，本轮不做。
+fn child_env_allowlist() -> &'static [&'static str] {
+    #[cfg(windows)]
+    {
+        &[
+            "PATH",
+            "PATHEXT",
+            "SystemRoot",
+            "windir",
+            "ComSpec",
+            "SystemDrive",
+            "TEMP",
+            "TMP",
+            "USERPROFILE",
+            "HOMEDRIVE",
+            "HOMEPATH",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "ProgramData",
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "CommonProgramFiles",
+            "CommonProgramFiles(x86)",
+            "NUMBER_OF_PROCESSORS",
+            "PROCESSOR_ARCHITECTURE",
+            "OS",
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        &[
+            "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE",
+            "TZ",
+        ]
+    }
+}
+
+/// 按白名单清空后重建子进程环境：值取自父进程当前环境；白名单外的变量一概不传。
+fn scrub_child_env(command: &mut Command) {
+    command.env_clear();
+    for key in child_env_allowlist() {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+}
+
 impl Session {
     /// 起进程 + 起读线程 + 把 `initialize` 写出去（同步）。等回话在 [`Self::ensure_ready`]。
     /// 生产路径：超时取单源 `mcpCallMs`，`scripts/net-policy-check.mjs` 的 `wired` 断言钉着
@@ -58,13 +109,17 @@ impl Session {
         cfg: &ServerCfg,
         timeout: Duration,
     ) -> Result<Session, String> {
-        let mut child = Command::new(&cfg.command)
+        let mut command = Command::new(&cfg.command);
+        command
             .args(&cfg.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             // stderr 不接：MCP 只走 stdout，混进来会污染帧。代价是 server 自己的报错
             // 看不到 —— 如实记，本笔不假装有日志。
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        // F-30：先清空父进程环境，只把白名单里的系统变量放进来。
+        scrub_child_env(&mut command);
+        let mut child = command
             .spawn()
             .map_err(|e| format!("启动「{}」失败（命令 {}）：{e}", cfg.name, cfg.command))?;
         let stdin = child.stdin.take().ok_or("拿不到子进程的 stdin")?;
