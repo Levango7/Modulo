@@ -641,6 +641,17 @@ describe('组装请求', () => {
     expect(out).toHaveLength(2)
   })
 
+  it('原生工具通道：toolsEnabled 时不再同时注入 @@act 文字协议（工具定义只在 tools 里）', () => {
+    const toolsOn = buildMessages([turn()], [], () => '', [], 8000, null, true)
+    expect(toolsOn[0].content).not.toContain('@@act')
+    expect(toolsOn[0].content).not.toContain('@@plan')
+    // 来源边界与走哪条工具通道无关：仍在每次请求的 system 里
+    expect(toolsOn[0].content).toContain('【来源：MCP 外部】')
+    // 文字通道 / 老调用点（没有第七参）保持旧行为 —— 能力说明不能两边都消失
+    expect(buildMessages([turn()], [], () => '', [], 8000, null, false)[0].content).toContain('@@act')
+    expect(buildMessages([turn()], [], () => '')[0].content).toContain('@@act')
+  })
+
   it('引用块有预算：超了要明说被截断，不能静默变成"就这些"', () => {
     const block = contextBlock([choice()], () => 'x'.repeat(5000))!
     expect(block.length).toBeLessThanOrEqual(2000 + '（引用内容过长，已截断）'.length + 1)

@@ -350,6 +350,7 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       const statusTask =
         deps.tasks?.tasks.value.find((x) => x.id === turnTaskId) ??
         (turnTaskId ? undefined : turnTask)
+      const supportsTools = provider?.supportsTools ?? false
       const agentStatus = buildAgentStatus({
         task: statusTask,
         round,
@@ -363,8 +364,8 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
         memoryEntries.value,
         historyCharsOf(provider),
         agentStatus,
+        supportsTools,
       )
-      const supportsTools = provider?.supportsTools ?? false
       if (supportsTools && !turnTools) {
         turnTools = await deps.prepareTools()
         // 等待期间世界可能已经变了（新对话 / 切会话 / 卸载）：这一趟请求作废

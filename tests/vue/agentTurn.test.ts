@@ -207,6 +207,16 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(h.requests[1]!.messages.at(-1)?.content).not.toContain('【来源：MCP 外部】')
   })
 
+  it('原生工具通道：请求 system 不再同时带 @@act 文字协议；文字通道仍带', async () => {
+    const native = make({ supportsTools: true })
+    await native.api.runTurn('你好', [], [])
+    expect(native.calls).toHaveLength(1)
+    expect(native.requests[0]!.messages[0]!.content).not.toContain('@@act')
+    const textual = make({ supportsTools: false })
+    await textual.api.runTurn('你好', [], [])
+    expect(textual.requests[0]!.messages[0]!.content).toContain('@@act')
+  })
+
   it('F-21：工具写结果的真实目标随产物落账（目标 id 不从标签猜）', async () => {
     const h = make({
       supportsTools: true,

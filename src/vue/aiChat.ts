@@ -1139,6 +1139,12 @@ export function buildMessages(
    * 当完整历史，追加尾消息会污染 transcript；状态块本身已有标签隔离。
    */
   agentStatus: string | null = null,
+  /**
+   * 原生 tool-calling 已开启：本轮工具清单已随请求下发，就不再同时注入 `@@act` 文字协议说明。
+   * 两套协议并存会让模型左右互搏，也白付约 2800 字符的 system 开销（2026-12-20 审计）。
+   * 缺省 false = 老调用点 / 不支持工具的服务照旧走 `@@act`。
+   */
+  toolsEnabled: boolean = false,
 ): OutgoingMsg[] {
   // C12：共享纯函数边界自己再夹一次，别把“上限”留给调用方纪律（Infinity / 超大值兜底）
   const budget = historyCharsOf({ historyChars: historyBudget })
@@ -1147,7 +1153,14 @@ export function buildMessages(
   // 能力说明（第十二笔「AI 动手」）：**每次都带** —— 模型得一直知道"可以动手"，
   // 不然只有引用了卡片那几轮才想得起来摆卡。仍只有一条 system（块 / 记忆 / 摘要 / 说明 /
   // 状态栏拼在一起）。
-  const sys = [block, memoryBlock(memory), compacted.summary, actionPrompt(), sourcePolicy(), agentStatus]
+  const sys = [
+    block,
+    memoryBlock(memory),
+    compacted.summary,
+    toolsEnabled ? null : actionPrompt(),
+    sourcePolicy(),
+    agentStatus,
+  ]
     .filter((s): s is string => !!s)
     .join('\n\n')
   return [{ role: 'system', content: sys }, ...compacted.kept]
