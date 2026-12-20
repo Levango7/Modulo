@@ -37,6 +37,14 @@ export interface ScheduledRunnerApi {
   running: Ref<boolean>
 }
 
+export interface ScheduledRunnerOptions {
+  /**
+   * 前后台并发策略（2026-12-21）：**后台每个 job 起跑前先等前台空闲**（前台优先）。
+   * 只做「起跑前」这一道：后台开跑后用户再发消息，两者仍可并行（不抢占在飞的后台）。
+   */
+  waitUntilIdle?: () => Promise<void>
+}
+
 /** cron / workflow 注入的统一「跑一次」入口（替代它们自己 invoke ai_chat） */
 export type ScheduledRunAgent = (
   prompt: string,
@@ -125,7 +133,10 @@ async function runOne(host: ScheduledHost, job: Job): Promise<ScheduledRunOutcom
  * 给一个后台宿主套上串行队列：`run()` 入队并返回该次结果；同一时刻只跑一个，
  * 上一个跑完（busy 回 false）才轮到下一个。不同任务互不影响（每个都 reset）。
  */
-export function createScheduledRunner(host: ScheduledHost): ScheduledRunnerApi {
+export function createScheduledRunner(
+  host: ScheduledHost,
+  opts: ScheduledRunnerOptions = {},
+): ScheduledRunnerApi {
   const pending = ref(0)
   const running = ref(false)
   const queue: Job[] = []
@@ -139,6 +150,15 @@ export function createScheduledRunner(host: ScheduledHost): ScheduledRunnerApi {
         const job = queue.shift()!
         pending.value = queue.length
         running.value = true
+        if (opts.waitUntilIdle) {
+          try {
+            await opts.waitUntilIdle()
+          } catch (err) {
+            // 等前台失败也不能让队列卡死：这一条按错误交结果，下一条照跑
+            job.resolve({ text: '', error: String(err), conversationId: null })
+            continue
+          }
+        }
         job.resolve(await runOne(host, job))
       }
     } finally {

@@ -11,6 +11,17 @@
 
 ## 未发布
 
+### Loop v2 第 9 刀：前后台并发第一刀 —— 后台起跑前等前台空闲（2026-12-21）
+
+- `createScheduledRunner(host, opts?: { waitUntilIdle?: () => Promise<void> })`：drain 循环在
+  `runOne` 之前 `await waitUntilIdle()`（后台 job 起跑前先等前台空闲 = 前台优先）。
+  等的时候 `running=true`、`pending` 照旧；等待抛错 → 该 job `{ text:'', error, conversationId:null }`，
+  队列继续（不卡死）。
+- `App.vue`：`foregroundIdle()` 用 `watch(agentForeground.busy)` 等 front busy=false，
+  传给 `createScheduledRunner(scheduledHost, { waitUntilIdle: foregroundIdle })`。
+- 只管**起跑前**：后台跑起来后前台再发消息仍可并行（不抢占）；无超时 / 无优先级。
+- 测试：scheduledAgent +1；单测 3337 → **3338 通过**（3340 条 / 181 文件）。
+
 ### Loop v2 第 8 刀：后台待审批也进侧栏 / 悬停角标（2026-12-21）
 
 - `App.vue`：`approvalBadgeCount = computed(() => agentForeground.run.approvalCount.value +

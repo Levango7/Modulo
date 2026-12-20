@@ -654,3 +654,5 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   `scheduledHost.resolveApproval`）；删掉 auto-deny。仍只有任务页可见、无 badge、无超时。
 - **2026-12-21**：Loop v2 第 8 刀 —— 侧栏 / 侧坞的审批角标把后台待审批也算进去
   （`approvalBadgeCount = 前台 approvalCount + scheduledApprovals.length`）；title 指明去任务页。
+- **2026-12-21**：Loop v2 第 9 刀 —— 前后台并发第一刀：`createScheduledRunner(host,
+  { waitUntilIdle })`，后台 job **起跑前**先等前台 busy=false（前台优先）；不抢占、无超时。

@@ -301,3 +301,26 @@
 - 两处 badge 的 title 改为「对话里的去对话坞，后台（定时 / 工作流）的去任务页」。
 - 不新增按钮 / 不跳转，仍只有任务页能点允许 / 拒绝；Chrome 的 badge 只数个数。
 - 没跑 E2E；没有单测改动（只是 App 装配）。
+
+---
+
+## Loop v2 · 第 9 刀：前后台并发第一刀 —— 后台起跑前等前台空闲（2026-12-21）
+
+> 第 5 刀后后台宿主与前台并行，两个 run 可能同时占着模型 / 同一份任务账本。先做最容易
+> 说清的一条：**后台每个 job 起跑前先等前台空闲**（前台优先）。不做抢占 / 优先级 / 取消。
+
+- `scheduledAgent.ts`：`createScheduledRunner(host, opts: ScheduledRunnerOptions = {})`，
+  `opts.waitUntilIdle?: () => Promise<void>`；drain 循环在 `runOne` 之前 `await waitUntilIdle()`。
+  等待期间 `running=true`、`pending` 仍按排队数；等待抛错 → 该 job 直接 resolve
+  `{ text: '', error, conversationId: null }`，`continue` 下一条（队列不卡死）。
+- `App.vue`：`foregroundIdle()` —— 用 `watch(agentForeground.busy)` 等 busy 回 false；
+  `createScheduledRunner(scheduledHost, { waitUntilIdle: foregroundIdle })`。
+- 只做「**起跑前**」：后台已开跑后用户再发消息 → 两者仍可并行（不抢占在飞的后台）。
+  `waitUntilIdle` 只给 App 装配用；测试 / 老调用不传 → 行为与之前一致。
+- 仍待：真正的前后台互斥 / 优先级 / 限流、后台等待前台过久怎么办（当前无超时）。
+
+### 测试
+
+- `scheduledAgent.test.ts` +1：`waitUntilIdle` 未 resolve 前 `runTurn` 不被调用；resolve 后
+  才调用一次；第二次等待 reject → 该 job error 结果、`runTurn` 仍只调 1 次、`running=false`。
+- 单测 3337 → **3338 通过**（3340 条 / 181 文件）。

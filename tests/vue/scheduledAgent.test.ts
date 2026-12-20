@@ -212,3 +212,51 @@ describe('pendingScheduledApprovals：后台待审批步骤（推给任务页）
     expect(pendingScheduledApprovals([])).toEqual([])
   })
 })
+
+describe('createScheduledRunner.waitUntilIdle：前台优先的起跑前等待', () => {
+  it('前台忙时先等；等完才 runTurn；等待抛错 → error 结果且后续 job 继续', async () => {
+    const turns = ref<unknown[]>([])
+    const busy = ref(false)
+    const providerId = ref('')
+    const notice = ref<string | null>(null)
+    const runTurn = vi.fn(async (prompt: string) => {
+      turns.value = [assistant(`答:${prompt}`)]
+    })
+    const host = {
+      turns,
+      busy,
+      providerId,
+      notice,
+      reset: () => {
+        turns.value = []
+      },
+      runTurn,
+      currentConversationId: () => null,
+    } as unknown as ScheduledHost
+
+    let release!: () => void
+    let calls = 0
+    const waitUntilIdle = vi.fn(() => {
+      calls += 1
+      if (calls === 1) {
+        return new Promise<void>((resolve) => {
+          release = resolve
+        })
+      }
+      return Promise.reject(new Error('等前台炸了'))
+    })
+    const runner = createScheduledRunner(host, { waitUntilIdle })
+    const p = runner.run('a', 'p1')
+    expect(runTurn).not.toHaveBeenCalled()
+    expect(runner.running.value).toBe(true)
+    await vi.waitFor(() => expect(waitUntilIdle).toHaveBeenCalledTimes(1))
+    release()
+    expect(await p).toEqual({ text: '答:a', conversationId: null })
+    expect(runTurn).toHaveBeenCalledTimes(1)
+
+    const r2 = await runner.run('b', 'p1')
+    expect(r2.error).toContain('等前台炸了')
+    expect(runTurn).toHaveBeenCalledTimes(1)
+    expect(runner.running.value).toBe(false)
+  })
+})

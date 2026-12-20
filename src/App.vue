@@ -1273,7 +1273,18 @@ const scheduledHost = createAgentForeground({
   mcpExec: mcpExecution,
   taskResume: null,
 })
-const scheduledRunner = createScheduledRunner(scheduledHost)
+/** 前后台并发策略（2026-12-21）：后台 job 起跑前先等前台空闲（前台优先；不抢占在跑的后台） */
+const foregroundIdle = (): Promise<void> =>
+  new Promise((resolve) => {
+    if (!agentForeground.busy.value) return resolve()
+    const stop = watch(agentForeground.busy, (busy) => {
+      if (!busy) {
+        stop()
+        resolve()
+      }
+    })
+  })
+const scheduledRunner = createScheduledRunner(scheduledHost, { waitUntilIdle: foregroundIdle })
 scheduledRun = (prompt, providerId) => scheduledRunner.run(prompt, providerId)
 /** 后台写工具不再自动拒绝：任务页列出 `step === 'pending'` 的后台工具，用户点了才走。 */
 const scheduledApprovals = computed(() => pendingScheduledApprovals(scheduledHost.turns.value))
