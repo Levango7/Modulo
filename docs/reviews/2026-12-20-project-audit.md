@@ -614,3 +614,8 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   maxOutputTokens、价格与成本上限、token-aware 压缩（原路线图 v2/v3，未做）。
 - **2026-12-20**：同一分支的 7.1 / 7.2 两项修复（原生工具通道不再注入 `@@act` 说明；
   SSE 流内错误帧不再被吞）见 §7。
+- **2026-12-20**：上下文预算 v2 已实现 —— provider `contextWindow` / `maxOutputTokens`、
+  离线 token 估算与 `fitMessagesToWindow` 二分裁剪（配了窗口才启用）、
+  超限时不发请求并给出可读报错、Rust 只在配置时发 `max_tokens`。
+  正本：[TOKEN-BUDGET.md](../design/TOKEN-BUDGET.md)。仍缺：真实 tokenizer、价格/月预算、
+  上下文窗口自动识别（原 v3）。

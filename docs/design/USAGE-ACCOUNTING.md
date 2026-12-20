@@ -82,6 +82,9 @@
 
 ## 六、后续（不在本次）
 
+- **2026-12-20 后续**：`contextWindow` / `maxOutputTokens` / token-aware 裁剪已作为 v2 落地，
+  见 [TOKEN-BUDGET.md](TOKEN-BUDGET.md)。本节下面几行写于 v1 时点，保留作历史。
+
 - v2：provider `contextWindow` + `maxOutputTokens`；`max_tokens` 只在配置了时发；
 - v2：请求前预算检查 + 超限提示；按 token 压缩 / 裁剪；
 - v3：本地月累计、成本表（需可维护价目）、费用上限；

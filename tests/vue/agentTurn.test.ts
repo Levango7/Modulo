@@ -17,13 +17,20 @@ import type { ToolSpecLite } from '../../src/vue/aiActions'
 import { createTasks } from '../../src/vue/useTasks'
 import { memoryStorage } from '../../src/vue/store'
 
-const provider = (supportsTools = false, historyChars?: number): AiProvider => ({
+const provider = (
+  supportsTools = false,
+  historyChars?: number,
+  contextWindow?: number,
+  maxOutputTokens?: number,
+): AiProvider => ({
   id: 'p1',
   kind: 'openai-compatible',
   baseUrl: 'http://127.0.0.1:1234',
   model: 'm',
   supportsTools,
   ...(historyChars !== undefined ? { historyChars } : {}),
+  ...(contextWindow !== undefined ? { contextWindow } : {}),
+  ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
 })
 
 const tool = (name = 'todo_add'): ToolSpecLite => ({
@@ -50,6 +57,8 @@ function make(
   over: {
     supportsTools?: boolean
     historyChars?: number
+    contextWindow?: number
+    maxOutputTokens?: number
     script?: (call: number) => AiEvent[]
     late?: boolean
     /** 流内模拟用户按停止（done 仍会到达）：核验必须跳过 */
@@ -119,7 +128,9 @@ function make(
     stoppable: run.stoppable,
     notice: run.notice,
     conversationId: ref<string | null>(null),
-    providers: computed(() => [provider(over.supportsTools, over.historyChars)]),
+    providers: computed(() => [
+      provider(over.supportsTools, over.historyChars, over.contextWindow, over.maxOutputTokens),
+    ]),
     autoCorrect: () => over.autoCorrect === true,
     providerId: ref('p1'),
     thinking: ref('off'),
@@ -267,6 +278,48 @@ describe('C11.3 agentTurn：运行循环', () => {
       totalTokens: 36,
       calls: 2,
     })
+  })
+
+  it('上下文预算 v2：配了 contextWindow，超长历史被 token-aware 裁剪后仍发送', async () => {
+    const h = make({ supportsTools: true, contextWindow: 4000, maxOutputTokens: 500 })
+    h.turns.value = Array.from({ length: 8 }, (_, i) => ({
+      role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `第${i}号 ` + '旧'.repeat(496),
+      status: 'done' as const,
+      error: null,
+    }))
+    await h.api.runTurn('新问题', [], [])
+    expect(h.calls).toHaveLength(1)
+    const req = h.requests[0]!
+    const totalChars = req.messages.reduce((n, m) => n + m.content.length, 0)
+    // 不裁剪时 8 条旧消息 ≈ 4000 字全在；裁剪后明显更小，但最新消息还在
+    expect(totalChars).toBeLessThan(3600)
+    expect(req.messages.at(-1)).toEqual({ role: 'user', content: '新问题' })
+    expect(h.turns.value.at(-1)?.status).toBe('done')
+  })
+
+  it('上下文预算 v2：最小档仍超 ⇒ 报错、零请求、turn error、busy 清掉', async () => {
+    const h = make({ supportsTools: true, contextWindow: 1200, maxOutputTokens: 1024 })
+    await h.api.runTurn('你好', [], [])
+    expect(h.calls).toHaveLength(0)
+    expect(h.requests).toHaveLength(0)
+    expect(h.turns.value.at(-1)?.status).toBe('error')
+    expect(h.turns.value.at(-1)?.error).toContain('上下文窗口')
+    expect(h.run.busy.value).toBe(false)
+  })
+
+  it('上下文预算 v2：没配 contextWindow ⇒ 不启用裁剪（历史原样保留，老行为）', async () => {
+    const h = make({ supportsTools: true, contextWindow: undefined })
+    h.turns.value = Array.from({ length: 8 }, (_, i) => ({
+      role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `第${i}号 ` + '旧'.repeat(496),
+      status: 'done' as const,
+      error: null,
+    }))
+    await h.api.runTurn('新问题', [], [])
+    const req = h.requests[0]!
+    expect(req.messages.length).toBe(10) // system + 8 条旧消息 + 新问题
+    expect(req.messages.reduce((n, m) => n + m.content.length, 0)).toBeGreaterThan(4000)
   })
 
   it('F-21：工具写结果的真实目标随产物落账（目标 id 不从标签猜）', async () => {

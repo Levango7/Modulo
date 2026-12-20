@@ -205,6 +205,9 @@ const GATED_VUE_MODULES = [
   // 判据全是纯函数，且**分类错了不报错、只白屏**（漏一个目的地 = 那个页渲染出空白；
   // 多一个目的地 = 两套渲染分支抢同一页）。所以它进受测层，分类改动当场被断言钉住。
   'src/vue/pages.ts',
+  // 上下文预算 v2（2026-12-20）：离线 token 估算 + 窗口二分裁剪。
+  // 纯函数、无 IO；是「发之前不发爆窗口」的唯一口径，必须锁住。
+  'src/vue/tokenBudget.ts',
 ]
 
 /** 仓库内按源码解析引擎包（与 vite.config.ts 同一条约定） */
@@ -451,6 +454,9 @@ export default defineConfig({
         // isPlaceholderPage）的分支被 13 个目的地穷举打满，实测 100% —— 锁满。
         // 语义同 openUI：以后这里长出 if / 兜底而没测，当场红。
         'src/vue/pages.ts': { branches: 100 },
+        // 上下文预算 v2（2026-12-20）：估算是启发式（ASCII ÷4 / 非 ASCII 1），
+        // fit 的二分与 over 两条路都被 tests/vue/tokenBudget.test.ts 钉住 —— 实测后锁满。
+        'src/vue/tokenBudget.ts': { branches: 100 },
 
         // ── 逐文件棘轮：6 个低于 90 的引擎文件 ─────────────────────────────
         'packages/engine/src/breakpoints.ts': { branches: 75 },
@@ -465,4 +471,3 @@ export default defineConfig({
     },
   },
 })
-

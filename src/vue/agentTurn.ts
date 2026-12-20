@@ -50,6 +50,7 @@ import { selfCorrectPrompt, shouldSelfCorrect } from './selfCorrect'
 import { toolElapsedMs, type ToolAsk } from './toolExec'
 import { historyCharsOf } from './historyPolicy'
 import type { TraceDecision } from './toolTrace'
+import { estimateTokens, fitMessagesToWindow } from './tokenBudget'
 
 /** 一轮对话。比 `ChatTurn` 多的是纯内存派生量（不落盘、不进历史）。 */
 export type Turn = ChatTurn & {
@@ -363,19 +364,39 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
         maxRounds: MAX_TOOL_ROUNDS,
         pendingApprovals: run.pendingApprovals(),
       })
-      const messages = buildMessages(
-        turns.value,
-        usedChips,
-        excerptOf,
-        memoryEntries.value,
-        historyCharsOf(provider),
-        agentStatus,
-        supportsTools,
-      )
       if (supportsTools && !turnTools) {
         turnTools = await deps.prepareTools()
         // 等待期间世界可能已经变了（新对话 / 切会话 / 卸载）：这一趟请求作废
         if (!run.isCurrent(token)) return
+      }
+      const activeTools = supportsTools ? (turnTools ?? deps.fallbackTools()) : []
+      const buildFor = (chars: number): ReturnType<typeof buildMessages> =>
+        buildMessages(
+          turns.value,
+          usedChips,
+          excerptOf,
+          memoryEntries.value,
+          chars,
+          agentStatus,
+          supportsTools,
+        )
+      const configuredChars = historyCharsOf(provider)
+      let messages = buildFor(configuredChars)
+      if (provider?.contextWindow) {
+        // 上下文预算 v2：配了窗口才启用 token-aware 裁剪（没配 = 老行为逐字不变）。
+        // 二分只改历史字符预算；system / 工具 / 状态栏照旧。最小档仍超 ⇒ 抛错不发请求。
+        const fit = fitMessagesToWindow(buildFor, {
+          contextWindow: provider.contextWindow,
+          maxOutputTokens: provider.maxOutputTokens,
+          configuredChars,
+          toolTokens: activeTools.length ? estimateTokens(JSON.stringify(activeTools)) : 0,
+        })
+        messages = fit.messages
+        if (fit.over) {
+          throw new Error(
+            `估算输入 ${fit.promptTokens} tokens 超过可用预算 ${fit.allowedTokens}（上下文窗口 ${provider.contextWindow}，已压到最小历史仍放不下）—— 调大上下文窗口、调小输出上限，或减少引用 / 记忆后重试`,
+          )
+        }
       }
       const r = await agentStream.run(
         {
@@ -384,7 +405,7 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
           messages,
           thinking: thinking.value,
           attachments: usedFiles.map((f) => ({ name: f.name, content: f.content })),
-          ...(supportsTools ? { tools: turnTools ?? deps.fallbackTools() } : {}),
+          ...(supportsTools ? { tools: activeTools } : {}),
           round,
         },
         token,

@@ -28,6 +28,10 @@ pub(crate) struct ProviderCfg {
     /// 让服务端在流末尾回报 token 用量。缺省 false（不认识的网关零变化）
     #[serde(default)]
     pub stream_usage: bool,
+    /// 上下文预算 v2：单次回答上限（tokens）。配了才在请求体里带 `max_tokens`，
+    /// 同时前端把它当作窗口里的输出预留。缺省 None = 不设（老行为）
+    #[serde(default)]
+    pub max_output_tokens: Option<u32>,
 }
 
 #[derive(Deserialize, Default)]

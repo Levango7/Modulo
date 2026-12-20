@@ -185,6 +185,7 @@ pub async fn ai_chat(
             outgoing,
             tools.as_deref(),
             cfg.stream_usage,
+            cfg.max_output_tokens,
             &token,
             &sink,
         )
@@ -245,6 +246,7 @@ async fn run_chat(
     messages: Vec<Msg>,
     tools: Option<&[ToolSpec]>,
     stream_usage: bool,
+    max_tokens: Option<u32>,
     token: &CancellationToken,
     sink: &Channel<AiEvent>,
 ) -> Result<ChatOutcome, String> {
@@ -257,7 +259,7 @@ async fn run_chat(
         .build()
         .map_err(|_| HTTP_CLIENT_FAILED.to_string())?;
     // 请求体在 request.rs 组装（`tools` 的线形状与"没有就不发"都由那边保证）
-    let body = chat_body(model, &messages, true, tools, stream_usage);
+    let body = chat_body(model, &messages, true, tools, stream_usage, max_tokens);
     let mut req = client
         .post(format!("{}/chat/completions", base.trim_end_matches('/')))
         .json(&body);
@@ -382,7 +384,7 @@ pub async fn ai_summarize(
         .build()
         .map_err(|_| HTTP_CLIENT_FAILED.to_string())?;
     // 摘要永远不带 tools（它不是 agent 循环的一环），`None` 保证请求体里没这个字段
-    let body = chat_body(&cfg.model, &messages, false, None, false);
+    let body = chat_body(&cfg.model, &messages, false, None, false, None);
     let mut req = client
         .post(format!(
             "{}/chat/completions",

@@ -358,3 +358,52 @@ describe('F-20 自动补一轮开关（AI 文档顶层字段）', () => {
     expect(parseAiDoc(JSON.stringify(opened))).toHaveLength(1)
   })
 })
+
+describe('上下文预算 v2：contextWindow / maxOutputTokens', () => {
+  const draft = {
+    kind: 'openai-compatible' as const,
+    baseUrl: 'https://api.example.com/v1',
+    model: 'gpt-4o-mini',
+    supportsTools: false,
+  }
+
+  it('checkDraft：范围内的整数放行；小数 / 越界拒；输出上限必须小于窗口', () => {
+    expect(checkDraft({ ...draft, contextWindow: 1_024 })).toBeNull()
+    expect(checkDraft({ ...draft, contextWindow: 2_000_000, maxOutputTokens: 131_072 })).toBeNull()
+    expect(checkDraft({ ...draft, contextWindow: 1_023 })).toContain('上下文窗口')
+    expect(checkDraft({ ...draft, contextWindow: 2_000_001 })).toContain('上下文窗口')
+    expect(checkDraft({ ...draft, contextWindow: 128_000.5 })).toContain('上下文窗口')
+    expect(checkDraft({ ...draft, maxOutputTokens: 15 })).toContain('输出上限')
+    expect(checkDraft({ ...draft, maxOutputTokens: 131_073 })).toContain('输出上限')
+    expect(checkDraft({ ...draft, maxOutputTokens: 100.5 })).toContain('输出上限')
+    expect(checkDraft({ ...draft, contextWindow: 8_000, maxOutputTokens: 8_000 })).toBe(
+      '输出上限必须小于上下文窗口',
+    )
+    expect(checkDraft({ ...draft, contextWindow: 8_000, maxOutputTokens: 7_999 })).toBeNull()
+  })
+
+  it('读档往返：合法整数保留、缺键不补、坏值 / 越界不猜', () => {
+    const on = [P({ contextWindow: 128_000, maxOutputTokens: 4_096 })]
+    expect(parseAiDoc(serializeAiDoc(on))).toEqual(on)
+    expect(parseAiDoc('{"providers":[{"id":"a"}]}')[0].contextWindow).toBeUndefined()
+    const bad = parseAiDoc('{"providers":[{"id":"a","contextWindow":1000,"maxOutputTokens":15}]}')[0]!
+    expect(bad.contextWindow).toBeUndefined()
+    expect(bad.maxOutputTokens).toBeUndefined()
+    expect(parseAiDoc('{"providers":[{"id":"a","contextWindow":"128000"}]}')[0].contextWindow).toBeUndefined()
+    expect(JSON.parse(serializeAiDoc([P()])).providers[0].contextWindow).toBeUndefined()
+    expect(JSON.parse(serializeAiDoc([P()])).providers[0].maxOutputTokens).toBeUndefined()
+  })
+
+  it('add / update 随草稿写入：合法保留、缺省不写、越界丢掉', () => {
+    const added = addProvider([], 'p-new', { ...draft, contextWindow: 32_000, maxOutputTokens: 2_048 })
+    expect(added[0]).toMatchObject({ contextWindow: 32_000, maxOutputTokens: 2_048 })
+    const kept = updateProvider(added, 'p-new', { ...draft, contextWindow: 64_000, maxOutputTokens: 4_096 })
+    expect(kept[0]).toMatchObject({ contextWindow: 64_000, maxOutputTokens: 4_096 })
+    const updated = updateProvider(added, 'p-new', draft)
+    expect(updated[0].contextWindow).toBeUndefined()
+    expect(updated[0].maxOutputTokens).toBeUndefined()
+    const bad = addProvider([], 'p-bad', { ...draft, contextWindow: 500, maxOutputTokens: 1 })
+    expect(bad[0].contextWindow).toBeUndefined()
+    expect(bad[0].maxOutputTokens).toBeUndefined()
+  })
+})

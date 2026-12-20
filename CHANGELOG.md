@@ -11,6 +11,27 @@
 
 ## 未发布
 
+### 上下文预算 v2：contextWindow / maxOutputTokens / token-aware 裁剪（2026-12-20）
+
+- provider 新增两个可选数字（`ai-settings.v1`，留空 = 不启用）：`contextWindow`
+  （1024–2,000,000 tokens）与 `maxOutputTokens`（16–131,072，且须小于 contextWindow）。
+  读档 / 序列化 / 增改 / `checkDraft` 全走校验；老文档零变化。设置页「实验室」新增
+  两个输入框（`data-ai-context-window` / `data-ai-max-output-tokens`）。
+- 新纯模块 `src/vue/tokenBudget.ts`：`estimateTokens`（ASCII 4 字符 / token 向上取整、
+  非 ASCII 1 码点 / token、每消息 +4 —— **是估算不是 tokenizer**）；`estimateMessagesTokens`；
+  `outputReserveTokens`（没配 maxOutputTokens 时默认 1024）；`fitMessagesToWindow`
+  （在 contextWindow − 输出预留 − 工具 schema 估算内，对历史字符预算做二分）。
+- `agentTurn`：**配了 contextWindow 才启用**。buildMessages 闭包在 [0, historyChars] 内二分找
+  最大可容纳档；最小档（buildMessages 的 2000 字符下限）仍超 ⇒ 发请求**之前**抛错
+  （气泡 error、任务 failed、队列暂停，零请求），报错带估算 tokens / 可用预算 / 窗口与改法。
+  未配 contextWindow ⇒ 老行为逐字不变。
+- Rust：`ProviderCfg.max_output_tokens: Option<u32>` → `run_chat` → `chat_body(..., max_tokens)`；
+  只在 `Some(n>0)` 时写 `max_tokens`；`ai_summarize` 仍 None。旧请求体没有这个键。
+- 受测层新增 `src/vue/tokenBudget.ts`（branches 100 地板）；新增 `tests/vue/tokenBudget.test.ts` 7 条，
+  aiSettings +3、agentTurn +3；单测 3284 → **3297 通过**（3299 条 / 178 文件）。
+- 未做：真实 tokenizer、价格 / 月预算（v3）、上下文窗口自动识别、历史原文改写。
+  设计正本：`docs/design/TOKEN-BUDGET.md`。
+
 ### 用量计量 v1：usage → 任务累计 → 任务页（2026-12-20）
 
 - 契约：`AiEvent` 新增 `usage` 事件
