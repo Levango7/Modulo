@@ -1446,6 +1446,62 @@ export function markToolCallExecuted(
   return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
 }
 
+/** canonical JSON：对象键排序（同参不同键序 = 同签名） */
+function stableJsonValue(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(stableJsonValue)
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>
+    const out: Record<string, unknown> = {}
+    for (const k of Object.keys(o).sort()) out[k] = stableJsonValue(o[k])
+    return out
+  }
+  return v
+}
+
+function shortHash(s: string): string {
+  let h = 2166136261
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return (h >>> 0).toString(36)
+}
+
+/**
+ * Loop v2 语义级幂等（2026-12-21）：同名同参数（键序无关）→ 同一个 `sig:` 键。
+ * 序列化不了（循环引用）折成 `{}` —— 宁可当空参数签名，不让它抛。
+ */
+export function toolCallSigKey(name: string, args: unknown): string {
+  let body = '{}'
+  try {
+    body = JSON.stringify(stableJsonValue(args ?? {})) ?? '{}'
+  } catch {
+    body = '{}'
+  }
+  return `sig:${name}#${shortHash(body)}`
+}
+
+/** 记一条语义级幂等键到最近一次 run（环形口径同 markToolCallExecuted；key 是 `sig:` 形式） */
+export function markToolSigExecuted(
+  tasks: readonly Task[],
+  id: string,
+  key: string,
+  at: number,
+): readonly Task[] {
+  if (!key || key.length > TASK_RUN_EXECUTED_KEY_MAX) return tasks
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = task.runs.length - 1
+  const run = task.runs[runIdx]
+  if (!run) return tasks
+  const prev = run.executedCalls ?? []
+  if (prev.includes(key)) return tasks
+  const executedCalls = [...prev, key].slice(-TASK_RUN_EXECUTED_MAX)
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, executedCalls } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
+}
+
 /** 整条任务的用量累计（所有 run 相加）；一个 run 都没有 usage ⇒ null（界面不显示）。 */
 export function taskUsageTotal(task: Task): RunUsage | null {
   let out: RunUsage | null = null

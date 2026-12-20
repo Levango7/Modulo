@@ -562,3 +562,34 @@
 - `agentTurn.test.ts` +1：恢复时继承 → 首轮 toolStart(id=x1) 的 `(1,x1)` 已在上 run 成功过 →
   `runStep` 不被调用，直接回灌「幂等跳过」并续到第 2 轮。
 - 单测 3359 → **3362 通过**（3364 条 / 181 文件）；tasks 覆盖 100%。
+
+---
+
+## Loop v2 · 第 17 刀：语义级幂等（同名同参数）—— 只对恢复继承来的 sig 键生效（2026-12-21）
+
+> 第 16 刀只挡同 id 重放。这一刀补「同名同参数」签名键：上一 run 成功过的签名，新 run
+> 换了个 id 也跳过。
+
+- `toolCallSigKey(name, args)`：canonical JSON（对象键排序，数组保序）+ FNV-1a 32 位 base36
+  → `sig:<name>#<hash>`；`args ?? {}`；`JSON.stringify → undefined` 或循环引用 throw 折成 `{}`。
+- `markToolSigExecuted(tasks, id, key, at)` + `TasksApi.markToolSignature`：把 `sig:` 键并进
+  最近 run 的 `executedCalls`（与 id 键同数组、同环形上限）→ 第 16 刀的 `inheritExecutedCalls`
+  自然把它们带到新 run。
+- `agentTurn`：runToolPhase 成功（`r.ok`）后 `doneKeys.add(sigKey)` + `markToolSignature`；
+  跳过判据 = `(callKey && doneKeys.has(callKey)) || inheritedSigs.has(sigKey)`。
+- **关键约束（评估集发现）**：`sig:` 键只在「恢复时从上一 run 继承来的」集合（`inheritedSigs`）
+  里参与判定；**同一 run 内重复同名同参数（例如 12 轮 `context_read{}`）照常执行**。
+  第一版把这些也算 doneKeys → `agentEval` 的 round-limit 场景从 12 次调用变 1 次、红；已修。
+
+### 边界
+
+- 只对「上一 run 成功过 + 同名同参数」；更早 run 的不带。
+- 32 位 hash 碰撞理论存在；参数含不可序列化值退化为 `{}`（可能与真空参同签名）。
+- 同 run 的重复同名同参数不拦（有意：评估集的连续重读依赖它）；E2E 未跑。
+
+### 测试
+
+- `tasks.test.ts` +2：sig 键（键序 / 数组 / nullish / 循环 / 数字键）、markToolSigExecuted 各分支。
+- `useTasks.test.ts` +1：markToolSignature 落盘；`agentTurn.test.ts` +1：恢复后新 id 同名同参 →
+  跳过 runStep（`executedCalls` 里带 sig 键）。
+- 单测 3362 → **3366 通过**（3368 条 / 181 文件）；tasks 覆盖 100%；typecheck / build 绿。

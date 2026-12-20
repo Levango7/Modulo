@@ -15,6 +15,7 @@ import type { AiProvider } from '../../src/vue/aiSettings'
 import type { ToolResult } from '../../src/vue/aiChat'
 import type { ToolSpecLite } from '../../src/vue/aiActions'
 import { createTasks } from '../../src/vue/useTasks'
+import { toolCallSigKey } from '../../src/vue/tasks'
 import { createUsageLedger } from '../../src/vue/useUsageLedger'
 import { memoryStorage } from '../../src/vue/store'
 
@@ -1042,5 +1043,30 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(h.runStep).not.toHaveBeenCalled()
     expect(h.calls).toHaveLength(2)
     expect(h.tasks!.tasks.value[0]!.runs[1]!.executedCalls).toEqual(['1:x1'])
+  })
+
+  it('Loop v2 语义级幂等：上一 run 同名同参数（sig: 键）已成功过 → 新 id 同调用也跳过 runStep', async () => {
+    const sig = toolCallSigKey('context_read', {})
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      onBeginTask: (tasks, id) => {
+        tasks.saveCheckpoint(id, { round: 2, pending: ['调用「看一眼卡片」：ok'], at: 1 })
+        tasks.markToolSignature(id, sig)
+        tasks.reopen(id)
+      },
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'brand_new_id', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '跳过了' }, { t: 'done', reason: 'stop' }],
+    })
+    await h.api.runTurn('继续', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    expect(h.runStep).not.toHaveBeenCalled()
+    expect(h.calls).toHaveLength(2)
+    expect(h.tasks!.tasks.value[0]!.runs[1]!.executedCalls).toContain(sig)
   })
 })

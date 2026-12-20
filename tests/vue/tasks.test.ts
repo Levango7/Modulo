@@ -61,6 +61,8 @@ import {
   taskSummary,
   taskUsageTotal,
   toolCallKey,
+  toolCallSigKey,
+  markToolSigExecuted,
   hasExecutedToolCall,
   markToolCallExecuted,
   TASK_RUN_EXECUTED_MAX,
@@ -2336,5 +2338,37 @@ describe('Loop v2 checkpoint：工具续轮前的中间态（待回灌工具结�
     expect(merged[0]!.runs[1]!.executedCalls).toEqual(['2:y2', '1:x1'])
     const plain = startRun([newTask('x', 't1', 1)], 't1', 5)
     expect(inheritExecutedCalls(plain, 't1')).toBe(plain)
+  })
+
+  it('toolCallSigKey：同名同参数（键序无关）= 同签名；数组保序；nullish 当 {}；序列化不了折 {}', () => {
+    expect(toolCallSigKey('todo_add', { a: 1, b: 2 })).toBe(toolCallSigKey('todo_add', { b: 2, a: 1 }))
+    expect(toolCallSigKey('todo_add', { a: 1 })).not.toBe(toolCallSigKey('todo_remove', { a: 1 }))
+    expect(toolCallSigKey('x', [1, 2])).not.toBe(toolCallSigKey('x', [2, 1]))
+    expect(toolCallSigKey('x', undefined)).toBe(toolCallSigKey('x', {}))
+    expect(toolCallSigKey('x', null)).toBe(toolCallSigKey('x', {}))
+    expect(toolCallSigKey('x', () => 1)).toBe(toolCallSigKey('x', {}))
+    const cyc: Record<string, unknown> = { a: 1 }
+    cyc.self = cyc
+    expect(toolCallSigKey('x', cyc)).toBe(toolCallSigKey('x', {}))
+    expect(toolCallSigKey('x', { a: [1, { b: 2 }], n: null })).toContain('sig:x#')
+  })
+
+  it('markToolSigExecuted：并进 executedCalls 环形；空 / 超长 / 找不到 / 无 run / 重复 → 原引用', () => {
+    const one = markToolSigExecuted([newTask('x', 't1', 1)], 't1', 'sig:x#abc', 5)
+    expect(one[0]!.runs[0]!.executedCalls).toEqual(['sig:x#abc'])
+    expect(markToolSigExecuted(one, 't1', 'sig:x#abc', 6)).toBe(one)
+    expect(markToolSigExecuted(one, 'nope', 'sig:x#abc', 6)).toBe(one)
+    expect(markToolSigExecuted(one, 't1', '', 6)).toBe(one)
+    expect(markToolSigExecuted(one, 't1', 'k'.repeat(TASK_RUN_EXECUTED_KEY_MAX + 1), 6)).toBe(one)
+    const noRuns = [{ ...T(), runs: [] }]
+    expect(markToolSigExecuted(noRuns, 't1', 'sig:x#abc', 6)).toBe(noRuns)
+    const two = startRun(one, 't1', 5)
+    const m = markToolSigExecuted(two, 't1', 'sig:y#def', 7)
+    expect(m[0]!.runs[0]!.executedCalls).toEqual(['sig:x#abc'])
+    expect(m[0]!.runs[1]!.executedCalls).toEqual(['sig:y#def'])
+    const other = newTask('y', 't2', 1)
+    const withOther = markToolSigExecuted([...one, other], 't1', 'sig:z#ghi', 9)
+    expect(withOther[1]).toBe(other)
+    expect(withOther[0]!.runs[0]!.executedCalls).toEqual(['sig:x#abc', 'sig:z#ghi'])
   })
 })

@@ -53,7 +53,7 @@ import { toolElapsedMs, type ToolAsk } from './toolExec'
 import { historyCharsOf } from './historyPolicy'
 import type { TraceDecision } from './toolTrace'
 import { estimateTokens, fitMessagesToWindow } from './tokenBudget'
-import { toolCallKey, TASK_RUN_CHECKPOINT_MAX, checkpointRestoreText } from './tasks'
+import { toolCallKey, toolCallSigKey, TASK_RUN_CHECKPOINT_MAX, checkpointRestoreText } from './tasks'
 
 /** 一轮对话。比 `ChatTurn` 多的是纯内存派生量（不落盘、不进历史）。 */
 export type Turn = ChatTurn & {
@@ -167,6 +167,11 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
    * 这一轮所有收尾路径也清。
    */
   let turnTools: ToolSpecLite[] | null = null
+  /**
+   * Loop v2 语义级幂等（2026-12-21）：只放「恢复时从上一 run 继承来的 `sig:` 键」。
+   * 同一 run 里同名同参数的重复调用（例如连续 context_read{}）照常执行 —— 不能误杀。
+   */
+  let inheritedSigs: Set<string> = new Set()
 
   function endTurnTools(): void {
     turnTools = null
@@ -233,7 +238,11 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     const prevCheckpoint =
       round === 1 && origin === 'user' ? turnTask?.runs[turnTask.runs.length - 2]?.checkpoint : undefined
     // Loop v2 跨 run 幂等（2026-12-21）：恢复时把上一 run 的成功幂等键并进新 run —— 同一
-    // (round, id) 的重放不再执行第二次（只挡同 id；新 id 的语义级去重仍没做）。
+    // (round, id) 的重放不再执行第二次；`sig:` 键仅在这一步继承（同一 run 的重复同名同参数照常跑）。
+    if (round === 1 && origin === 'user') {
+      const prevKeys = prevCheckpoint ? (turnTask?.runs[turnTask.runs.length - 2]?.executedCalls ?? []) : []
+      inheritedSigs = new Set(prevKeys.filter((k) => k.startsWith('sig:')))
+    }
     if (prevCheckpoint && turnTaskId) deps.tasks?.inheritExecuted?.(turnTaskId)
     const firstText = prevCheckpoint ? `${text}\n\n${checkpointRestoreText(prevCheckpoint)}` : text
     turns.value = [
@@ -514,7 +523,9 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       if (executed.has(s.id)) continue
       executed.add(s.id)
       const callKey = toolCallKey(round, s.id)
-      if (callKey && doneKeys.has(callKey)) {
+      // 语义级幂等（2026-12-21）：同名同参数（键序无关）也算「同一个调用」
+      const sigKey = toolCallSigKey(s.name, s.args)
+      if ((callKey && doneKeys.has(callKey)) || inheritedSigs.has(sigKey)) {
         // 幂等命中：之前已成功执行过 —— 不再调 runStep（没有第二次副作用），
         // 但给模型与时间线一个明确结果，不让这一步悬着。
         const skipped: ToolResult = {
@@ -639,6 +650,10 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       if (r.ok && callKey && turnTaskId) {
         doneKeys.add(callKey)
         deps.tasks?.markToolCall?.(turnTaskId, round, s.id)
+      }
+      if (r.ok && turnTaskId) {
+        doneKeys.add(sigKey)
+        deps.tasks?.markToolSignature?.(turnTaskId, sigKey)
       }
       if (run.aborted) break
     }

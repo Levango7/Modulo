@@ -11,6 +11,18 @@
 
 ## 未发布
 
+### Loop v2 第 17 刀：语义级幂等（同名同参数）—— 只对恢复继承来的 sig 键生效（2026-12-21）
+
+- `toolCallSigKey(name, args)`：canonical JSON（对象键排序）+ FNV-1a 32 位 base36 →
+  `sig:<name>#<hash>`；不可序列化 / 循环引用折成 `{}`。
+- `markToolSigExecuted` + `TasksApi.markToolSignature`：`sig:` 键并进最近 run 的 executedCalls
+  （同数组、同环形上限）→ 第 16 刀 `inheritExecutedCalls` 会带上。
+- `agentTurn`：成功工具调用记 sig 键；跳过判据 = 同 `round:id` 或 `inheritedSigs` 命中（仅恢复时
+  从上一 run 继承的 `sig:` 键）。**同 run 内重复同名同参数照常执行** —— 第 1 版误杀
+  `agentEval` round-limit 的 12 次 `context_read{}`，改 scoped 后绿。
+- 边界：只对上一 run 成功过的同名同参；更早 run 不带；32 位 hash；不可序列化参数折空参签名。
+- 测试：tasks +2、useTasks +1、agentTurn +1 → 单测 3362 → **3366 通过**（3368 条 / 181 文件）。
+
 ### Loop v2 第 16 刀：跨 run 幂等继承（2026-12-21）
 
 - `inheritExecutedCalls(tasks, id)` + `TasksApi.inheritExecuted(taskId)`：恢复时把上一 run 的
