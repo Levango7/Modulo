@@ -83,6 +83,7 @@ pub async fn ai_providers(app: AppHandle) -> Result<Vec<ProviderView>, String> {
             ready: probe_ready(&c, key_configured).await,
             key_configured,
             supports_tools: c.supports_tools,
+            stream_usage: c.stream_usage,
             id: c.id,
             kind: c.kind,
             base_url: c.base_url,
@@ -183,6 +184,7 @@ pub async fn ai_chat(
             key,
             outgoing,
             tools.as_deref(),
+            cfg.stream_usage,
             &token,
             &sink,
         )
@@ -242,6 +244,7 @@ async fn run_chat(
     key: Option<String>,
     messages: Vec<Msg>,
     tools: Option<&[ToolSpec]>,
+    stream_usage: bool,
     token: &CancellationToken,
     sink: &Channel<AiEvent>,
 ) -> Result<ChatOutcome, String> {
@@ -254,7 +257,7 @@ async fn run_chat(
         .build()
         .map_err(|_| HTTP_CLIENT_FAILED.to_string())?;
     // 请求体在 request.rs 组装（`tools` 的线形状与"没有就不发"都由那边保证）
-    let body = chat_body(model, &messages, true, tools);
+    let body = chat_body(model, &messages, true, tools, stream_usage);
     let mut req = client
         .post(format!("{}/chat/completions", base.trim_end_matches('/')))
         .json(&body);
@@ -307,6 +310,12 @@ async fn run_chat(
             // 收尾结算。流内错误必须走与 HTTP 错误同一条 Error → Done{error} 路径。
             if let Some(message) = frame.error {
                 return Err(format!("模型服务在流中报错：{message}"));
+            }
+            // 用量帧（通常在最后一个块；也可能是 choices 为空的独立帧）。
+            // 只转发，不动正文/工具；前端按运行累计进任务账本。
+            if let Some(usage) = frame.usage {
+                sink.send(AiEvent::Usage { usage })
+                    .map_err(|_| "输出通道已关闭，已停止".to_string())?;
             }
             if let Some(delta) = frame.content {
                 reply.push_str(&delta);
@@ -373,7 +382,7 @@ pub async fn ai_summarize(
         .build()
         .map_err(|_| HTTP_CLIENT_FAILED.to_string())?;
     // 摘要永远不带 tools（它不是 agent 循环的一环），`None` 保证请求体里没这个字段
-    let body = chat_body(&cfg.model, &messages, false, None);
+    let body = chat_body(&cfg.model, &messages, false, None, false);
     let mut req = client
         .post(format!(
             "{}/chat/completions",

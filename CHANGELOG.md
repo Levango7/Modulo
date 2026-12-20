@@ -11,6 +11,28 @@
 
 ## 未发布
 
+### 用量计量 v1：usage → 任务累计 → 任务页（2026-12-20）
+
+- 契约：`AiEvent` 新增 `usage` 事件
+  `{"t":"usage","usage":{"promptTokens":…,"completionTokens":…,"totalTokens":…}}`；
+  Rust `TokenUsage` 与 TS `TokenUsage` 同名同形，`events.rs` 黄金测试锁定。
+- Rust：SSE 解析 `usage`（`choices: []` 的独立末块也认，之前会被 `next()?` 丢掉）；缺 total 用
+  prompt + completion 补齐；`usage:{}` 不产帧；`run_chat` 把 usage 原样发成 `AiEvent::Usage`。
+- 请求：provider 新增可选 `streamUsage: true`（默认 false）→ `chat_body` 带
+  `stream_options: { include_usage: true }`；关闭时请求体逐字不变；`ai_summarize`（非流式）永不带。
+- 设置：实验室 provider 表单新增「流式用量（usage）」勾选（`data-ai-stream-usage`），
+  读写走 `aiSettings` 的清洗 / 序列化 / 增改路径。
+- 账本：`TaskRun.usage = {promptTokens, completionTokens, totalTokens, calls}`；`addRunUsage` 按
+  「最近一次 run」累计（多轮工具续轮 / 自纠补轮同 run 累加，`calls` +1），上限 `RUN_USAGE_MAX = 1e12`；
+  `parseTasksDoc` 清洗坏形状（丢字段不丢 run）；`taskUsageTotal` 跨 run 求和；`usageText` 人话。
+- 接线：`agentTurn` 收到 usage 事件 → `tasks.recordUsage(turnTaskId, usage)`（无任务时静默跳过；不动气泡）。
+- 展示：任务页 run 行显示「用量：…」（`data-run-usage`）、任务行显示「累计用量：…」（`data-task-usage`）；
+  无 usage 数据时不显示（不造 0）。
+- 单测：新增 9 条（aiChat 1 / tasks 4 / useTasks 1 / agentTurn 2 / aiSettings 1）：
+  3275 → 3284 通过（3286 条 / 177 文件）。
+- 未做（v1 明确非目标）：价格 / 预算 / 上下文窗口 / token-aware 压缩 / cached tokens / summarize usage。
+  设计正本：`docs/design/USAGE-ACCOUNTING.md`。
+
 ### F-30 MCP 子进程环境变量收紧（2026-12-19）
 
 - `wire.rs` 起 MCP 子进程前 `env_clear()` + 按系统必需变量白名单（Windows：PATH / PATHEXT /

@@ -170,6 +170,38 @@ describe('配置文档：不可信输入逐条清洗', () => {
     }
   })
 
+  it('用量计量 v1：streamUsage 只认真 true，序列化只在真时出现，增改随草稿', () => {
+    expect(parseAiDoc('{"providers":[{"id":"a","streamUsage":true}]}')[0].streamUsage).toBe(true)
+    expect(parseAiDoc('{"providers":[{"id":"a"}]}')[0].streamUsage).toBeUndefined()
+    expect(parseAiDoc('{"providers":[{"id":"a","streamUsage":"true"}]}')[0].streamUsage).toBeUndefined()
+    const on = [P({ streamUsage: true })]
+    expect(parseAiDoc(serializeAiDoc(on))).toEqual(on)
+    expect(JSON.parse(serializeAiDoc([P()])).providers[0].streamUsage).toBeUndefined()
+    const added = addProvider([], 'p-new', {
+      kind: 'openai-compatible',
+      baseUrl: 'https://a.example.com/v1',
+      model: 'm',
+      supportsTools: false,
+      streamUsage: true,
+    })
+    expect(added[0].streamUsage).toBe(true)
+    const kept = updateProvider(added, 'p-new', {
+      kind: 'openai-compatible',
+      baseUrl: 'https://a.example.com/v1',
+      model: 'm2',
+      supportsTools: false,
+      streamUsage: true,
+    })
+    expect(kept[0].streamUsage).toBe(true)
+    const updated = updateProvider(added, 'p-new', {
+      kind: 'openai-compatible',
+      baseUrl: 'https://a.example.com/v1',
+      model: 'm2',
+      supportsTools: false,
+    })
+    expect(updated[0].streamUsage).toBeUndefined()
+  })
+
   it('序列化只写点名字段（historyChars 仅在设置时出现），往返一致', () => {
     const list = [P(), P({ id: 'p-2', kind: 'ollama', baseUrl: 'http://localhost:11434', model: 'qwen2.5:7b' })]
     expect(parseAiDoc(serializeAiDoc(list))).toEqual(list)

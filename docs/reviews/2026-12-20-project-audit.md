@@ -602,3 +602,15 @@ console.log(JSON.stringify(toolSpecs()).length)        // 5772
 console.log(actionPrompt().length)                     // 2865
 buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }], [], () => '')[0].content.length  // 3058
 ```
+
+---
+
+## 9. 后续落地记录
+
+- **2026-12-20（本审计之后）**：用量计量 v1 已实现 —— `usage` 事件契约、SSE 解析、provider
+  `streamUsage` 开关 + `stream_options.include_usage`、`TaskRun.usage` 累计（`calls` / 三数）、
+  任务页运行行与任务行展示。设计正本：[USAGE-ACCOUNTING.md](../design/USAGE-ACCOUNTING.md)。
+  §4.9 的「是否在用、用了多少」从此有真数据；**仍缺**：按 token 的预算、contextWindow /
+  maxOutputTokens、价格与成本上限、token-aware 压缩（原路线图 v2/v3，未做）。
+- **2026-12-20**：同一分支的 7.1 / 7.2 两项修复（原生工具通道不再注入 `@@act` 说明；
+  SSE 流内错误帧不再被吞）见 §7。

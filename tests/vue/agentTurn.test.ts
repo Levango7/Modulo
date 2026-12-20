@@ -217,6 +217,58 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(textual.requests[0]!.messages[0]!.content).toContain('@@act')
   })
 
+  it('用量计量：usage 事件记进任务的本次 run（同流两条累加），气泡不受影响', async () => {
+    const h = make({
+      withTasks: true,
+      script: () => [
+        { t: 'usage', usage: { promptTokens: 100, completionTokens: 20, totalTokens: 120 } },
+        { t: 'usage', usage: { promptTokens: 40, completionTokens: 5, totalTokens: 45 } },
+        { t: 'text', delta: 'hi' },
+        { t: 'done', reason: 'stop' },
+      ],
+    })
+    await h.api.runTurn('你好', [], [])
+    const task = h.tasks!.tasks.value[0]!
+    expect(task.runs[0]!.usage).toEqual({
+      promptTokens: 140,
+      completionTokens: 25,
+      totalTokens: 165,
+      calls: 2,
+    })
+    expect(h.turns.value.at(-1)?.content).toBe('hi')
+    expect(h.turns.value.at(-1)?.status).toBe('done')
+  })
+
+  it('用量计量：工具续轮的 usage 也记到同一条任务、同一次 run', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'usage', usage: { promptTokens: 10, completionTokens: 2, totalTokens: 12 } },
+              { t: 'toolStart', id: 'x1', name: 'todo_add', args: { text: '买牛奶' } },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'usage', usage: { promptTokens: 20, completionTokens: 4, totalTokens: 24 } },
+              { t: 'text', delta: '加好了' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    await h.api.runTurn('加一条', [], [])
+    await vi.waitFor(() => expect(h.calls).toHaveLength(2), { timeout: 2000 })
+    await vi.waitFor(() => expect(h.turns.value.at(-1)?.status).toBe('done'))
+    const task = h.tasks!.tasks.value[0]!
+    expect(task.runs).toHaveLength(1)
+    expect(task.runs[0]!.usage).toEqual({
+      promptTokens: 30,
+      completionTokens: 6,
+      totalTokens: 36,
+      calls: 2,
+    })
+  })
+
   it('F-21：工具写结果的真实目标随产物落账（目标 id 不从标签猜）', async () => {
     const h = make({
       supportsTools: true,

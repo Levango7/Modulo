@@ -57,6 +57,8 @@ export const TASK_ARTIFACT_TARGET_ID_MAX = 64
 /** F-28：追加式更正的上限与正文帽（不改原产物，只在后面追一条） */
 export const TASK_CORRECTIONS_MAX = 20
 export const TASK_CORRECTION_TEXT_MAX = 120
+/** 用量计量 v1：单个数字的钳制上限（防坏档 / 溢出；正常用量远小于它） */
+export const RUN_USAGE_MAX = 1_000_000_000_000
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'cancelled'
 /** 终态（结算只认这三个） */
@@ -270,6 +272,26 @@ export interface TaskRun {
   okTools?: string[]
   /** F-16：这次运行里被采纳的动作计划（可选；旧档没有字段 = 无计划） */
   plan?: PlanStep[]
+  /** 用量计量 v1：本次运行里所有模型调用的 token 合计（旧档没有 = 无用量） */
+  usage?: RunUsage
+}
+
+/**
+ * 一次运行累计的 token 用量（2026-12-20）。
+ * 数字只来自服务端 `usage`（`aiChat.TokenUsage`）；`calls` 是实际回报过用量的调用次数。
+ */
+export interface RunUsage {
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+  calls: number
+}
+
+/** 一次 `usage` 事件的三数（与 `aiChat.TokenUsage` 同形；tasks.ts 不 import aiChat，避免环） */
+export interface UsageDelta {
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
 }
 
 export interface Task {
@@ -513,6 +535,23 @@ function cleanToolTrace(v: unknown): ToolTrace | null {
   return trace
 }
 
+/** 读档清洗：四个数只收非负有限数；坏形状整条丢弃；上限钳到 `RUN_USAGE_MAX`。 */
+function cleanRunUsage(v: unknown): RunUsage | undefined {
+  if (!isRec(v)) return undefined
+  const promptTokens = num(v.promptTokens)
+  const completionTokens = num(v.completionTokens)
+  const totalTokens = num(v.totalTokens)
+  if (promptTokens === null || completionTokens === null || totalTokens === null) return undefined
+  const calls = num(v.calls)
+  const cap = (n: number): number => Math.min(RUN_USAGE_MAX, Math.floor(n))
+  return {
+    promptTokens: cap(promptTokens),
+    completionTokens: cap(completionTokens),
+    totalTokens: cap(totalTokens),
+    calls: calls === null || calls < 1 ? 1 : cap(calls),
+  }
+}
+
 function cleanRun(v: unknown): TaskRun | null {
   if (!isRec(v)) return null
   const startedAt = num(v.startedAt)
@@ -529,6 +568,7 @@ function cleanRun(v: unknown): TaskRun | null {
   }
   // F-16：坏步骤丢它自己、序号重排；旧档没有 plan 键 = 无计划（不是坏 run）
   const plan = sanitizePlan(v.plan)
+  const usage = cleanRunUsage(v.usage)
   const okTools: string[] = []
   for (const x of Array.isArray(v.okTools) ? v.okTools.slice(-TOOL_TRACE_SCAN_MAX) : []) {
     if (typeof x !== 'string') continue
@@ -544,6 +584,7 @@ function cleanRun(v: unknown): TaskRun | null {
     ...(tools.length ? { tools: tools.slice(-TASK_RUN_TOOLS_MAX) } : {}),
     ...(okUnique.length ? { okTools: okUnique } : {}),
     ...(plan.length ? { plan } : {}),
+    ...(usage ? { usage } : {}),
   }
 }
 
@@ -1143,6 +1184,59 @@ export function appendToolTraceToTask(
     i === runIdx ? { ...r, tools, ...(okTools.length ? { okTools } : {}) } : r,
   )
   return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
+}
+
+/**
+ * 用量计量 v1：把一次模型调用的 usage 累加到**最近一次运行**上（多轮工具续跑 / 自纠
+ * 补轮都落在同一个 run）。跑满 `RUN_USAGE_MAX` 后停在那里（只防溢出，不是预算）。
+ * 找不到任务 / 没有 run ⇒ 原样返回同一引用（调用方据此跳过落盘）。
+ */
+export function addRunUsage(
+  tasks: readonly Task[],
+  id: string,
+  usage: UsageDelta,
+  at: number,
+): readonly Task[] {
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = task.runs.length - 1
+  const run = task.runs[runIdx]
+  if (!run) return tasks
+  const prev = run.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0 }
+  const add = (a: number, b: number): number => Math.min(RUN_USAGE_MAX, a + b)
+  const next: RunUsage = {
+    promptTokens: add(prev.promptTokens, usage.promptTokens),
+    completionTokens: add(prev.completionTokens, usage.completionTokens),
+    totalTokens: add(prev.totalTokens, usage.totalTokens),
+    calls: add(prev.calls, 1),
+  }
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, usage: next } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
+}
+
+/** 整条任务的用量累计（所有 run 相加）；一个 run 都没有 usage ⇒ null（界面不显示）。 */
+export function taskUsageTotal(task: Task): RunUsage | null {
+  let out: RunUsage | null = null
+  for (const r of task.runs) {
+    const u = r.usage
+    if (!u) continue
+    out = out
+      ? {
+          promptTokens: out.promptTokens + u.promptTokens,
+          completionTokens: out.completionTokens + u.completionTokens,
+          totalTokens: out.totalTokens + u.totalTokens,
+          calls: out.calls + u.calls,
+        }
+      : { ...u }
+  }
+  return out
+}
+
+/** 任务页那行用量的人话。 */
+export function usageText(u: RunUsage): string {
+  const fmt = (n: number): string => n.toLocaleString('en-US')
+  return `${fmt(u.calls)} 次调用 · 输入 ${fmt(u.promptTokens)} / 输出 ${fmt(u.completionTokens)} / 合计 ${fmt(u.totalTokens)} tokens`
 }
 
 /**

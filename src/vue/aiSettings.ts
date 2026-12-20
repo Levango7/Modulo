@@ -41,6 +41,12 @@ export interface AiProvider {
    * 前端配置字段（Rust `ProviderCfg` 不消费、按未知键忽略），不影响 `ai_chat` wire。
    */
   historyChars?: number
+  /**
+   * 用量计量 v1：为 true 时 Rust 的 `ai_chat` 请求体会带
+   * `stream_options: { include_usage: true }`。缺省 false —— 不认识这个字段的网关
+   * 请求体与老版本逐字一致。
+   */
+  streamUsage?: boolean
 }
 
 /** `ai_providers` 的返回条目（Rust `ProviderView`，camelCase） */
@@ -62,6 +68,8 @@ export interface ProviderDraft {
   supportsTools: boolean
   /** 可空 = 默认 8000；给值就必须在 HISTORY_CHARS_MIN..MAX 内 */
   historyChars?: number
+  /** 用量计量 v1：是否请求流式 usage（默认不勾） */
+  streamUsage?: boolean
 }
 
 /** 本机三个写法：Ollama / LM Studio 就住这儿，明文 http 也放行（与 Rust 的 `is_local_host` 同集） */
@@ -167,6 +175,7 @@ export function parseAiDoc(raw: string | null): AiProvider[] {
     if (!id || seen.has(id)) continue
     seen.add(id)
     const historyChars = asHistoryChars(o.historyChars)
+    const streamUsage = o.streamUsage === true
     out.push({
       id,
       kind: asKind(o.kind),
@@ -174,6 +183,7 @@ export function parseAiDoc(raw: string | null): AiProvider[] {
       model: asText(o.model),
       supportsTools: o.supportsTools === true,
       ...(historyChars !== undefined ? { historyChars } : {}),
+      ...(streamUsage ? { streamUsage: true } : {}),
     })
   }
   return out
@@ -213,6 +223,7 @@ export function serializeAiDoc(list: readonly AiProvider[], autoCorrect = false)
         model: p.model,
         supportsTools: p.supportsTools,
         ...(historyChars !== undefined ? { historyChars } : {}),
+        ...(p.streamUsage === true ? { streamUsage: true } : {}),
       }
     }),
     ...(autoCorrect ? { autoCorrect: true } : {}),
@@ -247,6 +258,7 @@ export function addProvider(list: readonly AiProvider[], id: string, draft: Prov
       model: draft.model.trim(),
       supportsTools: draft.supportsTools,
       ...(historyChars !== undefined ? { historyChars } : {}),
+      ...(draft.streamUsage === true ? { streamUsage: true } : {}),
     },
   ]
 }
@@ -267,6 +279,7 @@ export function updateProvider(list: readonly AiProvider[], id: string, draft: P
           model: draft.model.trim(),
           supportsTools: draft.supportsTools,
           ...(historyChars !== undefined ? { historyChars } : {}),
+          ...(draft.streamUsage === true ? { streamUsage: true } : {}),
         }
       : p,
   )

@@ -53,6 +53,8 @@ interface FormState {
   key: string
   /** 契约 §2.3：这位为真，`ai_chat` 才带 `tools`（动作提议才可能出现在回复里） */
   supportsTools: boolean
+  /** 用量计量 v1：这位为真，`ai_chat` 请求才带 stream_options.include_usage */
+  streamUsage: boolean
   /** C12：历史字符预算；空串 = 默认 8000。输入框里是字符串，保存时才转数字 */
   historyChars: string
   error: string | null
@@ -118,7 +120,7 @@ function setAutoCorrect(e: Event): void {
 }
 
 function openAdd(): void {
-  form.value = { id: null, kind: 'openai-compatible', baseUrl: '', model: '', key: '', supportsTools: false, historyChars: '', error: null }
+  form.value = { id: null, kind: 'openai-compatible', baseUrl: '', model: '', key: '', supportsTools: false, streamUsage: false, historyChars: '', error: null }
   notice.value = null
 }
 
@@ -130,6 +132,7 @@ function openEdit(p: AiProvider): void {
     model: p.model,
     key: '',
     supportsTools: p.supportsTools,
+    streamUsage: p.streamUsage === true,
     historyChars: p.historyChars === undefined ? '' : String(p.historyChars),
     error: null,
   }
@@ -150,6 +153,7 @@ async function saveForm(): Promise<void> {
     baseUrl: f.baseUrl,
     model: f.model,
     supportsTools: f.supportsTools,
+    streamUsage: f.streamUsage,
     ...(historyChars !== undefined ? { historyChars } : {}),
   }
   const bad = checkDraft(draft)
@@ -350,6 +354,11 @@ const keyLines = computed(() =>
           <span>工具调用（function calling）</span>
           <input type="checkbox" v-model="form.supportsTools" data-ai-supports-tools />
           <em>仅当这个模型服务支持时才开；动作提议仍要你在对话里点「照做」才落地</em>
+        </label>
+        <label class="field">
+          <span>流式用量（usage）</span>
+          <input type="checkbox" v-model="form.streamUsage" data-ai-stream-usage />
+          <em>开：请求带 stream_options.include_usage，服务端在流末尾回 token 用量，记进任务账本并在任务页显示；有些网关不认识这个字段会报 400，报错就关掉它。默认关，老行为不变。</em>
         </label>
       </div>
       <div class="row">

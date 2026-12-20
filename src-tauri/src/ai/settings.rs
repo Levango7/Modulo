@@ -24,6 +24,10 @@ pub(crate) struct ProviderCfg {
     /// P1b（契约 §2.3）：这位为真时前端才在 `ai_chat` 里带 `tools`；缺省 false（老条目零改动）
     #[serde(default)]
     pub supports_tools: bool,
+    /// 用量计量 v1：为真时 `ai_chat` 请求体带 `stream_options.include_usage`，
+    /// 让服务端在流末尾回报 token 用量。缺省 false（不认识的网关零变化）
+    #[serde(default)]
+    pub stream_usage: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -44,6 +48,7 @@ pub(crate) struct ProviderView {
     pub key_configured: bool,
     pub ready: bool,
     pub supports_tools: bool,
+    pub stream_usage: bool,
 }
 
 /// 读全部配置。文档不存在 = 空配置（AC-10 引导空状态由前端渲染），不是错误

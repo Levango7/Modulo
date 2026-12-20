@@ -5,6 +5,7 @@ import {
   ACCEPT_NAME_MAX,
   acceptanceText,
   adoptPlan,
+  addRunUsage,
   appendTaskArtifact,
   addTaskCorrection,
   artifactVersion,
@@ -47,8 +48,12 @@ import {
   TASK_STATUS_LABEL,
   pickCurrentTask,
   taskSummary,
+  taskUsageTotal,
+  usageText,
+  RUN_USAGE_MAX,
   type Task,
   type TaskArtifact,
+  type UsageDelta,
 } from '../../src/vue/tasks'
 import type { PlanStep } from '../../src/vue/plan'
 import { redactTraceError } from '../../src/vue/aiChat'
@@ -1955,5 +1960,94 @@ describe('F-28：产物的追加式更正 / 备注（账本只增不改）', () 
     }
     expect(list[0]!.artifacts!.some((a) => a.id === 'a1')).toBe(false)
     expect(list[0]!.corrections).toBeUndefined()
+  })
+})
+
+describe('用量计量 v1：TaskRun.usage（2026-12-20）', () => {
+  const delta = (p: number, c: number, t = p + c): UsageDelta => ({
+    promptTokens: p,
+    completionTokens: c,
+    totalTokens: t,
+  })
+
+  it('addRunUsage：累加到最近一次 run、calls 每次 +1；其它 run / 任务原引用不变', () => {
+    const a = newTask('整理', 't1', 1000)
+    const b = newTask('别的', 't2', 1000)
+    const once = addRunUsage([a, b], 't1', delta(100, 20), 1010)
+    expect(once[1]).toBe(b)
+    expect(once[0]!.runs[0]!.usage).toEqual({
+      promptTokens: 100,
+      completionTokens: 20,
+      totalTokens: 120,
+      calls: 1,
+    })
+    const twice = addRunUsage(once, 't1', delta(50, 10), 1011)
+    expect(twice[0]!.runs[0]!.usage).toEqual({
+      promptTokens: 150,
+      completionTokens: 30,
+      totalTokens: 180,
+      calls: 2,
+    })
+    expect(twice[0]!.updatedAt).toBe(1011)
+  })
+
+  it('addRunUsage：找不到任务 / 没有 run 原引用返回（调用方不空写盘）', () => {
+    const list = [newTask('x', 't1', 1)]
+    expect(addRunUsage(list, 'nope', delta(1, 2), 2)).toBe(list)
+    const noRuns: Task = { ...T(), runs: [] }
+    const withNoRuns = [noRuns]
+    expect(addRunUsage(withNoRuns, 't1', delta(1, 2), 2)).toBe(withNoRuns)
+  })
+
+  it('taskUsageTotal 跨 run 相加；没有 usage 的 run 跳过；全无 → null', () => {
+    const one = addRunUsage([newTask('x', 't1', 1)], 't1', delta(10, 5), 2)
+    const two = startRun(one, 't1', 3)
+    const three = addRunUsage(two, 't1', delta(100, 50), 4)
+    const t = three[0]!
+    expect(t.runs).toHaveLength(2)
+    expect(taskUsageTotal(t)).toEqual({
+      promptTokens: 110,
+      completionTokens: 55,
+      totalTokens: 165,
+      calls: 2,
+    })
+    expect(taskUsageTotal(newTask('x', 't1', 1))).toBeNull()
+    expect(usageText(t.runs[1]!.usage!)).toBe('1 次调用 · 输入 100 / 输出 50 / 合计 150 tokens')
+    expect(
+      usageText({ promptTokens: 1234, completionTokens: 10, totalTokens: 1244, calls: 2 }),
+    ).toBe('2 次调用 · 输入 1,234 / 输出 10 / 合计 1,244 tokens')
+  })
+
+  it('读档清洗：坏 usage 丢字段不丢 run；缺 calls 按 1；坏 calls 按 1；数值钳到 RUN_USAGE_MAX', () => {
+    const base = newTask('x', 't1', 1)
+    const doc = JSON.parse(serializeTasks([base]))
+    doc.tasks[0].runs[0].usage = { promptTokens: 10, completionTokens: 5, totalTokens: 15 }
+    let t = parseTasksDoc(JSON.stringify(doc))[0]!
+    expect(t.runs[0]!.usage).toEqual({ promptTokens: 10, completionTokens: 5, totalTokens: 15, calls: 1 })
+    doc.tasks[0].runs[0].usage = { promptTokens: 10, completionTokens: -1, totalTokens: 15, calls: 2 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.usage).toBeUndefined()
+    doc.tasks[0].runs[0].usage = { promptTokens: 10, totalTokens: 15 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.usage).toBeUndefined()
+    doc.tasks[0].runs[0].usage = { promptTokens: 10, completionTokens: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.usage).toBeUndefined()
+    doc.tasks[0].runs[0].usage = { completionTokens: 5, totalTokens: 15 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.usage).toBeUndefined()
+    doc.tasks[0].runs[0].usage = 'nope'
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.usage).toBeUndefined()
+    doc.tasks[0].runs[0].usage = { promptTokens: 10, completionTokens: 5, totalTokens: 15, calls: 0 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.usage!.calls).toBe(1)
+    doc.tasks[0].runs[0].usage = {
+      promptTokens: RUN_USAGE_MAX + 100,
+      completionTokens: 5,
+      totalTokens: RUN_USAGE_MAX * 2,
+      calls: RUN_USAGE_MAX + 1,
+    }
+    t = parseTasksDoc(JSON.stringify(doc))[0]!
+    expect(t.runs[0]!.usage).toEqual({
+      promptTokens: RUN_USAGE_MAX,
+      completionTokens: 5,
+      totalTokens: RUN_USAGE_MAX,
+      calls: RUN_USAGE_MAX,
+    })
   })
 })

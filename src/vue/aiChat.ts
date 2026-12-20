@@ -88,6 +88,13 @@ export interface ChatTurn {
  */
 export type DoneReason = 'stop' | 'tool' | 'error'
 
+/** 一次模型调用的 token 用量（与 Rust `TokenUsage` 逐字段对应，camelCase）。 */
+export interface TokenUsage {
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+}
+
 /**
  * 流式通道上的一条事件（F-15 P1a 契约 §2.2）。
  *
@@ -108,6 +115,7 @@ export type AiEvent =
   | { t: 'round'; n: number }
   | { t: 'done'; reason: DoneReason }
   | { t: 'error'; message: string }
+  | { t: 'usage'; usage: TokenUsage }
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v)
@@ -169,6 +177,23 @@ export function normalizeEvent(raw: unknown): AiEvent[] {
             typeof raw.message === 'string' && raw.message.trim() ? raw.message : '模型服务报了个错，但没给原因',
         },
       ]
+    case 'usage': {
+      const u = raw.usage
+      if (!isRec(u)) return []
+      // 三个数字只收非负有限数（向下取整）；坏值按 0 —— 不因为一个字段坏掉把整条用量丢掉。
+      const n = (v: unknown): number =>
+        typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0
+      return [
+        {
+          t: 'usage',
+          usage: {
+            promptTokens: n(u.promptTokens),
+            completionTokens: n(u.completionTokens),
+            totalTokens: n(u.totalTokens),
+          },
+        },
+      ]
+    }
     default:
       return []
   }

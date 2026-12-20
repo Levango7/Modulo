@@ -240,6 +240,28 @@ describe('normalizeEvent：一帧 → 事件数组（唯一的解析入口）', 
     expect(normalizeEvent({ t: 'error' })).toEqual([{ t: 'error', message: '模型服务报了个错，但没给原因' }])
   })
 
+  it('usage：只收非负有限数、向下取整、坏值按 0；不是对象就忽略（不打断流）', () => {
+    expect(
+      normalizeEvent({ t: 'usage', usage: { promptTokens: 120.9, completionTokens: 30, totalTokens: 150 } }),
+    ).toEqual([{ t: 'usage', usage: { promptTokens: 120, completionTokens: 30, totalTokens: 150 } }])
+    expect(
+      normalizeEvent({ t: 'usage', usage: { promptTokens: -1, completionTokens: 'x', totalTokens: NaN } }),
+    ).toEqual([{ t: 'usage', usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } }])
+    expect(normalizeEvent({ t: 'usage', usage: { promptTokens: Number.POSITIVE_INFINITY } })).toEqual([
+      { t: 'usage', usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } },
+    ])
+    expect(normalizeEvent({ t: 'usage', usage: null })).toEqual([])
+    expect(normalizeEvent({ t: 'usage' })).toEqual([])
+    // usage 不动气泡 / 不动时间线（它只进任务账本）
+    const streaming = turn({ status: 'streaming' })
+    expect(applyEvent(streaming, { t: 'usage', usage: { promptTokens: 1, completionTokens: 2, totalTokens: 3 } })).toBe(
+      streaming,
+    )
+    expect(applyToolEvent(undefined, { t: 'usage', usage: { promptTokens: 1, completionTokens: 2, totalTokens: 3 } })).toBe(
+      TOOL_STATE_EMPTY,
+    )
+  })
+
   it('旧形状 {delta,done,error}（≤0.8.12）仍能读：错的帧拆成 error + done{reason:error}', () => {
     // 心跳 / 空帧：什么事件都不产生
     expect(normalizeEvent({ delta: '', done: false, error: null })).toEqual([])

@@ -34,6 +34,8 @@ import {
   resumePrompt,
   runDuration,
   runListLabel,
+  taskUsageTotal,
+  usageText,
   type ArtifactTarget,
   type TaskRun,
   type ToolTrace,
@@ -71,6 +73,12 @@ const artifactEdit = inject<{
 const list = computed(() => api?.tasks.value ?? [])
 const confirm = ref<string | null>(null)
 const openRuns = ref<string | null>(null)
+
+/** 任务行上的累计用量（没有一次 run 回报过 usage ⇒ null，界面不显示）。 */
+function taskUsageLine(t: Task): string | null {
+  const u = taskUsageTotal(t)
+  return u ? usageText(u) : null
+}
 
 function toggleRuns(id: string): void {
   openRuns.value = openRuns.value === id ? null : id
@@ -364,6 +372,7 @@ async function resume(t: Task): Promise<void> {
           已自动纠正 1 次{{ t.verification?.ok ? '，随后通过核验' : '' }}
         </p>
         <p v-if="lastTools(t)" class="tp-tools" :data-task-tools="t.id">{{ lastTools(t) }}</p>
+        <p v-if="taskUsageLine(t)" class="tp-tools" :data-task-usage="t.id">累计用量：{{ taskUsageLine(t) }}</p>
         <div v-if="t.plan?.length" class="tp-plan" :data-task-plan="t.id">
           <span class="tp-plan-head">
             计划：{{ t.plan.filter((s) => s.status === 'done').length }} / {{ t.plan.length }} 完成
@@ -498,6 +507,7 @@ async function resume(t: Task): Promise<void> {
                 <span>{{ runDuration(r) }}</span>
               </div>
               <p class="tp-run-tools" :data-run-tools="t.id + ':' + i">{{ formatRunTools(r.tools) }}</p>
+              <p v-if="r.usage" class="tp-run-usage" :data-run-usage="t.id + ':' + i">用量：{{ usageText(r.usage) }}</p>
               <!-- F-16：这次运行的动作计划（采纳后逐条写回状态；与执行链同一次运行） -->
               <details v-if="runPlan(r).length" class="tp-run-plan" :data-run-plan="t.id + ':' + i">
                 <summary>

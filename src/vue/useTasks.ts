@@ -8,6 +8,7 @@
 import { ref, type Ref } from 'vue'
 import type { StorageAdapter } from './store'
 import {
+  addRunUsage,
   appendToolTrace,
   appendToolTraceToTask,
   adoptPlan,
@@ -35,6 +36,7 @@ import {
   type TaskStepStatus,
   type ToolTrace,
   type ArtifactMeta,
+  type UsageDelta,
 } from './tasks'
 import type { PlanStep, PlanStepStatus } from './plan'
 
@@ -62,6 +64,8 @@ export interface TasksApi {
   recordTool(conversationId: string, trace: ToolTrace): void
   /** C4：按本轮任务 id 记轨迹 —— `done` 先于会话 id 落库时也不丢（reviewer I-2） */
   recordToolForTask(taskId: string, trace: ToolTrace): void
+  /** 用量计量 v1：把一次模型调用的 usage 累加到最近一次运行（找不到任务静默跳过） */
+  recordUsage(taskId: string, usage: UsageDelta): void
   /** C5：用一份新计划替换任务计划（空计划 / 任务不存在时静默跳过） */
   setPlan(taskId: string, steps: readonly { title: string; status?: TaskStepStatus }[]): void
   /**
@@ -153,6 +157,10 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     recordToolForTask(taskId, trace) {
       const next = appendToolTraceToTask(tasks.value, taskId, trace, stamp())
+      if (next !== tasks.value) commit([...next])
+    },
+    recordUsage(taskId, usage) {
+      const next = addRunUsage(tasks.value, taskId, usage, stamp())
       if (next !== tasks.value) commit([...next])
     },
     setPlan(taskId, steps) {

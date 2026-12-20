@@ -246,6 +246,12 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
           turns.value[idx] = { ...cur, tools: applyToolEvent(cur.tools, ev, deps.toolSource) }
           continue
         }
+        if (ev.t === 'usage') {
+          // 用量计量 v1：服务端报告的 token 用量按本次任务累计（多轮 / 自纠都落同一 run）。
+          // 只进账本，不动气泡；没有任务账本的调用方（老测试 / 纯聊天）静默跳过。
+          if (turnTaskId && deps.tasks) deps.tasks.recordUsage(turnTaskId, ev.usage)
+          continue
+        }
         turns.value[idx] = applyEvent(cur, ev)
         if (ev.t !== 'done') continue
         const t = turns.value[idx]
