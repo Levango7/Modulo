@@ -11,6 +11,15 @@
 
 ## 未发布
 
+### Loop 后续：流式空闲读超时（P1-3 尾巴，2026-12-21）
+
+- `net-policy.json` 加 `timeouts.aiStreamIdleMs: 120000`；生成产物加 `AI_STREAM_IDLE_TIMEOUT_MS`；
+  `net-policy-check` 同步断言（57/57）。`net_policy.rs` 加 `ai_stream_idle()`。
+- `openai_compat::run_chat` 每次等下一块用 `tokio::time::timeout(stream_idle, …resp.chunk())`：
+  超时 → 「模型服务连续 120 秒没有返回新内容，已停止（可重试）」；整场对话仍不设总超时。
+- 仍缺：429/5xx 退避重试未做；Rust 全量本机无法编译（仅 rustfmt + policy wired 检查）。
+- 验证：net-policy-check 57/57；vitest 3368 通过 / 2 跳过（3370 条）；typecheck / build 绿；E2E 未跑。
+
 ### Loop v2 第 18 刀：标准工具消息协议补齐全部工具轮（2026-12-21）
 
 - 重写 `applyNativeToolProtocol`：kept 是 done turns 的后缀 → 用 `doneIdx` 映射回 turns 下标；

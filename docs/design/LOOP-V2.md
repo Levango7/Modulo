@@ -627,3 +627,28 @@
   预算裁掉）→ 仍补 `assistant(tool_calls)` + tool。
 - 原有 5 条 `applyNativeToolProtocol` 用例全过；单测 3366 → **3368 通过**（3370 条 / 181 文件）；
   aiChat 覆盖 100%；typecheck / build 绿。
+
+---
+
+## Loop v2 · 第 19 刀：流式空闲读超时（P1-3 的尾巴，2026-12-21）
+
+> 流式对话此前「只有连接超时、没有读超时」：服务端若挂住（SSE 不再来块），`resp.chunk()`
+> 永远等，turn 一直 busy。这一刀加**两次新块之间的空闲上限**（不是整场上限）。
+
+- `net-policy.json`：`timeouts.aiStreamIdleMs: 120000`（+ notes）；`gen-net-policy.mjs` 产出
+  `AI_STREAM_IDLE_TIMEOUT_MS`；`net-policy-check.mjs` 的 key 列表 / expectNumbers / 两条 wired
+  断言（net_policy.rs 真读 `POLICY.timeouts.ai_stream_idle_ms`；openai_compat 真用
+  `ai_stream_idle()` 包住等下一块）同步。`packages/engine/src/netPolicy.generated.ts` 重新生成。
+- `net_policy.rs`：`Timeouts.ai_stream_idle_ms` + `ai_stream_idle() -> Duration`（测试断言 120s）。
+- `openai_compat::run_chat`：`let stream_idle = net_policy::ai_stream_idle();`；
+  每轮等下一块 `tokio::time::timeout(stream_idle, token.run_until_cancelled(resp.chunk()))`：
+  超时 → `Err("模型服务连续 120 秒没有返回新内容，已停止（可重试）")`；取消 → 「已中止」；
+  读错 → `READ_STREAM_FAILED`；`None`（流自然收尾）照旧 break。**整场仍不设总超时**。
+
+### 仍缺 / 验证
+
+- **429/5xx 指数退避重试未做**（P1-3 另一条）；本轮只做空闲超时。
+- Rust 全量仍在本地无法编译：`openai_compat.rs` / `net_policy.rs` 只过 rustfmt 与
+  `net-policy-check` 的 wired 断言；net_policy 的新字段 / 单测未在本机 cargo 跑。
+- `node scripts/net-policy-check.mjs` **57/57** 通过；vitest 3368 通过 / 2 跳过（3370 条）；
+  typecheck / build 绿；E2E 未跑。

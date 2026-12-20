@@ -681,3 +681,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   改用 kept ↔ done turns 下标对齐，把 kept 里每条合成 `（工具结果）` user 都投成
   assistant(tool_calls) + `role:"tool"`；找不到对应轮原样保留。刷新回填的 turns 无 tools，
   仍是老形状。
+- **2026-12-21**：Loop 后续（P1-3 尾巴）—— 流式空闲读超时：`net-policy.json` 加
+  `aiStreamIdleMs: 120000` → `net_policy::ai_stream_idle()` → run_chat 每次 `resp.chunk()`
+  用 `tokio::time::timeout` 包住（整场不设总超时）。429/5xx 退避重试仍未做。

@@ -32,7 +32,8 @@ use super::settings::{load_provider, load_settings, ProviderCfg, ProviderView};
 use super::sse::parse_sse_data_line;
 use super::tools::ToolCallAccumulator;
 
-/// 一次性摘要的整体超时；流式对话不设整体超时（长对话合法），只有连接超时。
+/// 一次性摘要的整体超时；流式对话不设整体超时（长对话合法），只有连接超时 + 流空闲超时
+/// （`ai_stream_idle()`：两次新块之间最长 120s，挂住的连接不会让 turn 永远 busy）。
 ///
 /// 数字不再写在这里：来自仓库根 `net-policy.json` 的 `timeouts.aiSummarizeMs`
 /// （见 `net_policy.rs`）。前端此前没有这一档的对应常量 —— 三档超时只在 Rust 侧，
@@ -308,12 +309,22 @@ async fn run_chat(
     // 工具调用分片按 index 累积（F-15 §2.3）：这里只喂，不做判断
     let mut tool_calls =
         ToolCallAccumulator::new(tools.map(|l| l.iter().map(|t| t.name.clone()).collect()));
+    // 空闲读超时：只包住「等下一块」，不设整场上限（长回答只要持续有新块就合法）。
+    let stream_idle = crate::net_policy::ai_stream_idle();
     'stream: loop {
-        let bytes = token
-            .run_until_cancelled(resp.chunk())
+        let bytes = match tokio::time::timeout(stream_idle, token.run_until_cancelled(resp.chunk()))
             .await
-            .ok_or_else(|| "已中止".to_string())?
-            .map_err(|_| READ_STREAM_FAILED.to_string())?;
+        {
+            Err(_) => {
+                return Err(format!(
+                    "模型服务连续 {} 秒没有返回新内容，已停止（可重试）",
+                    stream_idle.as_secs()
+                ))
+            }
+            Ok(None) => return Err("已中止".to_string()),
+            Ok(Some(Err(_))) => return Err(READ_STREAM_FAILED.to_string()),
+            Ok(Some(Ok(bytes))) => bytes,
+        };
         let Some(bytes) = bytes else { break 'stream }; // 流正常收尾（无 [DONE] 也算完）
         buf.extend_from_slice(&bytes);
         while let Some(pos) = buf.iter().position(|&b| b == b'\n') {

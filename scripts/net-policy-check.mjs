@@ -51,7 +51,7 @@ function wired(name, file, needle) {
 // ── 1. 单源本身 ────────────────────────────────────────────────────────────
 const policy = JSON.parse(read('net-policy.json'))
 ok('单源有 version', typeof policy.version === 'number')
-for (const k of ['fetchMs', 'desktopFetchMs', 'aiSummarizeMs', 'aiProbeMs', 'aiConnectMs', 'mcpCallMs']) {
+for (const k of ['fetchMs', 'desktopFetchMs', 'aiSummarizeMs', 'aiProbeMs', 'aiConnectMs', 'aiStreamIdleMs', 'mcpCallMs']) {
   ok(`单源 timeouts.${k} 是正数`, Number.isInteger(policy.timeouts?.[k]) && policy.timeouts[k] > 0)
 }
 for (const k of ['urlLength', 'httpBodyBytes', 'feedBodyBytes', 'mcpMaxRounds']) {
@@ -76,6 +76,7 @@ const expectNumbers = {
   AI_SUMMARIZE_TIMEOUT_MS: policy.timeouts.aiSummarizeMs,
   AI_PROBE_TIMEOUT_MS: policy.timeouts.aiProbeMs,
   AI_CONNECT_TIMEOUT_MS: policy.timeouts.aiConnectMs,
+  AI_STREAM_IDLE_TIMEOUT_MS: policy.timeouts.aiStreamIdleMs,
   MAX_URL_LENGTH: policy.limits.urlLength,
   MAX_HTTP_BODY_BYTES: policy.limits.httpBodyBytes,
   MAX_FEED_BODY_BYTES: policy.limits.feedBodyBytes,
@@ -124,6 +125,16 @@ wired(
   'net_policy.rs 的 mcp_call_timeout 真读单源 POLICY.timeouts.mcp_call_ms',
   'src-tauri/src/net_policy.rs',
   'POLICY.timeouts.mcp_call_ms',
+)
+wired(
+  'net_policy.rs 的 ai_stream_idle 真读单源 POLICY.timeouts.ai_stream_idle_ms',
+  'src-tauri/src/net_policy.rs',
+  'POLICY.timeouts.ai_stream_idle_ms',
+)
+wired(
+  'openai_compat.rs 用 ai_stream_idle() 包住等下一块（空闲超时真接线）',
+  'src-tauri/src/ai/openai_compat.rs',
+  'tokio::time::timeout(stream_idle, token.run_until_cancelled(resp.chunk()))',
 )
 wired('net_policy.rs 内嵌单源 JSON', 'src-tauri/src/net_policy.rs', 'include_str!("../../net-policy.json")')
 ok('net_policy.rs 在 lib.rs 里登记了模块', read('src-tauri/src/lib.rs').includes('mod net_policy;'))

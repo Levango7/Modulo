@@ -57,6 +57,7 @@ const numbers = {
   AI_SUMMARIZE_TIMEOUT_MS: need(raw, 'timeouts.aiSummarizeMs'),
   AI_PROBE_TIMEOUT_MS: need(raw, 'timeouts.aiProbeMs'),
   AI_CONNECT_TIMEOUT_MS: need(raw, 'timeouts.aiConnectMs'),
+  AI_STREAM_IDLE_TIMEOUT_MS: need(raw, 'timeouts.aiStreamIdleMs'),
   MAX_URL_LENGTH: need(raw, 'limits.urlLength'),
   MAX_HTTP_BODY_BYTES: need(raw, 'limits.httpBodyBytes'),
   MAX_FEED_BODY_BYTES: need(raw, 'limits.feedBodyBytes'),
