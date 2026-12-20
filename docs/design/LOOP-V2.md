@@ -217,3 +217,36 @@
 - `useWorkflow.test.ts` +2：两步依次走 runner、invoke 不调用；error 首败即停。
 - 单测：3328 → **3336 通过**（3338 条 / 181 文件，含环境相关 probe 1 失败 1 跳过）；
   排除 probe：3334 通过 / 1 跳过（180 文件）。覆盖率门禁绿（useCron 分支 79.79%）。
+
+---
+
+## Loop v2 · 第 6 刀：调度统一第 3 小步 —— 后台工具开启 + 审批按拒绝收尾（2026-12-21）
+
+> 承接第 5 刀「后台暂不放工具」。后台宿主现在用 provider 原样（`supportsTools` 不再被置
+> false）：只读工具直接跑；写工具会 `waitApproval`，但后台没有 ChatDock 的审批按钮。
+> 解决：`denyBackgroundApprovals(host)` —— `watch(host.run.approvalCount, n => n>0 && host.run.flushApprovals())`。
+
+### 行为
+
+- 后台（cron / workflow 的 runAgent）**启用工具**：同一套 `prepareTools` / `runStep` /
+  trace / 产物 / usage 记账。
+- 需要审批的调用：`run.waitApproval` 挂起的下一个 flush 周期，`approvalCount` 一涨就被
+  `flushApprovals()` —— 所有挂起审批 resolve `false`（复用 agentRun 既有「按拒绝收尾」语义，
+  不会冒充用户允许）。工具执行器得到 `false` → 回喂 `TOOL_DENY_TEXT`（「用户拒绝了这次工具调用…」）。
+  **文案没改成「后台拒绝」** —— 是已知缺点（下一刀可以把 deny 文案参数化）。
+- 只读（auto 审批）工具不受影响，照常执行并回喂。
+- `App.vue`：去除给后台 providers 的 `supportsTools: false` 映射；`scheduledHost` 创建后
+  `denyBackgroundApprovals(scheduledHost)`。
+
+### 仍缺
+
+- 审批不是「弹给用户」而是**一律拒绝写操作**；文案仍是用户拒绝的说法。
+- 未 E2E；`flushApprovals` 是整批拒绝（后台一次通常一个写工具挂起）。
+- 与前台仍不互斥（第 5 刀的边界不变）。
+
+### 测试
+
+- `scheduledAgent.test.ts` +1：用真 `createAgentRunControl`，`waitApproval` 挂起后
+  approvalCount 一涨即被 flush 成 `false`；再次挂起同样被拒。
+- 单测 3336 → **3337 通过**（3339 条 / 181 文件，含 probe 1 失败 1 跳过）；
+  排除 probe：3335 通过 / 1 跳过。typecheck / build / 覆盖率门禁绿。

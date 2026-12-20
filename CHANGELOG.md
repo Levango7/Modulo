@@ -11,6 +11,19 @@
 
 ## 未发布
 
+### Loop v2 第 6 刀：调度统一第 3 小步 —— 后台工具开启 + 审批按拒绝收尾（2026-12-21）
+
+- 后台宿主（cron / workflow 的 runAgent）**启用工具**：provider 原样，不再把 `supportsTools` 置 false；
+  只读工具直接跑，trace / 产物 / usage 记账走同一套 agentTurn。
+- 新增 `denyBackgroundApprovals(host)`：`watch(host.run.approvalCount)`，一有挂起审批就
+  `host.run.flushApprovals()` → 所有 waitApproval resolve `false`（复用 agentRun 既有「按拒绝收尾」，
+  不冒充用户允许）→ 工具执行器回喂 `TOOL_DENY_TEXT`。后台没有 ChatDock 审批按钮，所以写操作
+  一律被拒；**文案仍是「用户拒绝」的说法**（已知缺点）。
+- `App.vue`：后台 providers 不再映射 supportsTools；`scheduledHost` 创建后调 `denyBackgroundApprovals`。
+- 测试：`scheduledAgent.test.ts` +1（真 `createAgentRunControl`：挂起 → 自动 flush 成 false，再次挂起也拒）。
+  单测 3336 → **3337 通过**（3339 条 / 181 文件；含 probe 1 失败 1 跳过）；typecheck / build / 覆盖率绿。
+- 仍缺：审批推给 UI、拒绝文案参数化、workflow 每步的来源/链接、前后台并发策略、E2E。
+
 ### Loop v2 第 5 刀：调度统一第 2 小步 —— 后台 agent 宿主 + 串行队列（2026-12-21）
 
 - 新增 `src/vue/scheduledAgent.ts`：`createScheduledRunner(host)`（FIFO，后台并发度 1），

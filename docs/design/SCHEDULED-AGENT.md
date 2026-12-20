@@ -44,13 +44,15 @@ cron 到点 / workflow 一步
    FIFO、`pending` / `running` 计数、每个 job resolve `{ text, error?, conversationId? }`、
    `runTurn` 抛错转成 error 结果（队列不因一个 job 抛死）、等待 `busy` 回 false。
    单测用假 host（独立 refs）验证：两次 submit 不并发、FIFO、失败不卡队列、空 turns 判定。
-2. **（下一刀）** App.vue：`createAiSessions()`（后台独立）+ `createAgentForeground({...同 deps,
+2. **（已完成，第 5 刀）** App.vue：`createAiSessions()`（后台独立）+ `createAgentForeground({...同 deps,
    sessions: bg, taskQueue: null, taskResume: null})` → `createScheduledRunner(host)` →
    在 cron / workflow 的 options 里注入 `runAgent`，去掉它们的直连 `ai_chat` 分支（保留测试 / 老调用方
-   fallback）。**后台宿主先强制 `supportsTools=false`**（把 provider 视图的 supportsTools 置 false）：
-   写工具审批还没接入后台之前，不能让后台触发需要用户点头的工具。
-3. **（再后）** 后台审批路由（把后台 pending 审批推给 UI，或默认拒绝并写明）、workflow 每步的
-   任务链接与错误展示、后台与前台并发时的 chat 信号量 / 限流策略。
+   fallback）。当时先强制 `supportsTools=false`。
+3. **（已完成，第 6 刀）** 后台工具开启：provider 原样 → 只读工具照跑；写工具挂起审批由
+   `denyBackgroundApprovals(host)` 监听 `run.approvalCount` 立即 `flushApprovals()` 按拒绝收尾
+   （复用 agentRun 的按拒绝语义，不冒充用户允许；回喂文案仍是 TOOL_DENY_TEXT）。
+4. **（仍缺）** 后台审批推给 UI（真正让用户点允许）、把拒绝文案参数化成「后台运行不能弹审批」、
+   workflow 每步的任务链接与错误展示、后台与前台并发时的 chat 信号量 / 限流策略、E2E。
 
 ## 验收（阶段 1）
 

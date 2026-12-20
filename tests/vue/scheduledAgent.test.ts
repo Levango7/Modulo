@@ -1,6 +1,11 @@
 import { ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
-import { createScheduledRunner, type ScheduledHost } from '../../src/vue/scheduledAgent'
+import {
+  createScheduledRunner,
+  denyBackgroundApprovals,
+  type ScheduledHost,
+} from '../../src/vue/scheduledAgent'
+import { createAgentRunControl } from '../../src/vue/agentRun'
 
 /**
  * 调度统一第 2 小步：后台 agent 宿主的串行队列（2026-12-21）。
@@ -182,5 +187,19 @@ describe('createScheduledRunner：后台队列', () => {
     }, null)
     const r4 = await createScheduledRunner(h4).run('x', 'p1')
     expect(r4.error).toBe('模型调用失败')
+  })
+})
+
+describe('denyBackgroundApprovals：后台写工具审批按拒绝收尾', () => {
+  it('waitApproval 挂起后 approvalCount 一涨就被 flush 成 false；再次挂起同样被拒', async () => {
+    const control = createAgentRunControl()
+    const stop = denyBackgroundApprovals({ run: control })
+    const p = control.waitApproval('w1')
+    expect(control.pendingApprovals()).toBe(1)
+    expect(await p).toBe(false)
+    expect(control.pendingApprovals()).toBe(0)
+    const p2 = control.waitApproval('w2')
+    expect(await p2).toBe(false)
+    stop()
   })
 })

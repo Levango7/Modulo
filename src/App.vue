@@ -72,7 +72,11 @@ import { createMemory } from './vue/useMemory'
 import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
 import { createUsageLedger } from './vue/useUsageLedger'
-import { createScheduledRunner, type ScheduledRunAgent } from './vue/scheduledAgent'
+import {
+  createScheduledRunner,
+  denyBackgroundApprovals,
+  type ScheduledRunAgent,
+} from './vue/scheduledAgent'
 import { createTaskQueue } from './vue/useTaskQueue'
 import { createAgentRuntime } from './vue/agentRuntime'
 import type { ReadToolSpec } from './vue/agentLane'
@@ -1239,8 +1243,9 @@ provide('agentForeground', agentForeground)
 /**
  * 调度统一第 2 小步：**后台 agent 宿主** —— 同一个 createAgentForeground 工厂、独立的
  * turns / run / busy / providerId / 会话，共用 App 的 tasks / usageLedger / actionExec / mcp。
- * taskQueue 为 null（后台队列由 createScheduledRunner 串行管，不混前台队列）；
- * 工具暂关（把 provider 视图的 supportsTools 置 false）—— 写工具审批还没路由到后台。
+ * taskQueue 为 null（后台队列由 createScheduledRunner 串行管，不混前台队列）。
+ * 工具已启用（provider 原样）；**后台不能弹审批** —— denyBackgroundApprovals 把写工具的
+ * 挂起审批整批按拒绝收尾（只读工具照常跑）。
  */
 const scheduledSessions = createAiSessions()
 const scheduledHost = createAgentForeground({
@@ -1251,7 +1256,7 @@ const scheduledHost = createAgentForeground({
   overlayOpen: null,
   providers: () => {
     void aiSettingsVersion.value
-    return parseAiDoc(storage.get(AI_DOC_KEY)).map((p) => ({ ...p, supportsTools: false }))
+    return parseAiDoc(storage.get(AI_DOC_KEY))
   },
   autoCorrect: () => {
     void aiSettingsVersion.value
@@ -1270,6 +1275,7 @@ const scheduledHost = createAgentForeground({
 })
 const scheduledRunner = createScheduledRunner(scheduledHost)
 scheduledRun = (prompt, providerId) => scheduledRunner.run(prompt, providerId)
+denyBackgroundApprovals(scheduledHost)
 /**
  * B2b：任务页「查看会话」只需要知道「这是不是正在跑的同一条」，不需要整个宿主 API
  * （宿主控件面仍只给 ChatDock）。给一个只读窄口，避免 TaskPanel 拿到 runTurn/审批面。

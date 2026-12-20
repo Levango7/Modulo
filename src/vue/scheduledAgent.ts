@@ -41,6 +41,18 @@ export type ScheduledRunAgent = (
   providerId: string,
 ) => Promise<{ text: string; error?: string; conversationId?: string | null }>
 
+/**
+ * 后台审批策略（2026-12-21）：后台宿主没有 ChatDock 的审批按钮 —— 写工具一旦
+ * `waitApproval` 就会永远挂着。所以一看到挂起审批就整批按拒绝收尾（`flushApprovals`，
+ * 复用 agentRun 的既有语义：按拒绝，不会冒充「用户允许」）。
+ * 结果：后台可用**只读工具**；写工具得到一条明确的拒绝结果（模型不会反复重试到死）。
+ */
+export function denyBackgroundApprovals(host: Pick<AgentForegroundApi, 'run'>): () => void {
+  return watch(host.run.approvalCount, (n) => {
+    if (n > 0) host.run.flushApprovals()
+  })
+}
+
 interface Job {
   prompt: string
   providerId: string

@@ -643,3 +643,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   **后台 agentForeground 宿主**（独立 turns / busy / providerId / 会话）+ `createScheduledRunner`
   串行队列（FIFO，后台并发度 1）；不再直连 ai_chat。**后台暂不放工具**（审批未路由）；
   未 E2E。见 [SCHEDULED-AGENT.md](../design/SCHEDULED-AGENT.md)。
+- **2026-12-21**：Loop v2 第 6 刀 —— 后台宿主**启用工具**；`denyBackgroundApprovals` 把后台
+  写工具的挂起审批按拒绝收尾（只读工具照常；文案仍是用户拒绝说法）。审批仍未推给 UI；
+  未 E2E。见 [SCHEDULED-AGENT.md](../design/SCHEDULED-AGENT.md)。
