@@ -24,6 +24,7 @@ import { createWorkflow, STEP_TIMEOUT_MS } from '../../src/vue/useWorkflow'
 import { WORKFLOW_DOC_KEY } from '../../src/vue/workflow'
 import { memoryStorage } from '../../src/vue/store'
 import type { ScheduledRunAgent } from '../../src/vue/scheduledAgent'
+import { createTasks, type TasksApi } from '../../src/vue/useTasks'
 
 const NINE = new Date(2026, 10, 8, 9, 0, 0, 0)
 let fake = new Date(NINE.getTime())
@@ -34,6 +35,7 @@ interface MakeOpts {
   providers?: () => { id: string }[]
   /** 调度统一第 2 小步：注入后台 agent runner */
   runAgent?: ScheduledRunAgent
+  tasks?: TasksApi
 }
 
 function makeWorkflow(opts: MakeOpts = {}) {
@@ -49,6 +51,7 @@ function makeWorkflow(opts: MakeOpts = {}) {
     now: () => new Date(fake.getTime()),
     providers: opts.providers ?? (() => [{ id: 'p1' }]),
     ...(opts.runAgent ? { runAgent: opts.runAgent } : {}),
+    ...(opts.tasks ? { tasks: opts.tasks } : {}),
   })
   return { workflow, storage }
 }
@@ -278,5 +281,35 @@ describe('调度统一第 2 小步：runAgent 走后台宿主（不直连 ai_cha
     expect(runner).toHaveBeenCalledTimes(1)
     expect(workflow.runs.value[0]!.status).toBe('error')
     expect(workflow.runs.value[0]!.error ?? '').toContain('后台失败')
+  })
+})
+
+describe('调度统一：整条 workflow = 一条任务（每步一条 run）', () => {
+  it('每步 runAgent 收到同一个 taskId；只建一条 task（goal=工作流：<name>，runs: [] 壳）', async () => {
+    const ledger = createTasks(memoryStorage(), () => 1000)
+    const seen: Array<string | undefined> = []
+    const runner = vi.fn(async (_prompt: string, _provider: string, o?: { taskId?: string }) => {
+      seen.push(o?.taskId)
+      return { text: 'ok' }
+    })
+    const { workflow } = makeWorkflow({ seed: seedFlow(), runAgent: runner, tasks: ledger })
+    workflow.run('w1')
+    await vi.waitFor(() => expect(workflow.runs.value).toHaveLength(1))
+    expect(ledger.tasks.value).toHaveLength(1)
+    const t = ledger.tasks.value[0]!
+    expect(t.goal).toBe('工作流：搜集再归纳')
+    expect(t.runs).toEqual([])
+    expect(seen).toHaveLength(2)
+    expect(seen[0]).toBe(t.id)
+    expect(seen[1]).toBe(t.id)
+  })
+
+  it('runAgent 返回 error → workflow 把任务按 failed 收尾（未结算时）', async () => {
+    const ledger = createTasks(memoryStorage(), () => 1000)
+    const runner = vi.fn(async () => ({ text: '半截', error: '后台失败' }))
+    const { workflow } = makeWorkflow({ seed: seedFlow(), runAgent: runner, tasks: ledger })
+    workflow.run('w1')
+    await vi.waitFor(() => expect(workflow.runs.value).toHaveLength(1))
+    expect(ledger.tasks.value[0]!.status).toBe('failed')
   })
 })

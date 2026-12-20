@@ -11,6 +11,20 @@
 
 ## 未发布
 
+### Loop v2 第 10 刀：workflow 整条 = 一条 task（每步一条 run）（2026-12-21）
+
+- `TasksApi.startShell(goal)`：建 running 但 `runs: []` 的任务壳（第一步 reopen 才补 run）。
+- `scheduledAgent.ts`：`ScheduledRunOptions { taskId }` 第三参数；runOne 在 `reset()` 后
+  `host.armResume(taskId, null)` → agentTurn 的 beginTask 走 reopen → 同一条任务追加一条 run；
+  ScheduledHost Pick 加 `armResume`，ScheduledRunAgent 加第三参数。
+- `useWorkflow`：options `tasks?: TasksApi`；execute 开头 `startShell('工作流：' + flow.name)`，
+  每步 `runStep(..., flowTask?.id)`；失败时 `settle(flowTask.id, 'failed')`（已结算 no-op）。
+  `App.vue` 的 createWorkflow 传 tasks。
+- 边界：task.goal = `工作流：<flow name>`；workflow.runs 与 task 无互链字段；每步 run 的
+  rounds/executedCalls/usage 独立；无 stepId 落账；无 E2E。
+- 测试：useTasks +1、useWorkflow +2、scheduledAgent +1 → 单测 3338 → **3342 通过**
+  （3344 条 / 181 文件）；useTasks 覆盖保持 100%；typecheck / build / 覆盖率绿。
+
 ### Loop v2 第 9 刀：前后台并发第一刀 —— 后台起跑前等前台空闲（2026-12-21）
 
 - `createScheduledRunner(host, opts?: { waitUntilIdle?: () => Promise<void> })`：drain 循环在

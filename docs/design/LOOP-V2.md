@@ -324,3 +324,43 @@
 - `scheduledAgent.test.ts` +1：`waitUntilIdle` 未 resolve 前 `runTurn` 不被调用；resolve 后
   才调用一次；第二次等待 reject → 该 job error 结果、`runTurn` 仍只调 1 次、`running=false`。
 - 单测 3337 → **3338 通过**（3340 条 / 181 文件）。
+
+---
+
+## Loop v2 · 第 10 刀：workflow 整条 = 一条 task（每步一条 run）（2026-12-21）
+
+> 之前 workflow 的每一步 `runAgent` 都会让后台宿主 `beginTask` 新建一条 task。现在整条
+> workflow 是一条任务 `工作流：<flow name>`，每步是它下面的一条 run。
+
+### 改动
+
+- `TasksApi.startShell(goal)`：建一条 `running` 但 `runs: []` 的任务壳（避免 `start` 先造一条
+  没人用的 run）。第一步 `reopen` 时才补第一条 run。
+- `scheduledAgent.ts`：
+  - `ScheduledRunOptions { taskId?: string }`，`run(prompt, provider, opts?)` 第三参数；
+  - `runOne`：`host.reset()` → 有 `taskId` 就 `host.armResume(taskId, null)` → 设 providerId →
+    `runTurn`。`armResume` 让 agentTurn 的 `beginTask` 走「resumeTaskId」路径 →
+    `deps.tasks.reopen(taskId, null)` → **给同一任务追加一条 run**；
+  - `ScheduledHost` Pick 加 `'armResume'`；`ScheduledRunAgent` 加第三个可选参数。
+- `useWorkflow`：options `tasks?: TasksApi`；`execute` 开头
+  `flowTask = opts.tasks?.startShell(`工作流：${flow.name}`) ?? null`，每步
+  `runStep(provider, prompt, flowTask?.id ?? null)` → `runAgent(prompt, provider, { taskId })`。
+  失败时 `opts.tasks?.settle(flowTask.id, 'failed')`（agentTurn 已结算过则 no-op）。
+- `App.vue`：`createWorkflow({ ..., tasks })`。
+
+### 边界 / 仍缺
+
+- task.goal = `工作流：<flow name>`（cutGoal 截断）；**没有**字段把 workflow.runs 与 task 互链
+  （页面上靠 goal 认）。
+- 成功结束时任务终态由最后一步 agentTurn 的 settle 决定；前面成功步骤的 run 保持 done。
+  中途 failure → `settle(failed)`（若任务已 failed 则 no-op）。
+- 每一步的 run 都有自己的 rounds / executedCalls / usage / tools —— 不跨步骤共享（幂等键也
+  按 run 隔离）。不在 `flaw` 之外做 verification。
+- 没有 E2E；没有把 workflow 的 stepId/step title 写进 task（看不到「这一步是第几步」）。
+
+### 测试
+
+- `useTasks.test.ts` +1（startShell：runs 空 / running / reopen 后有第一条 run / 落盘）；
+- `useWorkflow.test.ts` +2（每步同一个 taskId、只建一条 task、goal 正确；error → task failed）；
+- `scheduledAgent.test.ts` +1（`run({taskId})` 顺序 reset → armResume(taskId, null) → runTurn）；
+- 单测 3338 → **3342 通过**（3344 条 / 181 文件）；useTasks 覆盖保持 100%。

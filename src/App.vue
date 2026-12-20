@@ -810,6 +810,8 @@ const workflow = createWorkflow({
   providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
   // 调度统一第 2 小步：每一步也走后台 agent 宿主（工具暂关，见下方 host 的 providers）
   runAgent: runScheduled,
+  // 调度统一（2026-12-21）：整条 workflow = 一条任务（每步一条 run）
+  tasks,
 })
 provide('workflow', workflow)
 /**

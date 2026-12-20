@@ -189,6 +189,39 @@ describe('createScheduledRunner：后台队列', () => {
   })
 })
 
+describe('createScheduledRunner.run({ taskId })：挂到已有任务（workflow 整条一条 task）', () => {
+  it('reset → armResume(taskId, null) → runTurn（顺序对）', async () => {
+    const order: string[] = []
+    const turns = ref<unknown[]>([])
+    const busy = ref(false)
+    const providerId = ref('')
+    const notice = ref<string | null>(null)
+    const armResume = vi.fn((id: string) => {
+      order.push(`arm:${id}`)
+    })
+    const host = {
+      turns,
+      busy,
+      providerId,
+      notice,
+      reset: () => {
+        order.push('reset')
+      },
+      armResume,
+      runTurn: vi.fn(async () => {
+        order.push('run')
+        turns.value = [assistant('好了')]
+      }),
+      currentConversationId: () => null,
+    } as unknown as ScheduledHost
+    const runner = createScheduledRunner(host)
+    const r = await runner.run('x', 'p1', { taskId: 't1' })
+    expect(r).toEqual({ text: '好了', conversationId: null })
+    expect(order).toEqual(['reset', 'arm:t1', 'run'])
+    expect(armResume).toHaveBeenCalledWith('t1', null)
+  })
+})
+
 describe('pendingScheduledApprovals：后台待审批步骤（推给任务页）', () => {
   it('只收 step === "pending" 的步，带 id / name / argsHint / round', () => {
     const turns = [

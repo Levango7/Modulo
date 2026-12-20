@@ -46,6 +46,11 @@ export interface TasksApi {
   tasks: Ref<Task[]>
   /** 起一条任务（新对话首条消息）；返回刚建的那条（id 由调用方要，UI 要拿它回填会话） */
   start(goal: string, accept?: TaskAcceptance): Task
+  /**
+   * 调度统一（2026-12-21）：给工作流建一条「还没开跑」的任务壳（runs: []）。
+   * 每一步由 `armResume(taskId, null)` → `reopen` 追加一条 run；不留下空跑的假 run。
+   */
+  startShell(goal: string): Task
   /** `ai_chat` 返回会话 id 后回填 */
   attachRun(id: string, conversationId: string): void
   /** 结算（只在 running 上生效；重复结算幂等） */
@@ -132,6 +137,14 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
       // 秒级时间戳 + 自增序 + 随机后缀：同秒内连建两条不会撞，两个实例同秒也不会撞
       const id = `t${at.toString(36)}${(seq++).toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
       const t = newTask(goal, id, at, accept)
+      commit([t, ...tasks.value])
+      return t
+    },
+    startShell(goal) {
+      const at = stamp()
+      const id = `t${at.toString(36)}${(seq++).toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
+      // newTask 会给一条 run；任务壳要等第一步 reopen 才有 run，所以把 runs 清空（仍 running）
+      const t: Task = { ...newTask(goal, id, at), runs: [] }
       commit([t, ...tasks.value])
       return t
     },

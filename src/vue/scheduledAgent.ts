@@ -17,7 +17,14 @@ import { toolArgsHint } from './aiChat'
 /** runner 用到的宿主面（真正的 agentForeground 结构上满足） */
 export type ScheduledHost = Pick<
   AgentForegroundApi,
-  'turns' | 'busy' | 'providerId' | 'notice' | 'reset' | 'runTurn' | 'currentConversationId'
+  | 'turns'
+  | 'busy'
+  | 'providerId'
+  | 'notice'
+  | 'reset'
+  | 'runTurn'
+  | 'currentConversationId'
+  | 'armResume'
 >
 
 export interface ScheduledRunOutcome {
@@ -30,11 +37,20 @@ export interface ScheduledRunOutcome {
 
 export interface ScheduledRunnerApi {
   /** 入队一次后台运行；返回的 Promise 一定 resolve（错误在 outcome.error 里） */
-  run(prompt: string, providerId: string): Promise<ScheduledRunOutcome>
+  run(prompt: string, providerId: string, opts?: ScheduledRunOptions): Promise<ScheduledRunOutcome>
   /** 尚未开始的排队数（不含正在跑的那一个） */
   pending: Ref<number>
   /** 是否有后台任务在跑 */
   running: Ref<boolean>
+}
+
+export interface ScheduledRunOptions {
+  /**
+   * 调度统一（2026-12-21）：把这次运行挂到**已有的任务**上（workflow 整条 = 一条 task）。
+   * runner 会 `host.armResume(taskId, null)` → agentTurn 的 beginTask 走 reopen → 给这条任务
+   * 追加一条 run（工作流每一步一条 run），而不是新建 task。
+   */
+  taskId?: string
 }
 
 export interface ScheduledRunnerOptions {
@@ -49,6 +65,7 @@ export interface ScheduledRunnerOptions {
 export type ScheduledRunAgent = (
   prompt: string,
   providerId: string,
+  opts?: ScheduledRunOptions,
 ) => Promise<{ text: string; error?: string; conversationId?: string | null }>
 
 /** 后台宿主里等用户点头的工具（UI 用；2026-12-21 起不再自动拒绝） */
@@ -84,6 +101,7 @@ export interface ScheduledApprovalsApi {
 interface Job {
   prompt: string
   providerId: string
+  taskId?: string
   resolve: (outcome: ScheduledRunOutcome) => void
 }
 
@@ -103,6 +121,8 @@ function waitIdle(host: ScheduledHost): Promise<void> {
 async function runOne(host: ScheduledHost, job: Job): Promise<ScheduledRunOutcome> {
   // 每个后台任务从空白对话开始：不接上一个任务的 turns（也要清掉上一个的会话指针）。
   host.reset()
+  // workflow：挂到同一条任务上 —— armResume 让 beginTask 走 reopen（追加一条 run，不新建 task）。
+  if (job.taskId) host.armResume(job.taskId, null)
   host.providerId.value = job.providerId
   try {
     await host.runTurn(job.prompt, [], [], 'user')
@@ -171,9 +191,9 @@ export function createScheduledRunner(
   return {
     pending,
     running,
-    run(prompt, providerId) {
+    run(prompt, providerId, opts) {
       return new Promise<ScheduledRunOutcome>((resolve) => {
-        queue.push({ prompt, providerId, resolve })
+        queue.push({ prompt, providerId, ...(opts?.taskId ? { taskId: opts.taskId } : {}), resolve })
         pending.value = queue.length
         void drain()
       })

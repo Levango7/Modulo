@@ -215,6 +215,20 @@ describe('C4：recordTool 落盘', () => {
   })
 })
 
+describe('调度统一：startShell 任务壳（runs: []）', () => {
+  it('建一条 running 的 task 但 runs 为空；reopen 后才有第一条 run；落盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.startShell('工作流：周报')
+    expect(t.goal).toBe('工作流：周报')
+    expect(t.runs).toEqual([])
+    expect(a.tasks.value[0]!.status).toBe('running')
+    a.reopen(t.id)
+    expect(a.tasks.value[0]!.runs).toHaveLength(1)
+    expect(createTasks(storage, at(200)).tasks.value[0]!.runs).toHaveLength(1)
+  })
+})
+
 describe('C4：recordToolForTask（done 先于会话 id 的时序）', () => {
   it('会话还没挂上时按 task id 记，重开读得到', () => {
     const storage = memoryStorage()
