@@ -31,6 +31,8 @@ import {
   providerHost,
   removeProvider,
   serializeAiDoc,
+  TOKEN_BUDGET_MAX,
+  TOKEN_BUDGET_MIN,
   updateProvider,
   type AiProvider,
   type ProviderDraft,
@@ -55,6 +57,8 @@ interface FormState {
   supportsTools: boolean
   /** C12：历史字符预算；空串 = 默认 8000。输入框里是字符串，保存时才转数字 */
   historyChars: string
+  /** F-32：单会话 token 上限；空串 = 不限 */
+  tokenBudget: string
   error: string | null
 }
 
@@ -118,7 +122,7 @@ function setAutoCorrect(e: Event): void {
 }
 
 function openAdd(): void {
-  form.value = { id: null, kind: 'openai-compatible', baseUrl: '', model: '', key: '', supportsTools: false, historyChars: '', error: null }
+  form.value = { id: null, kind: 'openai-compatible', baseUrl: '', model: '', key: '', supportsTools: false, historyChars: '', tokenBudget: '', error: null }
   notice.value = null
 }
 
@@ -131,6 +135,7 @@ function openEdit(p: AiProvider): void {
     key: '',
     supportsTools: p.supportsTools,
     historyChars: p.historyChars === undefined ? '' : String(p.historyChars),
+    tokenBudget: p.tokenBudget === undefined ? '' : String(p.tokenBudget),
     error: null,
   }
   notice.value = null
@@ -145,12 +150,15 @@ async function saveForm(): Promise<void> {
     f.error = '历史预算必须是整数（留空 = 默认值）'
     return
   }
+  const rawTokenBudget = f.tokenBudget.trim()
+  const tokenBudget = rawTokenBudget ? Number(rawTokenBudget) : undefined
   const draft: ProviderDraft = {
     kind: f.kind,
     baseUrl: f.baseUrl,
     model: f.model,
     supportsTools: f.supportsTools,
     ...(historyChars !== undefined ? { historyChars } : {}),
+    ...(tokenBudget !== undefined ? { tokenBudget } : {}),
   }
   const bad = checkDraft(draft)
   if (bad) {
@@ -295,6 +303,7 @@ const keyLines = computed(() =>
         <p class="meta">
           <code>{{ p.baseUrl }}</code> · <code>{{ p.model }}</code> ·
           <span data-ai-history-budget>历史预算：{{ p.historyChars ?? HISTORY_CHARS_DEFAULT }} 字符</span> ·
+          <span data-ai-token-budget>token 上限：{{ p.tokenBudget ?? '不限' }}</span> ·
           <span data-key-state>密钥：{{ keyLines[p.id] }}</span>
           <button class="link" data-ai-key-open @click="keyOpen = keyOpen === p.id ? null : p.id">
             {{ keyOpen === p.id ? '收起' : '设置密钥' }}
@@ -363,6 +372,19 @@ const keyLines = computed(() =>
             data-ai-history-chars
           />
           <em>只影响发给模型的较早历史摘要；原文仍保留在会话历史，可向上滚动查看。留空 = 默认 {{ HISTORY_CHARS_DEFAULT }} 字符；可设 {{ HISTORY_CHARS_MIN }}–{{ HISTORY_CHARS_MAX }}，越大越费 token，按模型真实上下文设。</em>
+        </label>
+      </div>
+      <div class="row">
+        <label class="field grow">
+          <span>单会话 token 上限（可空）</span>
+          <input
+            v-model="form.tokenBudget"
+            type="text"
+            inputmode="numeric"
+            placeholder="不限"
+            data-ai-token-budget-input
+          />
+          <em>当前会话累计用量达到上限后拒绝继续发送；只统计模型服务返回的 usage，不给估算。可设 {{ TOKEN_BUDGET_MIN }}–{{ TOKEN_BUDGET_MAX }}，留空 = 不限。</em>
         </label>
       </div>
       <p v-if="form.error" class="err" role="alert" data-ai-form-error>{{ form.error }}</p>

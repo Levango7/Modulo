@@ -30,6 +30,11 @@ pub(crate) fn chat_body(
         "messages": messages,
         "stream": stream,
     });
+    // F-32：流式请求向 OpenAI 兼容服务要 usage 收尾 chunk（拿不到就由上层如实记未知）。
+    // 非流式（摘要）不需要 —— 它不返回给用量账本，也不多发字段。
+    if stream {
+        body["stream_options"] = json!({ "include_usage": true });
+    }
     if let Some(list) = tools.filter(|l| !l.is_empty()) {
         body["tools"] = json!(wire_tools(list));
     }
@@ -84,10 +89,11 @@ mod tests {
             !obj.contains_key("tools"),
             "不支持 tools 的 provider 收到多余顶层字段可能直接 400：{body}"
         );
-        // 老三个字段一字不多一字不少
+        // 流式请求多一个 stream_options（F-32 要 usage）；其余三字段一字不变
         let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["messages", "model", "stream"]);
+        assert_eq!(keys, ["messages", "model", "stream", "stream_options"]);
+        assert_eq!(body["stream_options"]["include_usage"], true);
         assert_eq!(body["model"], "gpt-x");
         assert_eq!(body["stream"], true);
         assert_eq!(body["messages"][0]["role"], "user");
@@ -126,5 +132,6 @@ mod tests {
         let body = chat_body("gpt-x", &[user_msg()], false, None);
         assert_eq!(body["stream"], false);
         assert!(!body.as_object().unwrap().contains_key("tools"));
+        assert!(!body.as_object().unwrap().contains_key("stream_options"));
     }
 }

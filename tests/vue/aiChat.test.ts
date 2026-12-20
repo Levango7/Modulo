@@ -1186,3 +1186,36 @@ describe('坞该不该出现', () => {
     expect(canShowDock({ ...base, onboardingOpen: true })).toBe(false)
   })
 })
+
+describe('F-32 usage 事件（done.usage）', () => {
+  it('done 带合法 usage：normalizeEvent 保留、applyEvent 挂到 turn 上', () => {
+    const evs = normalizeEvent({
+      t: 'done',
+      reason: 'stop',
+      usage: { promptTokens: 12, completionTokens: 5, totalTokens: 17 },
+    })
+    expect(evs).toEqual([
+      { t: 'done', reason: 'stop', usage: { promptTokens: 12, completionTokens: 5, totalTokens: 17 } },
+    ])
+    const t = applyEvent(
+      turn({ role: 'assistant', content: '答', status: 'streaming' }),
+      evs[0] as AiEvent,
+    )
+    expect(t.status).toBe('done')
+    expect(t.usage).toEqual({ promptTokens: 12, completionTokens: 5, totalTokens: 17 })
+  })
+
+  it('done 无 usage / 坏 usage：不写 usage 键（旧形状不变）；applyEvent 不覆盖已有 usage', () => {
+    expect(normalizeEvent({ t: 'done', reason: 'stop' })).toEqual([{ t: 'done', reason: 'stop' }])
+    expect(normalizeEvent({ t: 'done', reason: 'stop', usage: { oops: 1 } })).toEqual([
+      { t: 'done', reason: 'stop' },
+    ])
+    const existed = { promptTokens: 1, completionTokens: 1, totalTokens: 2 }
+    const t = applyEvent(
+      turn({ role: 'assistant', status: 'streaming', usage: existed }),
+      { t: 'done', reason: 'stop' },
+    )
+    expect(t.status).toBe('done')
+    expect(t.usage).toEqual(existed)
+  })
+})

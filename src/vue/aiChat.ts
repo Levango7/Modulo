@@ -43,6 +43,7 @@ import { KNOWLEDGE_EXCERPT_MAX } from './knowledge'
 // 都定义在 `skills.ts`，别挪进来 —— 挪进来就是 `aiChat ↔ skills` 成环。
 import { SKILL_TEXT_MAX } from './skills'
 import { HISTORY_CHARS_DEFAULT, HISTORY_TURNS_BASE, historyCharsOf, historyMaxFor } from './historyPolicy'
+import { normalizeUsage, type TokenUsage } from './tokenBudget'
 
 export type ChatRole = 'user' | 'assistant'
 
@@ -61,6 +62,8 @@ export interface ChatTurn {
   error: string | null
   /** 一次性摘要结果（三期）：不写历史、刷新即消失，界面据此标「不保存」 */
   summary?: boolean
+  /** F-32：本轮服务端返回的 token 用量（来自 done.usage；没返回则缺省） */
+  usage?: TokenUsage
   /**
    * 「AI 动手」（第十二笔）：这次回复里**提议**的动作。只在活会话里有 —— 提议状态
    * 不落盘（历史里只有剥掉动作行的人话正文，见 `turnsFromHistory`）。
@@ -111,7 +114,7 @@ export type AiEvent =
   | { t: 'toolStart'; id: string; name: string; args: unknown }
   | { t: 'toolEnd'; id: string; ok: boolean; result: string | null; error: string | null }
   | { t: 'round'; n: number }
-  | { t: 'done'; reason: DoneReason }
+  | { t: 'done'; reason: DoneReason; usage?: TokenUsage }
   | { t: 'error'; message: string }
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
@@ -164,7 +167,15 @@ export function normalizeEvent(raw: unknown): AiEvent[] {
       const r = raw.reason
       // 未知原因按 `stop` 收：它只影响"要不要继续调工具"，而继续调工具的判断还要求
       // 真有排队的工具 —— 一个不认识的 reason 不该把界面卡在"进行中"
-      return [{ t: 'done', reason: r === 'tool' || r === 'error' ? r : 'stop' }]
+      const usage = normalizeUsage(raw.usage)
+      return [
+        {
+          t: 'done',
+          reason: r === 'tool' || r === 'error' ? r : 'stop',
+          // F-32：没有合法 usage 时不写这个键（保持旧形状逐字不变）
+          ...(usage ? { usage } : {}),
+        },
+      ]
     }
     case 'error':
       return [
@@ -308,7 +319,11 @@ export function applyEvent(turn: ChatTurn, ev: AiEvent): ChatTurn {
   if (turn.status === 'error') return turn
   if (ev.t === 'error') return { ...turn, status: 'error', error: ev.message }
   if (ev.t === 'text') return ev.delta ? { ...turn, content: turn.content + ev.delta, status: 'streaming' } : turn
-  if (ev.t === 'done') return { ...turn, status: 'done' }
+  if (ev.t === 'done') {
+    return ev.usage
+      ? { ...turn, status: 'done', usage: ev.usage }
+      : { ...turn, status: 'done' }
+  }
   return turn
 }
 

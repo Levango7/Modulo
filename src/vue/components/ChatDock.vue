@@ -86,6 +86,7 @@ import type { ActionExecApi } from '../actionExec'
 import type { AgentForegroundApi } from '../agentForeground'
 import AgentLanePanel from './AgentLanePanel.vue'
 import { historyCharsOf, historyMaxFor, historyNoteText } from '../historyPolicy'
+import { budgetBlockedReason, budgetState, tokenNoteText } from '../tokenBudget'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
 
@@ -233,6 +234,12 @@ const permLine = computed(() =>
   permNote(chips.value.length - chipsDocs.value - chipsSkills.value, chipsDocs.value, chipsSkills.value),
 )
 const filesNote = computed(() => filesSummary(files.value))
+/** F-32：当前 provider 的单会话 token 上限 + 本会话已用（只认服务端返回的 usage） */
+const tokenBudget = computed(
+  () => (providers.value.find((p) => p.id === providerId.value) ?? providers.value[0])?.tokenBudget ?? null,
+)
+const budget = computed(() => budgetState(turns.value, tokenBudget.value))
+const tokenNote = computed(() => tokenNoteText(budget.value))
 
 /** `@` 能引用的东西：资料 / 技能在前、版面卡片在后（三者同一形状，选择/删除/预算一条路） */
 const choices = computed(() => [
@@ -411,6 +418,12 @@ function selectedAcceptance(): TaskAcceptance | undefined {
 async function send(): Promise<void> {
   const text = draft.value.trim()
   if (!text) return
+  // F-32：本会话 token 已到上限 → 拒绝发起新请求（保留草稿，给出人话原因）
+  const blocked = budgetBlockedReason(budget.value)
+  if (blocked) {
+    notice.value = blocked
+    return
+  }
   // 没有可用服务：先让宿主写 notice 并保留草稿/验收选择，别清掉一个根本没发出去的声明
   if (foreground.missingProvider()) return
   // C9：宿主 beginTask 消费掉交接后拿不到 UI 的 resumeText；这里按同一条件补清
@@ -654,6 +667,11 @@ const canSummarize = computed(() => chips.value.length > 0 || draft.value.trim()
 /** 一次性摘要：走 `ai_summarize` 的 `plain` 档，无 Channel。结果**不写历史** */
 async function summarize(): Promise<void> {
   if (busy.value || !canSummarize.value) return
+  const blocked = budgetBlockedReason(budget.value)
+  if (blocked) {
+    notice.value = blocked
+    return
+  }
   if (foreground.missingProvider()) return
   const text = summaryText(chips.value, draft.value, excerptOf)
   if (!text) return
@@ -881,6 +899,9 @@ onBeforeUnmount(() => {
         :accept-kind="acceptKind"
         :provider-model="providerModel"
         :usage="usage"
+        :token-note="tokenNote"
+        :token-over="budget.over"
+        :budget-blocked="budget.over"
         :history-note="historyNote"
         :perm-line="permLine"
         :files-note="filesNote"

@@ -1040,3 +1040,28 @@ describe('B2b agentForeground：卸载边界', () => {
     ])
   })
 })
+
+describe('F-32 token 预算：超限拒绝发起新请求', () => {
+  it('收到 done.usage 并累计；达上限后 runTurn 不再发请求并写 notice', async () => {
+    const h = make({
+      providers: [{ ...provider(), tokenBudget: 100 }],
+      script: () => [
+        { t: 'text', delta: 'hi' },
+        { t: 'done', reason: 'stop', usage: { promptTokens: 80, completionTokens: 40, totalTokens: 120 } },
+      ],
+    })
+    await h.fg.runTurn('第一问', [], [])
+    expect(h.requests).toHaveLength(1)
+    expect(h.fg.turns.value.at(-1)?.usage?.totalTokens).toBe(120)
+    await h.fg.runTurn('第二问', [], [])
+    expect(h.requests, '超限后不再发起请求').toHaveLength(1)
+    expect(h.fg.notice.value).toContain('token 已用 120 / 上限 100')
+  })
+
+  it('未到上限放行；没有 usage 的轮次不挡（记 unknown，不估算）', async () => {
+    const h = make({ providers: [{ ...provider(), tokenBudget: 1000 }] })
+    await h.fg.runTurn('第一问', [], [])
+    expect(h.requests).toHaveLength(1)
+    expect(h.fg.notice.value ?? '').not.toContain('上限')
+  })
+})

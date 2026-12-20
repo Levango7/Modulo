@@ -127,6 +127,8 @@ interface Seed {
   workflow?: { flows: unknown[]; runs?: unknown[] }
   /** 预置资料（知识库，PR-F1）：写进 `modulo.__stubdoc.modulo.knowledge.v1`（v1.7 找东西用例） */
   docs?: { id: string; name: string; text: string }[]
+  /** F-32：给预置 provider 加单会话 token 上限（测试用；缺省不写，旧形状不变） */
+  tokenBudget?: number
   /** 预置技能（PR-F3）：写进 `modulo.__stubdoc.modulo.skills.v1`（v1.7 找东西用例） */
   skills?: { id: string; name: string; text: string }[]
   /**
@@ -202,7 +204,13 @@ async function open(seed: Seed = {}, errs?: string[]): Promise<Page> {
     seed.ai === false
       ? null
       : JSON.stringify(
-          seed.aiTools === true ? { providers: AI.providers.map((p) => ({ ...p, supportsTools: true })) } : AI,
+          {
+            providers: AI.providers.map((p) => ({
+              ...p,
+              ...(seed.aiTools === true ? { supportsTools: true } : {}),
+              ...(seed.tokenBudget !== undefined ? { tokenBudget: seed.tokenBudget } : {}),
+            })),
+          },
         ),
     seed.history ? JSON.stringify(seed.history) : null,
     seed.hang === true,
@@ -1182,6 +1190,40 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
 
     await page.click('[data-chat-sources] [data-source-kind="knowledge"]')
     await page.waitForSelector('[data-knowledge-page]', { timeout: 10000 })
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('F-32 token 用量与单会话上限：显示已用/上限，超限禁用发送并拒绝再发', async () => {
+    const errs: string[] = []
+    const page = await open({ tokenBudget: 100, reply: '好。' }, errs)
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_USAGE__?: unknown }).__STUB_AI_USAGE__ = {
+        promptTokens: 80,
+        completionTokens: 40,
+        totalTokens: 120,
+      }
+    })
+    await expand(page)
+    await ask(page, '第一问')
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-tokens]')?.textContent ?? '').includes('已达上限'),
+      { timeout: 15000 },
+    )
+    expect(await text(page, '[data-chat-tokens]')).toContain('已用 120 / 100 token')
+    expect(
+      await page.$eval('[data-chat-send]', (el) => (el as HTMLButtonElement).disabled),
+      '超限后发送按钮禁用',
+    ).toBe(true)
+
+    // 直接回车尝试再发：仍被拦下并写 notice，ai_chat 不再增加
+    await page.type('[data-chat-input]', '第二问')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-notice]')?.textContent ?? '').includes('token 已用'),
+      { timeout: 10000 },
+    )
+    const chats = (await calls(page)).filter((c) => c.cmd === 'ai_chat')
+    expect(chats).toHaveLength(1)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 
