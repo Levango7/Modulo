@@ -17,6 +17,7 @@ import {
   applyEvent,
   applyToolEvent,
   buildMessages,
+  contextReceipt,
   redactTraceError,
   settleToolSteps,
   toolArgsHint,
@@ -214,9 +215,20 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       (turnTaskId ? tasks?.tasks.value.find((t) => t.id === turnTaskId) : undefined) ??
       (streamConv.value && tasks ? tasks.findByConversation(streamConv.value) : undefined)
     const turnRunStartedAt = turnTask?.runs[turnTask.runs.length - 1]?.startedAt
+    // F-31：用户首轮记下这一轮注入的上下文来源（会话内；自动续轮 / 工具回喂不重复记）
+    const sources =
+      round === 1 && origin === 'user'
+        ? contextReceipt(usedChips, usedFiles, memoryEntries.value, excerptOf)
+        : null
     turns.value = [
       ...turns.value,
-      { role: 'user', content: text, status: 'done', error: null },
+      {
+        role: 'user',
+        content: text,
+        status: 'done',
+        error: null,
+        ...(sources ? { sources } : {}),
+      },
       {
         role: 'assistant',
         content: '',

@@ -72,7 +72,7 @@ import ChatTimeline from './ChatTimeline.vue'
 import { toolElapsedMs } from '../toolExec'
 import { toolEntryOfAction } from '../toolRegistry'
 import type { TasksApi } from '../useTasks'
-import type { TaskAcceptance, TaskResumeRequest, ToolTrace } from '../tasks'
+import type { ArtifactTarget, TaskAcceptance, TaskResumeRequest, ToolTrace } from '../tasks'
 import {
   planStatusOf,
   planStepDraft,
@@ -99,6 +99,25 @@ const knowledge = inject<KnowledgeApi>('knowledge')!
 const skills = inject<SkillsApi>('skills')!
 /** B2a：台前运行宿主（App 级）；坞只读它的状态、调它的动作 */
 const foreground = inject<AgentForegroundApi>('agentForeground')!
+/** F-31：上下文来源回执里的 chip 点击 → 复用 F-21/F-22 的深链窄口（App 提供） */
+const artifactTarget = inject<{
+  has: (t: ArtifactTarget) => boolean
+  open: (t: ArtifactTarget) => boolean
+} | null>('artifactTarget', null)
+
+type SourceKind = 'card' | 'knowledge' | 'skill'
+const SOURCE_KIND_LABEL: Record<SourceKind, string> = { card: '卡片', knowledge: '资料', skill: '技能' }
+function sourceKindOf(c: CardChoice): SourceKind {
+  if (c.module === 'knowledge') return 'knowledge'
+  if (c.module === 'skills') return 'skill'
+  return 'card'
+}
+function sourceLabel(c: CardChoice): string {
+  return `${SOURCE_KIND_LABEL[sourceKindOf(c)]}《${c.label}》`
+}
+function openSource(c: CardChoice): void {
+  artifactTarget?.open({ kind: sourceKindOf(c), id: c.id })
+}
 
 /**
  * C11.3：一轮对话的类型随运行循环搬到 `agentTurn.ts`（`Turn`）。
@@ -773,6 +792,41 @@ onBeforeUnmount(() => {
             <span v-if="t.content">{{ t.content }}</span>
             <span v-else-if="t.status === 'streaming'" class="muted">{{ t.summary ? '摘要中…' : '…' }}</span>
           </p>
+          <!-- F-31：这一轮注入给模型的上下文来源回执（会话内；不声称模型实际引用了哪条） -->
+          <div v-if="t.sources" class="ctx-sources" data-chat-sources>
+            <span class="ctx-sources-head">本轮上下文来源</span>
+            <button
+              v-for="c in t.sources.chips"
+              :key="'src-' + c.module + '-' + c.id"
+              class="ctx-source ctx-source-link"
+              :data-source-kind="sourceKindOf(c)"
+              :data-source-id="c.id"
+              :title="`打开来源：${sourceLabel(c)}`"
+              @click="openSource(c)"
+            >
+              {{ sourceLabel(c) }}
+            </button>
+            <span
+              v-for="f in t.sources.files"
+              :key="'file-' + f.name"
+              class="ctx-source"
+              data-source-kind="file"
+              :title="`${f.chars} 字${f.truncated ? '（原文件更长，已截断）' : ''}`"
+            >
+              文件《{{ f.name }}》{{ f.truncated ? '（截断）' : '' }}
+            </span>
+            <span
+              v-if="t.sources.memory.total > 0"
+              class="ctx-source"
+              data-source-kind="memory"
+              :title="`按预算注入 ${t.sources.memory.included} / ${t.sources.memory.total} 条（新的优先）`"
+            >
+              常驻记忆 {{ t.sources.memory.included }} 条<template v-if="t.sources.memory.included < t.sources.memory.total">（较早 {{ t.sources.memory.total - t.sources.memory.included }} 条未注入）</template>
+            </span>
+            <span v-if="t.sources.truncated" class="ctx-source-warn" data-source-truncated>
+              引用内容过长，已截断
+            </span>
+          </div>
           <p v-if="t.error" class="err" data-chat-error>{{ t.error }}</p>
           <ChatTimeline
             v-if="t.actions?.length || t.badActions?.length || t.tools?.steps.length"
@@ -993,6 +1047,43 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 12px;
   color: var(--c-red);
+}
+/* F-31：用户气泡下的本轮上下文来源回执（只读事实；chip 可点开来源） */
+.ctx-sources {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.ctx-sources-head {
+  opacity: 0.9;
+}
+.ctx-source {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border: 1px solid var(--border-soft);
+  border-radius: 5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ctx-source-link {
+  background: none;
+  font: inherit;
+  font-size: 10.5px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.ctx-source-link:hover {
+  border-color: var(--accent);
+  color: var(--text-1);
+}
+.ctx-source-warn {
+  color: var(--warn, #8a5a20);
 }
 /* 「工具结果」回喂的合成消息：不是用户说的话，渲染成一条小注而不是气泡 */
 .tool-note {
