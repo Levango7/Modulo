@@ -36,6 +36,7 @@ import { queueGate, TASK_QUEUE_MAX } from './taskQueue'
 import { isDesktop } from './useShell'
 import type { ToolAsk } from './toolExec'
 import { toolSourceOf } from './toolRegistry'
+import { budgetBlockedReason, budgetState } from './tokenBudget'
 
 export interface AgentForegroundDeps {
   sessions: AiSessionsApi
@@ -339,6 +340,13 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     accept?: TaskAcceptance,
   ): Promise<void> {
     if (!text || busy.value) return
+    // F-32：本会话 token 已达上限 → 拒绝发起新请求（含「照做」自动续轮）；保留原任务状态
+    const active = providers.value.find((p) => p.id === providerId.value) ?? providers.value[0]
+    const blocked = budgetBlockedReason(budgetState(turns.value, active?.tokenBudget ?? null))
+    if (blocked) {
+      notice.value = blocked
+      return
+    }
     // 自动续轮接回原任务：把它设为 currentTaskId，stop()/reset() 才能立即结算它，
     // 而不是等流自己发 done（挂死时任务会永远停在 running）。
     if (taskId) currentTaskId = taskId

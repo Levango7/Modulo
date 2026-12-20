@@ -39,6 +39,16 @@ pub struct ToolSpec {
     pub parameters: serde_json::Value,
 }
 
+/// F-32：一轮请求的 token 用量（来自服务端返回的 `usage`；字段缺失记 `null`）。
+/// 前端只展示与累计服务端真正报出来的数，不做估算。
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub prompt_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
+}
+
 /// 流式通道上的一条事件（契约 §2.2）。
 ///
 /// 序列化形状：`{"t":"text","delta":"…"}` —— `t` 是判别标签，值取变体名的
@@ -70,7 +80,12 @@ pub enum AiEvent {
     Round { n: u32 },
     /// 本轮结束。**每条流有且只有一条** `Done`，错误路径也是（`reason: error`）
     #[serde(rename_all = "camelCase")]
-    Done { reason: DoneReason },
+    Done {
+        reason: DoneReason,
+        /// F-32：本轮服务端报告的 token 用量；没返回就不写这个键（旧形状逐字不变）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
+    },
     /// 通道级错误（≠ 工具失败，见文件头）
     #[serde(rename_all = "camelCase")]
     Error { message: String },
@@ -123,8 +138,20 @@ mod tests {
             (
                 AiEvent::Done {
                     reason: DoneReason::Tool,
+                    usage: None,
                 },
                 r#"{"t":"done","reason":"tool"}"#,
+            ),
+            (
+                AiEvent::Done {
+                    reason: DoneReason::Stop,
+                    usage: Some(Usage {
+                        prompt_tokens: Some(12),
+                        completion_tokens: Some(5),
+                        total_tokens: Some(17),
+                    }),
+                },
+                r#"{"t":"done","reason":"stop","usage":{"promptTokens":12,"completionTokens":5,"totalTokens":17}}"#,
             ),
             (
                 AiEvent::Error {

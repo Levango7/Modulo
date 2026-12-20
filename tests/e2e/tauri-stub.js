@@ -332,7 +332,9 @@
           })
           aiHistSave(list)
           // 契约 §2.2：每条流有且只有一条 `done`，错误路径也是 —— 前端只认它收尾
-          push({ t: 'done', reason })
+          // F-32：`__STUB_AI_USAGE__` 可预置 usage（测试用），没设就不带 usage 键
+          const u = window.__STUB_AI_USAGE__
+          push({ t: 'done', reason, ...(u && typeof u === 'object' ? { usage: u } : {}) })
         }
         const holdResponse = () =>
           new Promise((resolve) => {

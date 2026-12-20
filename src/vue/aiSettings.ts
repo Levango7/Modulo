@@ -29,6 +29,10 @@ export const AI_DOC_KEY = 'ai-settings.v1'
 export type ProviderKind = 'openai-compatible' | 'ollama'
 export const PROVIDER_KINDS: readonly ProviderKind[] = ['openai-compatible', 'ollama']
 
+/** F-32：单会话 token 上限范围（前端配置字段；0 / 缺省 = 不限） */
+export const TOKEN_BUDGET_MIN = 100
+export const TOKEN_BUDGET_MAX = 10_000_000
+
 export interface AiProvider {
   id: string
   kind: ProviderKind
@@ -41,6 +45,11 @@ export interface AiProvider {
    * 前端配置字段（Rust `ProviderCfg` 不消费、按未知键忽略），不影响 `ai_chat` wire。
    */
   historyChars?: number
+  /**
+   * F-32：单会话 token 预算上限（缺省 = 不限）。前端配置字段（Rust 按未知键忽略）；
+   * 只在当前会话内累计 usage 判断，超限拒绝发起新消息。
+   */
+  tokenBudget?: number
 }
 
 /** `ai_providers` 的返回条目（Rust `ProviderView`，camelCase） */
@@ -62,6 +71,8 @@ export interface ProviderDraft {
   supportsTools: boolean
   /** 可空 = 默认 8000；给值就必须在 HISTORY_CHARS_MIN..MAX 内 */
   historyChars?: number
+  /** F-32：单会话 token 上限；可空 = 不限，给值必须在 TOKEN_BUDGET_MIN..MAX 内 */
+  tokenBudget?: number
 }
 
 /** 本机三个写法：Ollama / LM Studio 就住这儿，明文 http 也放行（与 Rust 的 `is_local_host` 同集） */
@@ -123,6 +134,14 @@ export function checkDraft(draft: ProviderDraft): string | null {
   ) {
     return `历史预算需为 ${HISTORY_CHARS_MIN}–${HISTORY_CHARS_MAX} 的整数（留空 = 默认 ${HISTORY_CHARS_DEFAULT}）`
   }
+  if (
+    draft.tokenBudget !== undefined &&
+    (!Number.isInteger(draft.tokenBudget) ||
+      draft.tokenBudget < TOKEN_BUDGET_MIN ||
+      draft.tokenBudget > TOKEN_BUDGET_MAX)
+  ) {
+    return `token 上限需为 ${TOKEN_BUDGET_MIN}–${TOKEN_BUDGET_MAX} 的整数（留空 = 不限）`
+  }
   return null
 }
 
@@ -138,6 +157,13 @@ function asText(v: unknown): string {
 function asHistoryChars(v: unknown): number | undefined {
   if (typeof v !== 'number' || !Number.isFinite(v) || !Number.isInteger(v)) return undefined
   if (v < HISTORY_CHARS_MIN || v > HISTORY_CHARS_MAX) return undefined
+  return v
+}
+
+/** F-32：token 上限只认范围内的整数；缺键 / 坏值 / 超界都不猜，按不限处理 */
+function asTokenBudget(v: unknown): number | undefined {
+  if (typeof v !== 'number' || !Number.isFinite(v) || !Number.isInteger(v)) return undefined
+  if (v < TOKEN_BUDGET_MIN || v > TOKEN_BUDGET_MAX) return undefined
   return v
 }
 
@@ -167,6 +193,7 @@ export function parseAiDoc(raw: string | null): AiProvider[] {
     if (!id || seen.has(id)) continue
     seen.add(id)
     const historyChars = asHistoryChars(o.historyChars)
+    const tokenBudget = asTokenBudget(o.tokenBudget)
     out.push({
       id,
       kind: asKind(o.kind),
@@ -174,6 +201,7 @@ export function parseAiDoc(raw: string | null): AiProvider[] {
       model: asText(o.model),
       supportsTools: o.supportsTools === true,
       ...(historyChars !== undefined ? { historyChars } : {}),
+      ...(tokenBudget !== undefined ? { tokenBudget } : {}),
     })
   }
   return out
@@ -206,6 +234,7 @@ export function serializeAiDoc(list: readonly AiProvider[], autoCorrect = false)
   return JSON.stringify({
     providers: list.map((p) => {
       const historyChars = asHistoryChars(p.historyChars)
+      const tokenBudget = asTokenBudget(p.tokenBudget)
       return {
         id: p.id,
         kind: p.kind,
@@ -213,6 +242,7 @@ export function serializeAiDoc(list: readonly AiProvider[], autoCorrect = false)
         model: p.model,
         supportsTools: p.supportsTools,
         ...(historyChars !== undefined ? { historyChars } : {}),
+        ...(tokenBudget !== undefined ? { tokenBudget } : {}),
       }
     }),
     ...(autoCorrect ? { autoCorrect: true } : {}),
@@ -238,6 +268,7 @@ export function makeProviderId(nowMs: number, existing: readonly AiProvider[]): 
 /** 追加一条。地址与模型先去首尾空格 —— 用户从文档里复制过来常带 */
 export function addProvider(list: readonly AiProvider[], id: string, draft: ProviderDraft): AiProvider[] {
   const historyChars = asHistoryChars(draft.historyChars)
+  const tokenBudget = asTokenBudget(draft.tokenBudget)
   return [
     ...list,
     {
@@ -247,6 +278,7 @@ export function addProvider(list: readonly AiProvider[], id: string, draft: Prov
       model: draft.model.trim(),
       supportsTools: draft.supportsTools,
       ...(historyChars !== undefined ? { historyChars } : {}),
+      ...(tokenBudget !== undefined ? { tokenBudget } : {}),
     },
   ]
 }
@@ -258,6 +290,7 @@ export function addProvider(list: readonly AiProvider[], id: string, draft: Prov
  */
 export function updateProvider(list: readonly AiProvider[], id: string, draft: ProviderDraft): AiProvider[] {
   const historyChars = asHistoryChars(draft.historyChars)
+  const tokenBudget = asTokenBudget(draft.tokenBudget)
   return list.map((p) =>
     p.id === id
       ? {
@@ -267,6 +300,7 @@ export function updateProvider(list: readonly AiProvider[], id: string, draft: P
           model: draft.model.trim(),
           supportsTools: draft.supportsTools,
           ...(historyChars !== undefined ? { historyChars } : {}),
+          ...(tokenBudget !== undefined ? { tokenBudget } : {}),
         }
       : p,
   )

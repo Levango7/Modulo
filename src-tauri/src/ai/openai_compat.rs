@@ -112,7 +112,7 @@ async fn probe_ready(c: &ProviderCfg, has_key: bool) -> bool {
 
 // 事件形状住在 `ai/events.rs`（契约 §2.2）。这里只重新导出，命令签名与前端那份
 // TS 类型共用同一批名字：`ai::openai_compat::AiEvent` / `ToolSpec`。
-pub use super::events::{AiEvent, DoneReason, ToolSpec};
+pub use super::events::{AiEvent, DoneReason, ToolSpec, Usage};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -196,6 +196,7 @@ pub async fn ai_chat(
                     } else {
                         DoneReason::Stop
                     },
+                    usage: out.usage,
                 });
                 if !out.reply.trim().is_empty() {
                     full.push(("assistant".to_string(), out.reply));
@@ -211,6 +212,7 @@ pub async fn ai_chat(
                 let _ = sink.send(AiEvent::Error { message: msg });
                 let _ = sink.send(AiEvent::Done {
                     reason: DoneReason::Error,
+                    usage: None,
                 });
             }
         }
@@ -234,6 +236,8 @@ pub fn ai_chat_cancel(conversation_id: String) -> Result<(), String> {
 struct ChatOutcome {
     reply: String,
     used_tools: bool,
+    /// F-32：服务端在流尾报的 token 用量（没有就 None，不估算）
+    usage: Option<Usage>,
 }
 
 async fn run_chat(
@@ -288,6 +292,8 @@ async fn run_chat(
     // 工具调用分片按 index 累积（F-15 §2.3）：这里只喂，不做判断
     let mut tool_calls =
         ToolCallAccumulator::new(tools.map(|l| l.iter().map(|t| t.name.clone()).collect()));
+    // F-32：流尾 usage chunk（可能在 [DONE] 之前，也可能与正文同帧）
+    let mut usage: Option<Usage> = None;
     'stream: loop {
         let bytes = token
             .run_until_cancelled(resp.chunk())
@@ -302,6 +308,9 @@ async fn run_chat(
             let Some(frame) = parse_sse_data_line(&line) else {
                 continue;
             };
+            if let Some(u) = frame.usage.clone() {
+                usage = Some(u);
+            }
             if let Some(delta) = frame.content {
                 reply.push_str(&delta);
                 sink.send(AiEvent::Text { delta })
@@ -321,7 +330,11 @@ async fn run_chat(
         sink.send(ev)
             .map_err(|_| "输出通道已关闭，已停止".to_string())?;
     }
-    Ok(ChatOutcome { reply, used_tools })
+    Ok(ChatOutcome {
+        reply,
+        used_tools,
+        usage,
+    })
 }
 
 #[derive(Serialize)]

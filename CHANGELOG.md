@@ -11,6 +11,18 @@
 
 ## 未发布
 
+### F-32 token 用量与单会话上限 v1（2026-12-21）
+
+- 流式 `chat_body` 加 `stream_options: {include_usage: true}`；SSE 解析独立的 usage chunk
+  （`choices: []` 也能认领，缺 total 用 prompt+completion 精确相加）；`AiEvent::Done` 增可选
+  `usage`（无 usage 时旧 JSON 形状逐字不变），`openai_compat` 把流尾 usage 带回 Done。
+- 前端新增 `tokenBudget` 纯判定层（只统计服务端 usage、不估算）；`ChatTurn.usage` 承接
+  done.usage；provider 可设 `tokenBudget`（100–10,000,000，留空不限，Rust 忽略该前端键）；
+  控件行显示 `已用 X / Y token`，80% 接近提醒，≥上限禁用发送 / 排队 / 摘要并拦「照做」续轮。
+- 边界：上限是当前会话内存内累计（刷新/新对话清零）；不换算货币；工具往返/自纠不中途截断；
+  `stream_options` 对严格服务端可能不兼容（v1 无开关）。
+- 单测 3281 → 3298 / 178 文件（+17）、E2E 250 → 251（+1）、Rust 271 → 272（+1）。
+
 ### F-31 上下文来源回执 v1（RAG 溯源，2026-12-19）
 
 - `aiChat` 新增 `ContextReceipt` + `contextReceipt(...)`；`aiMemory.memoryInjectedCount` 与

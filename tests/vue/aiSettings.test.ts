@@ -326,3 +326,45 @@ describe('F-20 自动补一轮开关（AI 文档顶层字段）', () => {
     expect(parseAiDoc(JSON.stringify(opened))).toHaveLength(1)
   })
 })
+
+describe('F-32 tokenBudget（单会话 token 上限）', () => {
+  const base = {
+    kind: 'openai-compatible' as const,
+    baseUrl: 'https://api.example.com/v1',
+    model: 'm',
+    supportsTools: false,
+  }
+
+  it('checkDraft：范围边界放行，越界/小数拒收', () => {
+    expect(checkDraft({ ...base, tokenBudget: 100 })).toBeNull()
+    expect(checkDraft({ ...base, tokenBudget: 10_000_000 })).toBeNull()
+    expect(checkDraft({ ...base, tokenBudget: 99 })).toContain('token 上限')
+    expect(checkDraft({ ...base, tokenBudget: 10_000_001 })).toContain('token 上限')
+    expect(checkDraft({ ...base, tokenBudget: 1000.5 })).toContain('整数')
+  })
+
+  it('解析 / 序列化：范围内整数往返；坏值不猜，缺键不写', () => {
+    expect(
+      parseAiDoc(JSON.stringify({ providers: [{ id: 'a', tokenBudget: 5000 }] }))[0].tokenBudget,
+    ).toBe(5000)
+    for (const bad of [99, 10_000_001, 1000.5, '5000', null]) {
+      expect(
+        parseAiDoc(JSON.stringify({ providers: [{ id: 'a', tokenBudget: bad }] }))[0].tokenBudget,
+        String(bad),
+      ).toBeUndefined()
+    }
+    const raw = JSON.parse(serializeAiDoc([P({ tokenBudget: 5000 })])) as {
+      providers: Record<string, unknown>[]
+    }
+    expect(raw.providers[0]!.tokenBudget).toBe(5000)
+    const bare = JSON.parse(serializeAiDoc([P()])) as { providers: Record<string, unknown>[] }
+    expect(bare.providers[0]).not.toHaveProperty('tokenBudget')
+  })
+
+  it('addProvider / updateProvider：合法值随草稿写入，坏值丢弃', () => {
+    const draft = { ...base, tokenBudget: 2000 }
+    expect(addProvider([], 'p-x', draft)[0]!.tokenBudget).toBe(2000)
+    expect(updateProvider([P()], 'p-1', draft)[0]!.tokenBudget).toBe(2000)
+    expect(addProvider([], 'p-x', { ...base, tokenBudget: 10 })[0]!.tokenBudget).toBeUndefined()
+  })
+})
