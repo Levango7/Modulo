@@ -11,6 +11,16 @@
 
 ## 未发布
 
+### Loop v2 第 12 刀：后台审批等待超时（2026-12-21）
+
+- `SCHEDULED_APPROVAL_TIMEOUT_MS = 5 * 60_000` + `startScheduledApprovalTimeout(host, ms?)`：
+  `watch(host.run.approvalCount)` 一有挂起审批就起 timer → 到点仍挂着 →
+  `host.run.flushApprovals()`（按拒绝收尾）+ notice「…已按拒绝收尾 —— 需要这次写操作请在对话里重新发出」；
+  期间用户允许 / 拒绝（count 回 0）→ 清 timer，不误伤；返回 `stop()`。
+- `App.vue` 对 `scheduledHost` 调 `startScheduledApprovalTimeout`（默认 5 分钟）。只作用于后台。
+- 测试：`scheduledAgent.test.ts` +1（fake timers 覆盖到点与按时 resolve 两条路）：
+  单测 3346 → **3347 通过**（3349 条 / 181 文件）。
+
 ### Loop v2 第 11 刀：workflow 每步的 run 标的「第 N 步 · prompt」标签（2026-12-21）
 
 - `TaskRun.label?: string`：读档清洗（折空白、trim、截 `TASK_RUN_LABEL_MAX = 80` 码点，

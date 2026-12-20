@@ -660,3 +660,5 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   `run(..., { taskId })` → `armResume` → `reopen` 每步一条 run；goal = `工作流：<name>`。
 - **2026-12-21**：Loop v2 第 11 刀 —— workflow 每步 run 加 `label`（`第 N 步 · prompt`）：
   `labelLastRun` / `TasksApi.labelRun` / TaskPanel `data-run-label`。
+- **2026-12-21**：Loop v2 第 12 刀 —— 后台审批等待超时：5 分钟没人点 → `flushApprovals`
+  按拒绝收尾 + notice；按时 resolve 清 timer。前台审批无超时。

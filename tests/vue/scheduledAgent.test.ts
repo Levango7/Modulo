@@ -3,8 +3,11 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   createScheduledRunner,
   pendingScheduledApprovals,
+  startScheduledApprovalTimeout,
+  SCHEDULED_APPROVAL_TIMEOUT_MS,
   type ScheduledHost,
 } from '../../src/vue/scheduledAgent'
+import { createAgentRunControl } from '../../src/vue/agentRun'
 
 /**
  * 调度统一第 2 小步：后台 agent 宿主的串行队列（2026-12-21）。
@@ -219,6 +222,35 @@ describe('createScheduledRunner.run({ taskId })：挂到已有任务（workflow 
     expect(r).toEqual({ text: '好了', conversationId: null })
     expect(order).toEqual(['reset', 'arm:t1', 'run'])
     expect(armResume).toHaveBeenCalledWith('t1', null)
+  })
+})
+
+describe('startScheduledApprovalTimeout：后台审批等太久 → 按拒绝收尾', () => {
+  it('到点还挂着 → flush 成 false + notice；按时 resolve 则清计时器不误伤', async () => {
+    vi.useFakeTimers()
+    try {
+      const control = createAgentRunControl()
+      const notice = ref<string | null>(null)
+      const stop = startScheduledApprovalTimeout({ run: control, notice }, SCHEDULED_APPROVAL_TIMEOUT_MS)
+      const p = control.waitApproval('w1')
+      await Promise.resolve()
+      await Promise.resolve()
+      vi.advanceTimersByTime(SCHEDULED_APPROVAL_TIMEOUT_MS)
+      expect(await p).toBe(false)
+      expect(control.pendingApprovals()).toBe(0)
+      expect(notice.value ?? '').toContain('按拒绝收尾')
+
+      notice.value = null
+      const q = control.waitApproval('w2')
+      await Promise.resolve()
+      expect(control.resolveApproval('w2', true)).toBe(true)
+      expect(await q).toBe(true)
+      vi.advanceTimersByTime(SCHEDULED_APPROVAL_TIMEOUT_MS)
+      expect(notice.value).toBe(null)
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

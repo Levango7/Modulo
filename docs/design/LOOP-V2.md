@@ -388,3 +388,23 @@
 - label 只在 run 层；`workflow.runs` 记录仍无 stepId / taskId 互链字段。
 - workflow 第一刀之前的老任务没有 label（未知就是不显示）。
 - 没有把「第 N 步 / 共 M 步」分开存字段（label 是一行文本，模型 prompt 变了标签也跟着变）。
+
+---
+
+## Loop v2 · 第 12 刀：后台审批等待超时（2026-12-21）
+
+> 第 7 刀后台审批推到任务页后，若用户不点，`waitApproval` 会永远挂着，后台队列（并发度 1）
+> 整条堵死。这一刀给**后台审批**加 5 分钟的等待上限（只在后台；前台行为不变）。
+
+- `SCHEDULED_APPROVAL_TIMEOUT_MS = 5 * 60 * 1000`。
+- `startScheduledApprovalTimeout(host, ms?)`（`scheduledAgent.ts`）：
+  `watch(host.run.approvalCount)` —— 一有挂起审批就起 `setTimeout`；到点仍 > 0 →
+  `host.run.flushApprovals()`（按拒绝收尾，复用 agentRun 语义）+ `host.notice` 写明
+  「后台审批等了 N 分钟没人处理，已按拒绝收尾 —— 需要这次写操作请在对话里重新发出」；
+  期间用户点了允许 / 拒绝（approvalCount 回 0）→ `clearTimeout`，不会误伤；
+  同一批多个审批只起一个 timer。返回 `stop()`（卸 watch + 清 timer）。
+- `App.vue`：`startScheduledApprovalTimeout(scheduledHost)`（默认 5 分钟）。
+- 只作用于后台宿主；前台的审批没有超时。
+- 测试：`scheduledAgent.test.ts` +1（fake timers：到点 → waitApproval 变 false、
+  pendingApprovals 0、notice 含「按拒绝收尾」；按时 resolve → 计时器清掉、notice 仍 null）。
+  单测 3346 → **3347 通过**（3349 条 / 181 文件）。

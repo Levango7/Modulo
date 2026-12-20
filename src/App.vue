@@ -75,6 +75,7 @@ import { createUsageLedger } from './vue/useUsageLedger'
 import {
   createScheduledRunner,
   pendingScheduledApprovals,
+  startScheduledApprovalTimeout,
   type ScheduledRunAgent,
 } from './vue/scheduledAgent'
 import { createTaskQueue } from './vue/useTaskQueue'
@@ -1294,6 +1295,8 @@ provide('scheduledApprovals', {
   list: scheduledApprovals,
   resolve: (id: string, ok: boolean) => scheduledHost.resolveApproval(id, ok),
 })
+// 后台审批没人点 → 5 分钟后按拒绝收尾（否则后台队列会永远挂着）
+startScheduledApprovalTimeout(scheduledHost)
 /**
  * 审批角标：前台对话里的挂起 + 后台（定时 / 工作流）的挂起 —— 两者都算「有工具等你点头」；
  * 后台的待审批在任务页「后台运行等你同意」里处理。

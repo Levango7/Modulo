@@ -98,6 +98,41 @@ export interface ScheduledApprovalsApi {
   resolve(id: string, ok: boolean): void
 }
 
+/** 后台审批等待超时（2026-12-21）：等这么久还没人点 → 按拒绝收尾（默认 5 分钟） */
+export const SCHEDULED_APPROVAL_TIMEOUT_MS = 5 * 60 * 1000
+
+/**
+ * 后台（定时 / 工作流）的审批没人点会永远挂着。挂起审批出现后开始计时：
+ * - 到点还挂着 → `run.flushApprovals()`（按拒绝收尾，复用 agentRun 既有语义）+ notice 说明；
+ * - 期间用户点了允许 / 拒绝（approvalCount 回 0）→ 清掉计时器，不再触发；
+ * - 返回 stop（卸监听 + 清 timer；测试 / HMR 用）。
+ */
+export function startScheduledApprovalTimeout(
+  host: Pick<AgentForegroundApi, 'run' | 'notice'>,
+  ms: number = SCHEDULED_APPROVAL_TIMEOUT_MS,
+): () => void {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const stopWatch = watch(host.run.approvalCount, (n) => {
+    if (n > 0) {
+      if (timer !== null) return
+      timer = setTimeout(() => {
+        timer = null
+        if (host.run.approvalCount.value <= 0) return
+        host.run.flushApprovals()
+        host.notice.value = `后台审批等了 ${Math.round(ms / 60_000)} 分钟没人处理，已按拒绝收尾 —— 需要这次写操作请在对话里重新发出`
+      }, ms)
+    } else if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  })
+  return () => {
+    stopWatch()
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+  }
+}
+
 interface Job {
   prompt: string
   providerId: string
