@@ -649,3 +649,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-21**：修掉长期挂着的 WSL 红用例 —— `desktop-probe-spawn-failure` 的 EFTYPE
   用例只在 Windows 成立，改为 `skipIf(!win32)`（POSIX execvp 会把无 shebang 文本交给 sh）。
   WSL 全量 3337 通过 / 0 失败 / 2 跳过；Windows 照旧跑这条。
+- **2026-12-21**：Loop v2 第 7 刀 —— 后台审批推给 UI：`pendingScheduledApprovals` +
+  App `provide('scheduledApprovals')` + 任务页「后台运行等你同意」（允许 / 拒绝 →
+  `scheduledHost.resolveApproval`）；删掉 auto-deny。仍只有任务页可见、无 badge、无超时。

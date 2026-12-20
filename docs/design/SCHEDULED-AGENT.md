@@ -51,8 +51,12 @@ cron 到点 / workflow 一步
 3. **（已完成，第 6 刀）** 后台工具开启：provider 原样 → 只读工具照跑；写工具挂起审批由
    `denyBackgroundApprovals(host)` 监听 `run.approvalCount` 立即 `flushApprovals()` 按拒绝收尾
    （复用 agentRun 的按拒绝语义，不冒充用户允许；回喂文案仍是 TOOL_DENY_TEXT）。
-4. **（仍缺）** 后台审批推给 UI（真正让用户点允许）、把拒绝文案参数化成「后台运行不能弹审批」、
-   workflow 每步的任务链接与错误展示、后台与前台并发时的 chat 信号量 / 限流策略、E2E。
+4. **（已完成，第 7 刀）** 后台审批推给 UI：`pendingScheduledApprovals(host.turns)` →
+   App `provide('scheduledApprovals')` → **任务页「后台运行等你同意」**（允许 / 拒绝 按钮 →
+   `scheduledHost.resolveApproval(id, ok)`）。删掉 `denyBackgroundApprovals` 的自动拒绝。
+   仍缺：任务页才看得到（侧栏 badge 只数前台）；等审批时后台队列整条等待；无等待超时。
+5. **（仍缺）** workflow 每步的任务链接与错误展示、后台与前台并发时的 chat 信号量 /
+   限流策略、E2E。
 
 ## 验收（阶段 1）
 

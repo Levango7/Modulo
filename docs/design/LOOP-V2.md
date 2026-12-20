@@ -250,3 +250,41 @@
   approvalCount 一涨即被 flush 成 `false`；再次挂起同样被拒。
 - 单测 3336 → **3337 通过**（3339 条 / 181 文件，含 probe 1 失败 1 跳过）；
   排除 probe：3335 通过 / 1 跳过。typecheck / build / 覆盖率门禁绿。
+
+---
+
+## Loop v2 · 第 7 刀：调度统一第 4 小步 —— 后台审批推给任务页（2026-12-21）
+
+> 第 6 刀的自动拒绝是过渡：后台写工具明明需要用户点头，却被默默拒绝，而且文案还写着
+> 「用户拒绝了」。这一刀把**后台宿主的 pending 工具**列出来，让用户真正点「允许 / 拒绝」。
+
+### 改动
+
+- `scheduledAgent.ts`：
+  - 新增 `pendingScheduledApprovals(turns)`（纯函数）：遍历后台宿主 turns 的
+    `tools.steps`，挑 `step === 'pending'`，给 `{ id, name, argsHint, round }`；
+  - `ScheduledApprovalsApi`：`{ list: Readonly<Ref<ScheduledApproval[]>>, resolve(id, ok) }`；
+  - **删除 `denyBackgroundApprovals`**（不再自动拒绝）。
+- `App.vue`：`provide('scheduledApprovals', { list: computed(() => pendingScheduledApprovals(
+  scheduledHost.turns.value)), resolve: (id, ok) => scheduledHost.resolveApproval(id, ok) })`。
+  不再调用 auto-deny watcher。
+- `TaskPanel.vue`：注入 scheduledApprovals；顶部新增「**后台运行等你同意**」区块
+  （`data-scheduled-approvals`，每项 `data-scheduled-approval` + `data-scheduled-allow` /
+  `data-scheduled-deny` 按钮）。点允许 → `resolveApproval(id, true)` → agentTurn 的 ask()
+  继续 `setToolStepState('running')` → 工具执行；点拒绝 → `ToolResult` fail + `TOOL_DENY_TEXT`。
+- 文案改：TaskPanel 顶部说明改为「定时任务与工作流的运行也会落在这里（同一个 agent 循环；
+  后台写工具仍需你同意）」；E2E 里旧的 `'暂未并进来'` 断言同步改成 `'同一个 agent 循环'`。
+
+### 边界 / 仍缺
+
+- 待审批只在**任务页**能看到 —— 不在 ChatDock 对话流里；侧栏 badge 仍只数前台审批
+  （`agentForeground.run.approvalCount`），后台待审批没有角标提示。
+- 后台任务串行：一个后台写工具等审批时，后续 cron / workflow 的排队也一起等（并发度 1）。
+- 仍没有「后台运行因审批等待太久」的超时；用户不点就一直挂着（同前台审批语义）。
+- E2E 未跑（本机无浏览器）。
+
+### 测试
+
+- `scheduledAgent.test.ts`：删掉 auto-deny 用例，改为 `pendingScheduledApprovals` 用例
+  （只收 pending、带 name/argsHint/round、空数组）。测试条数不变（该文件 5 条）。
+- 全量：3337 通过 / 2 跳过（3339 条 / 181 文件）。typecheck / build 待跑。

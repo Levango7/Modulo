@@ -2,10 +2,9 @@ import { ref } from 'vue'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createScheduledRunner,
-  denyBackgroundApprovals,
+  pendingScheduledApprovals,
   type ScheduledHost,
 } from '../../src/vue/scheduledAgent'
-import { createAgentRunControl } from '../../src/vue/agentRun'
 
 /**
  * 调度统一第 2 小步：后台 agent 宿主的串行队列（2026-12-21）。
@@ -190,16 +189,26 @@ describe('createScheduledRunner：后台队列', () => {
   })
 })
 
-describe('denyBackgroundApprovals：后台写工具审批按拒绝收尾', () => {
-  it('waitApproval 挂起后 approvalCount 一涨就被 flush 成 false；再次挂起同样被拒', async () => {
-    const control = createAgentRunControl()
-    const stop = denyBackgroundApprovals({ run: control })
-    const p = control.waitApproval('w1')
-    expect(control.pendingApprovals()).toBe(1)
-    expect(await p).toBe(false)
-    expect(control.pendingApprovals()).toBe(0)
-    const p2 = control.waitApproval('w2')
-    expect(await p2).toBe(false)
-    stop()
+describe('pendingScheduledApprovals：后台待审批步骤（推给任务页）', () => {
+  it('只收 step === "pending" 的步，带 id / name / argsHint / round', () => {
+    const turns = [
+      {
+        tools: {
+          round: 2,
+          steps: [
+            { id: 'a', name: 'todo_add', label: '', round: 1, step: 'pending', result: null, error: null, args: { text: '买菜' } },
+            { id: 'b', name: 'context_read', label: '', round: 1, step: 'ok', result: '读到了', error: null, args: {} },
+            { id: 'c', name: 'todo_remove', label: '', round: 2, step: 'pending', result: null, error: null, args: {} },
+          ],
+        },
+      },
+      { role: 'user' },
+    ] as unknown as Parameters<typeof pendingScheduledApprovals>[0]
+    const out = pendingScheduledApprovals(turns)
+    expect(out.map((x) => x.id)).toEqual(['a', 'c'])
+    expect(out[0]!.name).toBe('todo_add')
+    expect(out[0]!.round).toBe(1)
+    expect(out[0]!.argsHint).toBeTruthy()
+    expect(pendingScheduledApprovals([])).toEqual([])
   })
 })

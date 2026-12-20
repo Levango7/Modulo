@@ -11,6 +11,22 @@
 
 ## 未发布
 
+### Loop v2 第 7 刀：调度统一第 4 小步 —— 后台审批推给任务页（2026-12-21）
+
+- 删掉 `denyBackgroundApprovals`（第 6 刀的自动拒绝只是过渡）：后台写工具等用户真正点头。
+- `scheduledAgent.ts`：新增 `pendingScheduledApprovals(turns)`（纯函数：只收 `step==='pending'`
+  的后台工具步骤 → `{ id, name, argsHint, round }`）与 `ScheduledApprovalsApi`。
+- `App.vue`：`provide('scheduledApprovals', { list: computed(...scheduledHost.turns...),
+  resolve: (id, ok) => scheduledHost.resolveApproval(id, ok) })`。
+- `TaskPanel.vue`：顶部新增「后台运行等你同意」区块（`data-scheduled-approvals` /
+  `data-scheduled-approval` / `data-scheduled-allow` / `data-scheduled-deny`）；
+  允许 → 工具执行，拒绝 → TOOL_DENY_TEXT。任务页顶部说明改为「定时任务与工作流的运行也会
+  落在这里（同一个 agent 循环；后台写工具仍需你同意）」，E2E 旧断言同步。
+- 边界：只有任务页能看到（ChatDock 不显示；侧栏 badge 仍只数前台）；后台队列串行，审批
+  等待会挡住后面的后台任务；无等待超时；E2E 未跑。
+- 测试：`scheduledAgent.test.ts` auto-deny 用例换成 pendingScheduledApprovals 用例；
+  单测 3337 通过 / 2 跳过（3339 条 / 181 文件）。
+
 ### 修复：desktop-probe spawn 失败用例在非 Windows 上误报（2026-12-21）
 
 - `tests/scripts/desktop-probe-spawn-failure.test.ts` 的第三例（「路径存在但不可执行 ⇒

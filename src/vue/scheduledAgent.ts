@@ -11,6 +11,8 @@
  */
 import { ref, watch, type Ref } from 'vue'
 import type { AgentForegroundApi } from './agentForeground'
+import type { Turn } from './agentTurn'
+import { toolArgsHint } from './aiChat'
 
 /** runner 用到的宿主面（真正的 agentForeground 结构上满足） */
 export type ScheduledHost = Pick<
@@ -41,16 +43,34 @@ export type ScheduledRunAgent = (
   providerId: string,
 ) => Promise<{ text: string; error?: string; conversationId?: string | null }>
 
+/** 后台宿主里等用户点头的工具（UI 用；2026-12-21 起不再自动拒绝） */
+export interface ScheduledApproval {
+  id: string
+  name: string
+  argsHint: string | null
+  round: number
+}
+
 /**
- * 后台审批策略（2026-12-21）：后台宿主没有 ChatDock 的审批按钮 —— 写工具一旦
- * `waitApproval` 就会永远挂着。所以一看到挂起审批就整批按拒绝收尾（`flushApprovals`，
- * 复用 agentRun 的既有语义：按拒绝，不会冒充「用户允许」）。
- * 结果：后台可用**只读工具**；写工具得到一条明确的拒绝结果（模型不会反复重试到死）。
+ * 从后台宿主的 turns 里挑出 `step === 'pending'` 的工具步骤（`waitApproval` 挂着的那些）。
+ * 纯函数：任务页据此渲染「允许 / 拒绝」，点了走 `scheduledHost.resolveApproval(id, ok)`。
  */
-export function denyBackgroundApprovals(host: Pick<AgentForegroundApi, 'run'>): () => void {
-  return watch(host.run.approvalCount, (n) => {
-    if (n > 0) host.run.flushApprovals()
-  })
+export function pendingScheduledApprovals(turns: readonly Turn[]): ScheduledApproval[] {
+  const out: ScheduledApproval[] = []
+  for (const t of turns) {
+    for (const s of t.tools?.steps ?? []) {
+      if (s.step === 'pending') {
+        out.push({ id: s.id, name: s.name, argsHint: toolArgsHint(s.args), round: s.round })
+      }
+    }
+  }
+  return out
+}
+
+/** 任务页注入的窄口（App 提供）：待审批列表 + 一个 resolve */
+export interface ScheduledApprovalsApi {
+  list: Readonly<Ref<ScheduledApproval[]>>
+  resolve(id: string, ok: boolean): void
 }
 
 interface Job {

@@ -1390,8 +1390,8 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     await gotoTasks(page)
     expect(await text(page, '[data-task-empty]')).toContain('还没有任务')
     expect(await page.evaluate(() => document.querySelectorAll('[data-task]').length)).toBe(0)
-    // 边界在页面上就说清：定时 / 工作流的运行没并进来
-    expect(await text(page, '[data-task-scope]')).toContain('暂未并进来')
+    // 调度统一后：定时 / 工作流也走同一个 agent 循环；后台写工具仍要用户同意
+    expect(await text(page, '[data-task-scope]')).toContain('同一个 agent 循环')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 45_000)
 
