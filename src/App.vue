@@ -779,6 +779,8 @@ const cron = createCron({
   providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
   canRun: () => isDesktop,
   brief: aiBrief,
+  // 调度统一第一刀（2026-12-21）：定时任务的每次执行也在任务账本落一条（同一条 tasks）
+  tasks,
 })
 provide('cron', cron)
 /**

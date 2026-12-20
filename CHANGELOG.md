@@ -11,6 +11,21 @@
 
 ## 未发布
 
+### Loop v2 第 4 刀：调度统一第一小步 —— 定时执行落任务账本（2026-12-21）
+
+- `CronOptions.tasks?: TasksApi`（App 传同一份 App 级 tasks；不传 = 老行为零副作用）。
+- `useCron.execute`：选到 provider → `tasks.start(task.prompt)` 建任务；找不到 provider
+  也建一条并立即 `settle(failed)`；`usage` 事件 → `recordUsage(ledgerTask.id, ev.usage)`；
+  `invoke('ai_chat').then` → `attachRun(ledgerTask.id, convId)`；`settle()` 按成败把任务记
+  `failed` / `done`（`cron.runs` 照旧）。
+- `App.vue` 的 `createCron` 传入 `tasks`；`TaskPanel` 范围说明改为「定时任务的运行也会落在这里
+  （直连摘要通道，无工具循环）；工作流的运行暂未并进来」。
+- **仍未**把 cron 换成 agentTurn（仍直连 ai_chat、无 tools、不进队列、无 accept 核验）；
+  workflow 未并入；没有来源字段。
+- 测试：`useCron.test.ts` +2（建任务 / usage / attachRun / settle；无 provider / 错误帧 → failed）。
+  单测 3326 → **3328 通过**（3330 条 / 180 文件）。`useCron.ts` 分支 78.65%（地板 75）。
+  正本：`docs/design/LOOP-V2.md` 第 4 刀。
+
 ### Loop v2 第 3 刀：工具调用幂等键（2026-12-21）
 
 - 新幂等键 `toolCallKey(round, id)` = `round:id`（id trim 最长 80 码点；空 / 坏 round ⇒ 空串）。

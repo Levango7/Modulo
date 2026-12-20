@@ -132,3 +132,39 @@
   `agentTurn.test.ts` +2（重复 `done{tool}` 只跑一次 `runStep`；预置 `executedCalls` 命中 →
   不调 `runStep` 且回灌含「幂等」）；`agentForeground.test.ts` 假 TasksApi 补 `markToolCall`。
 - 单测 3318 → **3326 通过**（3328 条 / 180 文件；含环境相关 probe 1 失败 1 跳过）。
+
+---
+
+## Loop v2 · 第 4 刀：调度统一第一小步 —— 定时执行落任务账本（2026-12-21）
+
+> 上游 P1-5。这一小步**不是**把 cron 换成 `agentTurn`：定时任务仍走自己的直连 `ai_chat`
+> （带 `cronSystemBlock` + 只读简报），没有工具循环、不碰前台 turns。它先把「定时运行」
+> 纳入同一本任务账本：任务页看得见、会话链接可点、usage 记在任务 run 上。
+> 工作流（useWorkflow）仍未并入。
+
+### 改动
+
+- `CronOptions.tasks?: TasksApi`（App 传同一份 App 级 tasks；不传 = 老行为零副作用）。
+- `useCron.execute`：
+  - 选到 provider → `opts.tasks?.start(task.prompt)` 建任务（running，一条 run）；
+  - 找不到 provider → 也 `start` 并立即 `settle(failed)`（这次触发发生过）；
+  - `ch.onmessage` 看到 `usage` 事件（v1 契约）→ `recordUsage(ledgerTask.id, ev.usage)`；
+  - `invoke('ai_chat').then` → `attachRun(ledgerTask.id, r.conversationId)`；
+  - `settle()` → 按 `failed !== null` 给任务 `failed` / `done`（`cron.runs` 记录照旧）。
+- `App.vue` 的 `createCron({..., tasks})`。
+- `TaskPanel` 的范围说明：定时任务的运行也会落在这里（直连摘要通道，无工具循环）；
+  工作流的运行暂未并进来。
+
+### 不做 / 边界
+
+- 定时仍不走 agentTurn / 不带 tools / 不进队列；cron 任务不声明 accept（无核验）。
+- 任务只有 goal（prompt）与普通 run；没有「定时 / 手动」来源字段（不编）——用户可看会话链接。
+- 找不到 provider 也建一条 failed 任务：如实记录一次已到点的触发；不会自动重试。
+- workflow 仍未并入；workflow 的 `ai_chat` 仍不记 usage（v1 声明不变）。
+- usage 只有在 provider 开 `streamUsage` 且服务端回 usage 事件时才有。
+
+### 测试
+
+- `useCron.test.ts` +2：tick 建任务 + usage → run.usage + done → settle done + attachRun；
+  找不到 provider → failed；错误帧 → failed。单测 3326 → **3328 通过**（3330 条 / 180 文件）。
+- 覆盖率：`useCron.ts` 分支 78.65%（旧地板 75）。

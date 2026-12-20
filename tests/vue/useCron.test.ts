@@ -25,6 +25,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke, Channel: FakeChannel }))
 import { createCron, RUN_TIMEOUT_MS } from '../../src/vue/useCron'
 import { CRON_DOC_KEY } from '../../src/vue/cron'
 import { memoryStorage } from '../../src/vue/store'
+import { createTasks, type TasksApi } from '../../src/vue/useTasks'
 
 const NINE = new Date(2026, 10, 8, 9, 0, 0, 0)
 let fake = new Date(NINE.getTime())
@@ -36,6 +37,8 @@ interface MakeOpts {
   canRun?: () => boolean
   /** 「智囊笔」（第三十九笔）：只读版面简报注入缝 */
   brief?: () => string
+  /** 调度统一第一刀：给 cron 一份任务账本 */
+  tasks?: TasksApi
 }
 
 function makeCron(opts: MakeOpts = {}) {
@@ -49,6 +52,7 @@ function makeCron(opts: MakeOpts = {}) {
     providers: opts.providers ?? (() => [{ id: 'p1' }]),
     ...(opts.canRun ? { canRun: opts.canRun } : {}),
     ...(opts.brief ? { brief: opts.brief } : {}),
+    ...(opts.tasks ? { tasks: opts.tasks } : {}),
   })
   return { cron, storage }
 }
@@ -351,5 +355,47 @@ describe('useCron 硬化接线：坏档不花钱、provider 不换家', () => {
     expect(err).not.toContain('alice')
     expect(err).toContain('路径已隐去')
     expect(err.length).toBeLessThan(400)
+  })
+})
+
+describe('调度统一第一刀：定时执行也落任务账本（2026-12-21）', () => {
+  it('tick 触发建任务；usage 记到任务 run；done 后 settle done 并 attachRun 会话', async () => {
+    const ledger = createTasks(memoryStorage(), () => 1000)
+    const { cron } = makeCron({ seed: seedTask(), tasks: ledger })
+    cron.tick()
+    expect(ledger.tasks.value).toHaveLength(1)
+    expect(ledger.tasks.value[0]!.goal).toBe('早安整理')
+    expect(ledger.tasks.value[0]!.status).toBe('running')
+    await Promise.resolve()
+    const push = FakeChannel.last!.onmessage as (ev: unknown) => void
+    push({ t: 'usage', usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 } })
+    push({ t: 'text', delta: '早安' })
+    push({ t: 'done', reason: 'stop' })
+    await Promise.resolve()
+    const t = ledger.tasks.value[0]!
+    expect(t.status).toBe('done')
+    expect(t.conversationId).toBe('conv-1')
+    expect(t.runs[0]!.conversationId).toBe('conv-1')
+    expect(t.runs[0]!.usage).toEqual({
+      promptTokens: 10,
+      completionTokens: 5,
+      totalTokens: 15,
+      calls: 1,
+    })
+  })
+
+  it('找不到 provider ⇒ 也落一条 failed 的任务；有 provider 时错误帧 ⇒ settle failed', async () => {
+    const ledger = createTasks(memoryStorage(), () => 1000)
+    makeCron({ seed: seedTask(), providers: () => [], tasks: ledger }).cron.tick()
+    expect(ledger.tasks.value[0]!.status).toBe('failed')
+
+    const ledger2 = createTasks(memoryStorage(), () => 1000)
+    const { cron } = makeCron({ seed: seedTask(), tasks: ledger2 })
+    cron.tick()
+    await Promise.resolve()
+    const push = FakeChannel.last!.onmessage as (ev: unknown) => void
+    push({ t: 'error', message: '模型服务报错' })
+    push({ t: 'done', reason: 'error' })
+    expect(ledger2.tasks.value[0]!.status).toBe('failed')
   })
 })

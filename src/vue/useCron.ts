@@ -38,6 +38,7 @@ import {
 } from './cron'
 // 今天的口径（YYYY-MM-DD 本地日）不另写一份：与提醒共用同一个已测的纯函数
 import { localDay } from './reminders'
+import type { TasksApi } from './useTasks'
 
 /** 单次执行的整体等待上限。超了就记失败并**取消那次对话**（不让后台挂着的流白烧钱） */
 export const RUN_TIMEOUT_MS = 180_000
@@ -61,6 +62,11 @@ export interface CronOptions {
    * 不给 = 单条 user 逐字退回旧行为（测试缝与网页版）
    */
   brief?: () => string
+  /**
+   * 调度统一第一刀（2026-12-21）：定时任务每次执行也在任务账本落一条（给 App 的同一份 tasks）。
+   * 给了才记：测试 / 没有账本的调用方照旧零副作用。仍走直连 ai_chat（不带工具循环）。
+   */
+  tasks?: TasksApi
 }
 
 /** Rust `ConversationRef`（camelCase） */
@@ -157,9 +163,14 @@ export function createCron(opts: CronOptions = {}): CronApi {
     if (!pick.ok) {
       record(task.id, 'error', undefined, pick.reason)
       persist()
+      // 找不到 provider 也是「这次触发发生过」：同样在任务账本留一条 failed（给了 tasks 才记）
+      const orphan = opts.tasks?.start(task.prompt)
+      if (orphan) opts.tasks?.settle(orphan.id, 'failed')
       return
     }
     const provider = pick.id
+    /** 调度统一的账本条目：这一次触发 = 一条任务；成功 / 失败跟着本次运行的收尾一起结算。 */
+    const ledgerTask = opts.tasks?.start(task.prompt) ?? null
     let full = ''
     let failed: string | null = null
     let settled = false
@@ -171,6 +182,7 @@ export function createCron(opts: CronOptions = {}): CronApi {
       if (guard !== null) clearTimeout(guard)
       if (failed !== null) record(task.id, 'error', full || undefined, failed, conversationId)
       else record(task.id, 'ok', full, undefined, conversationId)
+      if (ledgerTask) opts.tasks?.settle(ledgerTask.id, failed !== null ? 'failed' : 'done')
       persist()
     }
     // 事件流（F-15 P1a §2.2）：解析只走 `normalizeEvent`，收尾只认 `done`。
@@ -178,7 +190,10 @@ export function createCron(opts: CronOptions = {}): CronApi {
     const ch = new Channel<unknown>()
     ch.onmessage = (raw) => {
       for (const ev of normalizeEvent(raw)) {
-        if (ev.t === 'error') failed = ev.message
+        if (ev.t === 'usage') {
+          // v1 usage 事件：定时通道也能吃到（provider 开 streamUsage 时）—— 记到任务的那个 run
+          if (ledgerTask) opts.tasks?.recordUsage(ledgerTask.id, ev.usage)
+        } else if (ev.t === 'error') failed = ev.message
         else if (ev.t === 'text') full += ev.delta
         else if (ev.t === 'done') settle()
       }
@@ -210,6 +225,7 @@ export function createCron(opts: CronOptions = {}): CronApi {
     })
       .then((r) => {
         conversationId = r.conversationId
+        if (ledgerTask) opts.tasks?.attachRun(ledgerTask.id, r.conversationId)
       })
       .catch((e: unknown) => {
         if (settled) return

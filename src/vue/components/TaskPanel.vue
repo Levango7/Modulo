@@ -367,7 +367,7 @@ async function resume(t: Task): Promise<void> {
     <template v-else>
       <p class="tp-note" data-task-scope>
         这里记的是你和 AI 的每一次委托：目标（你那条消息）、状态、时间，以及对应哪次对话。
-        定时任务与工作流的运行暂未并进来。
+        定时任务的运行也会落在这里（直连摘要通道，无工具循环）；工作流的运行暂未并进来。
       </p>
       <p v-if="monthUsageText" class="tp-note" data-month-usage>
         本月累计：{{ monthUsageText }}<template v-if="monthBudgetText"> · {{ monthBudgetText }}</template>

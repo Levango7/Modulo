@@ -635,3 +635,7 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   `agentTurn` 同流 `done{tool}` 只交棒一次，命中已成功幂等键不再 `runStep`、回灌「幂等跳过」。
   见 [LOOP-V2.md](../design/LOOP-V2.md) 第 3 刀。仍待：标准工具消息协议、完整 checkpoint、
   调度统一、跨 run 幂等。
+- **2026-12-21**：Loop v2 第 4 刀 —— 调度统一第一小步：cron 每次执行都落一条任务账本
+  （`CronOptions.tasks`；start / usage / attachRun / settle；无 provider 也记 failed）。
+  仍走直连 ai_chat（无工具循环、不进队列）；workflow 未并入。
+  见 [LOOP-V2.md](../design/LOOP-V2.md) 第 4 刀。
