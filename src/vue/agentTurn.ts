@@ -426,6 +426,8 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
           )
         }
       }
+      // Loop v2：把这一轮请求的轮次号落账（任务页显示「已跑 N 轮」；崩溃后也留得下跑到哪）。
+      if (turnTaskId) deps.tasks?.recordRound?.(turnTaskId, round)
       const r = await agentStream.run(
         {
           providerId: providerId.value,

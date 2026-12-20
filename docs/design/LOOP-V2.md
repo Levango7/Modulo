@@ -62,3 +62,28 @@
 - P1-6 工具调用幂等键（同任务已成功 id 去重）；
 - P2-1 run 状态持久化（queued / awaiting_approval / paused / checkpoint）；
 - P1-5 调度统一（cron / workflow → Task → 同一条 agentTurn；队列落盘与容量重设计）。
+
+---
+
+## Loop v2 · 第 2 刀：run.rounds 落账（2026-12-20）
+
+> 小刀：把「这一轮跑到第几轮」写进任务账本，作为运行状态持久化的地基（不是完整 checkpoint：还没存
+> 待回灌结果，也不恢复执行）。设计取舍同 v1 usage：有真数据就落，界面不假装知道更多。
+
+1. **`TaskRun.rounds?: number`**：本次运行最后一次请求的 `round` 号（1 起；含轮次用尽后的收尾
+   总结轮 = MAX+1）。读档只收 ≥1 的数、向下取整、钳到 `TASK_RUN_ROUNDS_MAX = 1,000,000`；
+   坏值丢字段不丢 run；旧档没有 = 未知（不补）。
+2. **`recordRunRound(tasks, id, round, at)`**（`tasks.ts` 纯函数）+ `TasksApi.recordRound`：
+   记到**最近一次 run**；只增不减（重试 / 晚到的旧轮次不会把轮次写小）；找不到任务 / 没有 run /
+   非法轮次 / 没变大 → 同引用（不写盘）。`useTasks` 的胶水只在变更时 `commit`。
+3. **接线**：`agentTurn.streamTurn` 在真正 `agentStream.run(...)` 之前（上下文预算检查通过后）
+   `if (turnTaskId) deps.tasks?.recordRound?.(turnTaskId, round)`（可选调用：老测试里的
+   `as unknown as TasksApi` 假对象没有这个方法也不会炸）。收尾总结轮也记。
+4. **展示**：TaskPanel run 行新增「最后请求：第 N 轮」（`data-run-rounds`）。
+5. **测试**：`tasks.test.ts` +3（累计 / 只增不减 / 非法 / 多 run / 读档清洗）、
+   `useTasks.test.ts` +1（落盘重开 / 不写小 / 找不到任务不写盘）、`agentForeground.test.ts`
+   的假 TasksApi 补 `recordRound`、agentTurn 收尾用例断言最终 run.rounds = 13。
+   单测 3314 → **3318 通过**（3320 条 / 180 文件；含环境相关的 probe 1 失败 1 跳过）。
+
+**仍不做**：完整 checkpoint（待回灌工具结果 / 中间态恢复）、跨进程自动续跑、标准工具消息协议、
+幂等键、调度统一。`rounds` 只读展示，不影响任何判定。

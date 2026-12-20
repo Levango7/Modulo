@@ -27,6 +27,7 @@ import {
   resumePrompt,
   runDuration,
   runListLabel,
+  recordRunRound,
   serializeTasks,
   setTaskPlan,
   markSelfCorrected,
@@ -42,6 +43,7 @@ import {
   TOOL_TRACE_RESULT_MAX,
   TOOL_TRACE_BODY_MAX,
   TASK_RESUME_MAX,
+  TASK_RUN_ROUNDS_MAX,
   TASK_RUNS_MAX,
   TASK_RUN_TOOLS_MAX,
   TASKS_MAX,
@@ -76,6 +78,48 @@ const T = (over: Partial<Task> = {}): Task => ({
   conversationId: null,
   runs: [{ conversationId: null, startedAt: 100, endedAt: null, status: 'running' }],
   ...over,
+})
+
+describe('Loop v2：run.rounds 落账（最后一次请求的轮次号）', () => {
+  it('recordRunRound：记到最近一次 run、只增不减；其它任务原引用不变', () => {
+    const a = newTask('整理', 't1', 1000)
+    const b = newTask('别的', 't2', 1000)
+    const one = recordRunRound([a, b], 't1', 1, 1010)
+    expect(one[1]).toBe(b)
+    expect(one[0]!.runs[0]!.rounds).toBe(1)
+    const two = recordRunRound(one, 't1', 2, 1011)
+    expect(two[0]!.runs[0]!.rounds).toBe(2)
+    expect(two[0]!.updatedAt).toBe(1011)
+    expect(recordRunRound(two, 't1', 1, 1012)).toBe(two)
+    expect(recordRunRound(two, 't1', 2, 1012)).toBe(two)
+  })
+
+  it('recordRunRound：非法轮次 / 找不到任务 / 没有 run → 原引用；多 run 只改最近一次', () => {
+    const list = [newTask('x', 't1', 1)]
+    expect(recordRunRound(list, 't1', Number.NaN, 2)).toBe(list)
+    expect(recordRunRound(list, 't1', 0, 2)).toBe(list)
+    expect(recordRunRound(list, 'nope', 3, 2)).toBe(list)
+    const noRuns: Task = { ...T(), runs: [] }
+    const withNoRuns = [noRuns]
+    expect(recordRunRound(withNoRuns, 't1', 3, 2)).toBe(withNoRuns)
+    const two = startRun(list, 't1', 3)
+    const after = recordRunRound(two, 't1', 2, 4)
+    expect(after[0]!.runs[0]!.rounds).toBeUndefined()
+    expect(after[0]!.runs[1]!.rounds).toBe(2)
+  })
+
+  it('读档清洗：rounds 只收 ≥1 的数并向下取整；坏值丢字段不丢 run；钳到上限', () => {
+    const base = newTask('x', 't1', 1)
+    const doc = JSON.parse(serializeTasks([base]))
+    doc.tasks[0].runs[0].rounds = 3.9
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.rounds).toBe(3)
+    doc.tasks[0].runs[0].rounds = 0
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.rounds).toBeUndefined()
+    doc.tasks[0].runs[0].rounds = '3'
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.rounds).toBeUndefined()
+    doc.tasks[0].runs[0].rounds = TASK_RUN_ROUNDS_MAX + 5
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.rounds).toBe(TASK_RUN_ROUNDS_MAX)
+  })
 })
 
 describe('newTask：起一条 running + 一次未挂会话的 run', () => {

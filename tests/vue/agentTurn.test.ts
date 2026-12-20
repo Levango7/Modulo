@@ -896,6 +896,7 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(h.run.notice.value).toContain('继续任务')
     expect(h.settle).toHaveBeenCalledWith('failed')
     expect(h.tasks!.tasks.value[0]!.status).toBe('failed')
+    expect(h.tasks!.tasks.value[0]!.runs[0]!.rounds).toBe(13)
     expect(h.run.busy.value).toBe(false)
   })
 

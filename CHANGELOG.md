@@ -11,6 +11,20 @@
 
 ## 未发布
 
+### Loop v2 第 2 刀：run.rounds 落账（2026-12-20）
+
+- `TaskRun.rounds?: number`：本次运行最后一次请求的 `round` 号（1 起；含收尾总结轮 MAX+1）。
+  读档只收 ≥1 的数、向下取整、钳到 `TASK_RUN_ROUNDS_MAX = 1,000,000`；坏值丢字段不丢 run。
+- `tasks.recordRunRound(tasks, id, round, at)` + `TasksApi.recordRound`：记到最近一次 run，
+  只增不减；找不到任务 / 没有 run / 非法轮次 / 没变大 → 同引用（不写盘）。
+- `agentTurn.streamTurn`：在真正 `agentStream.run(...)` 之前
+  `deps.tasks?.recordRound?.(turnTaskId, round)`（可选调用，老假对象不炸）；收尾总结轮也记。
+- TaskPanel run 行新增「最后请求：第 N 轮」（`data-run-rounds`）。
+- 测试：tasks +3、useTasks +1、agentForeground 假 TasksApi 补 `recordRound`、
+  agentTurn 收尾用例断言 `run.rounds = 13`：单测 3314 → **3318 通过**（3320 条 / 180 文件）。
+- 只是运行状态持久化的地基（读档可见 / 崩溃后也留得下跑到哪），**不是**完整 checkpoint：
+  还不存待回灌结果、不自动恢复执行、不影响判定。正本：`docs/design/LOOP-V2.md` 第 2 刀。
+
 ### Loop v2 第 1 刀：轮次预算 12 + 到限收尾总结（2026-12-20）
 
 - `net-policy.json` 的 `limits.mcpMaxRounds` **4 → 12**（生成物 `MCP_MAX_ROUNDS = 12`；

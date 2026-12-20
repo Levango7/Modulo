@@ -133,6 +133,7 @@ function makeTasks(): TasksHarness {
     declareAcceptance,
     recordTool: vi.fn(),
     recordToolForTask: vi.fn(),
+    recordRound: vi.fn(),
     setPlan: vi.fn(),
     adoptPlan: vi.fn(),
     updatePlan: vi.fn(),

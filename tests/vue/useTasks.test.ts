@@ -450,3 +450,18 @@ describe('用量计量 v1：recordUsage 落盘', () => {
     expect(storage.get(TASKS_DOC_KEY)).toBe(before)
   })
 })
+
+describe('Loop v2：recordRound 落盘', () => {
+  it('记录轮次并落盘；重开读得回；不写小 / 找不到任务不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('整理')
+    a.recordRound(t.id, 2)
+    expect(a.tasks.value[0]!.runs[0]!.rounds).toBe(2)
+    expect(createTasks(storage, at(200)).tasks.value[0]!.runs[0]!.rounds).toBe(2)
+    const before = storage.get(TASKS_DOC_KEY)
+    a.recordRound(t.id, 1)
+    a.recordRound('missing', 3)
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})

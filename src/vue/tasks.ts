@@ -59,6 +59,8 @@ export const TASK_CORRECTIONS_MAX = 20
 export const TASK_CORRECTION_TEXT_MAX = 120
 /** 用量计量 v1：单个数字的钳制上限（防坏档 / 溢出；正常用量远小于它） */
 export const RUN_USAGE_MAX = 1_000_000_000_000
+/** Loop v2：run.rounds（最后一次请求的轮次号，1 起）的钳制上限（只防坏档） */
+export const TASK_RUN_ROUNDS_MAX = 1_000_000
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'cancelled'
 /** 终态（结算只认这三个） */
@@ -274,6 +276,8 @@ export interface TaskRun {
   plan?: PlanStep[]
   /** 用量计量 v1：本次运行里所有模型调用的 token 合计（旧档没有 = 无用量） */
   usage?: RunUsage
+  /** Loop v2：本次运行最后一次请求的 round 号（1 起；含收尾总结轮）——旧档没有 = 未知 */
+  rounds?: number
 }
 
 /**
@@ -569,6 +573,7 @@ function cleanRun(v: unknown): TaskRun | null {
   // F-16：坏步骤丢它自己、序号重排；旧档没有 plan 键 = 无计划（不是坏 run）
   const plan = sanitizePlan(v.plan)
   const usage = cleanRunUsage(v.usage)
+  const rawRounds = num(v.rounds)
   const okTools: string[] = []
   for (const x of Array.isArray(v.okTools) ? v.okTools.slice(-TOOL_TRACE_SCAN_MAX) : []) {
     if (typeof x !== 'string') continue
@@ -585,6 +590,9 @@ function cleanRun(v: unknown): TaskRun | null {
     ...(okUnique.length ? { okTools: okUnique } : {}),
     ...(plan.length ? { plan } : {}),
     ...(usage ? { usage } : {}),
+    ...(rawRounds !== null && rawRounds >= 1
+      ? { rounds: Math.min(TASK_RUN_ROUNDS_MAX, Math.floor(rawRounds)) }
+      : {}),
   }
 }
 
@@ -1212,6 +1220,27 @@ export function addRunUsage(
     calls: add(prev.calls, 1),
   }
   const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, usage: next } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
+}
+
+/**
+ * Loop v2：把「这次运行最后一次请求的轮次号」记在最近一次 run 上（`streamTurn` 发请求前调）。
+ * 只增不减（同 run 重试不会把轮次写小）；找不到任务 / 没有 run / 轮次没变大 / 非法轮次 ⇒ 原引用。
+ */
+export function recordRunRound(
+  tasks: readonly Task[],
+  id: string,
+  round: number,
+  at: number,
+): readonly Task[] {
+  if (!Number.isFinite(round) || round < 1) return tasks
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = task.runs.length - 1
+  const run = task.runs[runIdx]
+  if (!run || round <= (run.rounds ?? 0)) return tasks
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, rounds: round } : r))
   return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
 }
 

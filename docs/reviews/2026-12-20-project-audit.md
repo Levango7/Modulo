@@ -627,3 +627,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   状态栏提示收尾；到限后先发一次**不带工具**的收尾总结请求，再按 failed 收尾并提示
   「继续任务」（不写核验、不自动补轮、不冒充完成）。正本：[LOOP-V2.md](../design/LOOP-V2.md)。
   仍未做：标准工具消息协议、幂等键、run 状态持久化、调度统一。
+- **2026-12-20**：Loop v2 第 2 刀（小）—— `TaskRun.rounds` 把「最后请求的轮次号」落账
+  （读档清洗 / 只增不减 / 任务页显示「最后请求：第 N 轮」）；是运行状态持久化的地基，
+  仍不是完整 checkpoint。见 [LOOP-V2.md](../design/LOOP-V2.md) 第 2 刀。
