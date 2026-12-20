@@ -229,6 +229,21 @@ describe('调度统一：startShell 任务壳（runs: []）', () => {
   })
 })
 
+describe('调度统一：labelRun 落盘', () => {
+  it('给最近一次 run 贴标签并落盘；重复 / 找不到不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('整理')
+    a.labelRun(t.id, '第 1 步 · 搜一搜')
+    expect(a.tasks.value[0]!.runs[0]!.label).toBe('第 1 步 · 搜一搜')
+    expect(createTasks(storage, at(200)).tasks.value[0]!.runs[0]!.label).toBe('第 1 步 · 搜一搜')
+    const before = storage.get(TASKS_DOC_KEY)
+    a.labelRun(t.id, '第 1 步 · 搜一搜')
+    a.labelRun('missing', 'x')
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})
+
 describe('C4：recordToolForTask（done 先于会话 id 的时序）', () => {
   it('会话还没挂上时按 task id 记，重开读得到', () => {
     const storage = memoryStorage()

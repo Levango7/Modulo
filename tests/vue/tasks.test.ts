@@ -28,6 +28,7 @@ import {
   runDuration,
   runListLabel,
   recordRunRound,
+  labelLastRun,
   serializeTasks,
   setTaskPlan,
   markSelfCorrected,
@@ -44,6 +45,7 @@ import {
   TOOL_TRACE_BODY_MAX,
   TASK_RESUME_MAX,
   TASK_RUN_ROUNDS_MAX,
+  TASK_RUN_LABEL_MAX,
   TASK_RUNS_MAX,
   TASK_RUN_TOOLS_MAX,
   TASKS_MAX,
@@ -2180,5 +2182,37 @@ describe('用量计量 v1：TaskRun.usage（2026-12-20）', () => {
       totalTokens: RUN_USAGE_MAX,
       calls: RUN_USAGE_MAX,
     })
+  })
+})
+
+describe('调度统一：run 标签（workflow 第 N 步）', () => {
+  it('labelLastRun：只贴最近一次 run；trim / 折空白 / 截 80 码点；空 / 找不到 / 无 run / 同值 → 原引用', () => {
+    const list = [newTask('x', 't1', 1), newTask('y', 't2', 1)]
+    const l = labelLastRun(list, 't1', '  第 1 步 ·   搜一搜  ', 10)
+    expect(l[1]).toBe(list[1])
+    expect(l[0]!.runs[0]!.label).toBe('第 1 步 · 搜一搜')
+    expect(l[0]!.updatedAt).toBe(10)
+    expect(labelLastRun(l, 't1', '第 1 步 · 搜一搜', 11)).toBe(l)
+    expect(labelLastRun(l, 't1', '   ', 11)).toBe(l)
+    expect(labelLastRun(l, 'nope', 'x', 11)).toBe(l)
+    const noRuns: Task = { ...T(), runs: [] }
+    const noRunsList = [noRuns]
+    expect(labelLastRun(noRunsList, 't1', 'x', 1)).toBe(noRunsList)
+    expect(noRunsList[0]!.runs).toEqual([])
+    const long = labelLastRun(l, 't1', 'a'.repeat(100), 12)
+    expect(long[0]!.runs[0]!.label).toBe('a'.repeat(TASK_RUN_LABEL_MAX))
+  })
+
+  it('读档清洗：label 折空白截 80；非字符串 / 空丢弃不丢 run', () => {
+    const base = newTask('x', 't1', 1)
+    const doc = JSON.parse(serializeTasks([base]))
+    doc.tasks[0].runs[0].label = '  第 1 步 ·   搜一搜 '
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.label).toBe('第 1 步 · 搜一搜')
+    doc.tasks[0].runs[0].label = 123
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.label).toBeUndefined()
+    doc.tasks[0].runs[0].label = '   '
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.label).toBeUndefined()
+    doc.tasks[0].runs[0].label = 'b'.repeat(TASK_RUN_LABEL_MAX + 5)
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.label).toBe('b'.repeat(TASK_RUN_LABEL_MAX))
   })
 })

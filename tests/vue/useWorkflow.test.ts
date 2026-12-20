@@ -312,4 +312,19 @@ describe('调度统一：整条 workflow = 一条任务（每步一条 run）', 
     await vi.waitFor(() => expect(workflow.runs.value).toHaveLength(1))
     expect(ledger.tasks.value[0]!.status).toBe('failed')
   })
+
+  it('每步 run 打上「第 N 步 · prompt」标签（fake runner 里 reopen 模拟 armResume）', async () => {
+    const ledger = createTasks(memoryStorage(), () => 1000)
+    const runner = vi.fn(async (_prompt: string, _provider: string, o?: { taskId?: string }) => {
+      if (o?.taskId) ledger.reopen(o.taskId)
+      return { text: 'ok' }
+    })
+    const { workflow } = makeWorkflow({ seed: seedFlow(), runAgent: runner, tasks: ledger })
+    workflow.run('w1')
+    await vi.waitFor(() => expect(workflow.runs.value).toHaveLength(1))
+    expect(ledger.tasks.value[0]!.runs.map((r) => r.label)).toEqual([
+      '第 1 步 · 搜一搜',
+      '第 2 步 · 归纳成三条',
+    ])
+  })
 })

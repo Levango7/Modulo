@@ -658,3 +658,5 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   { waitUntilIdle })`，后台 job **起跑前**先等前台 busy=false（前台优先）；不抢占、无超时。
 - **2026-12-21**：Loop v2 第 10 刀 —— **workflow 整条 = 一条 task**：`TasksApi.startShell` +
   `run(..., { taskId })` → `armResume` → `reopen` 每步一条 run；goal = `工作流：<name>`。
+- **2026-12-21**：Loop v2 第 11 刀 —— workflow 每步 run 加 `label`（`第 N 步 · prompt`）：
+  `labelLastRun` / `TasksApi.labelRun` / TaskPanel `data-run-label`。

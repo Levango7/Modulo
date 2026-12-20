@@ -188,6 +188,8 @@ export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
     try {
       for (const [i, step] of flow.steps.entries()) {
         const r = await runStep(provider, stepPrompt(step, prevOut), flowTask?.id ?? null)
+        // 调度统一（2026-12-21）：这个 run 在任务页显示成「第 N 步 · step prompt」
+        if (flowTask) opts.tasks?.labelRun(flowTask.id, `第 ${i + 1} 步 · ${step.prompt}`)
         if (r.error !== undefined) {
           stepRuns.push({ stepId: step.id, text: clipStepText(r.text), error: clipRunError(r.error) })
           failure = `第 ${i + 1} 步没跑通：${r.error}`

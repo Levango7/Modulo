@@ -65,6 +65,8 @@ export const TASK_RUN_ROUNDS_MAX = 1_000_000
 export const TASK_RUN_EXECUTED_MAX = 120
 /** 幂等键长度上限（`round:id`；id 由模型给，防坏档 / 超长） */
 export const TASK_RUN_EXECUTED_KEY_MAX = 160
+/** 调度统一（2026-12-21）：run 标签（workflow 步骤名）的码点上限 */
+export const TASK_RUN_LABEL_MAX = 80
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'cancelled'
 /** 终态（结算只认这三个） */
@@ -287,6 +289,8 @@ export interface TaskRun {
    * `TASK_RUN_EXECUTED_MAX` 条）。重复的 done/事件重放命中它就不再执行第二次。
    */
   executedCalls?: string[]
+  /** 调度统一（2026-12-21）：这次运行的标签（workflow 的「第 N 步 · …」）；旧档没有 = 无 */
+  label?: string
 }
 
 /**
@@ -583,6 +587,8 @@ function cleanRun(v: unknown): TaskRun | null {
   const plan = sanitizePlan(v.plan)
   const usage = cleanRunUsage(v.usage)
   const rawRounds = num(v.rounds)
+  const rawLabel = typeof v.label === 'string' ? v.label.replace(/\s+/g, ' ').trim() : ''
+  const label = Array.from(rawLabel).slice(0, TASK_RUN_LABEL_MAX).join('')
   const executedCalls: string[] = []
   for (const x of Array.isArray(v.executedCalls) ? v.executedCalls.slice(-TOOL_TRACE_SCAN_MAX) : []) {
     if (typeof x !== 'string') continue
@@ -611,6 +617,7 @@ function cleanRun(v: unknown): TaskRun | null {
       ? { rounds: Math.min(TASK_RUN_ROUNDS_MAX, Math.floor(rawRounds)) }
       : {}),
     ...(executedCalls.length ? { executedCalls: executedCalls.slice(-TASK_RUN_EXECUTED_MAX) } : {}),
+    ...(label ? { label } : {}),
   }
 }
 
@@ -1259,6 +1266,23 @@ export function recordRunRound(
   const run = task.runs[runIdx]
   if (!run || round <= (run.rounds ?? 0)) return tasks
   const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, rounds: round } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
+}
+
+/**
+ * 调度统一（2026-12-21）：给最近一次 run 贴标签（workflow 的「第 N 步 · …」）。
+ * 折空白 / trim / 码点封顶 80；空标签 / 找不到任务 / 没有 run / 标签没变 / 非法 ⇒ 原引用。
+ */
+export function labelLastRun(tasks: readonly Task[], id: string, label: string, at: number): readonly Task[] {
+  const clean = Array.from(label.replace(/\s+/g, ' ').trim()).slice(0, TASK_RUN_LABEL_MAX).join('')
+  if (!clean) return tasks
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = task.runs.length - 1
+  if (runIdx < 0) return tasks
+  if (task.runs[runIdx]!.label === clean) return tasks
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, label: clean } : r))
   return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
 }
 

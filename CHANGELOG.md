@@ -11,6 +11,18 @@
 
 ## 未发布
 
+### Loop v2 第 11 刀：workflow 每步的 run 标的「第 N 步 · prompt」标签（2026-12-21）
+
+- `TaskRun.label?: string`：读档清洗（折空白、trim、截 `TASK_RUN_LABEL_MAX = 80` 码点，
+  非字符串 / 空丢字段不丢 run）。
+- `labelLastRun(tasks, id, label, at)` 纯函数 + `TasksApi.labelRun`：只贴最近一次 run，
+  空 / 找不到任务 / 没有 run / 标签没变 ⇒ 原引用。
+- `useWorkflow`：每步 `await runStep(...)` 后贴 `第 N 步 · <step.prompt>`（失败那步也贴）。
+- `TaskPanel` run 行显示 run label（`data-run-label`）。
+- 测试：tasks +2、useTasks +1、useWorkflow +1 → 单测 3342 → **3346 通过**
+  （3348 条 / 181 文件）；tasks / useTasks 覆盖保持 100%；typecheck / build / 覆盖率绿。
+- 仍缺：workflow.runs 与 task 的互链字段；旧 run 无 label。
+
 ### Loop v2 第 10 刀：workflow 整条 = 一条 task（每步一条 run）（2026-12-21）
 
 - `TasksApi.startShell(goal)`：建 running 但 `runs: []` 的任务壳（第一步 reopen 才补 run）。

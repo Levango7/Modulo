@@ -23,6 +23,7 @@ import {
   removeTask,
   recordRunRound,
   markToolCallExecuted,
+  labelLastRun,
   serializeTasks,
   setTaskPlan,
   settleStaleTask,
@@ -77,6 +78,8 @@ export interface TasksApi {
   recordRound(taskId: string, round: number): void
   /** Loop v2：把成功执行过的 tool call 幂等键（round + call id）记到最近一次 run（找不到任务跳过） */
   markToolCall(taskId: string, round: number, callId: string): void
+  /** 调度统一（2026-12-21）：给最近一次 run 贴标签（workflow「第 N 步 · …」；只展示用） */
+  labelRun(taskId: string, label: string): void
   /** C5：用一份新计划替换任务计划（空计划 / 任务不存在时静默跳过） */
   setPlan(taskId: string, steps: readonly { title: string; status?: TaskStepStatus }[]): void
   /**
@@ -188,6 +191,10 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     markToolCall(taskId, round, callId) {
       const next = markToolCallExecuted(tasks.value, taskId, round, callId, stamp())
+      if (next !== tasks.value) commit([...next])
+    },
+    labelRun(taskId, label) {
+      const next = labelLastRun(tasks.value, taskId, label, stamp())
       if (next !== tasks.value) commit([...next])
     },
     setPlan(taskId, steps) {

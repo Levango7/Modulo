@@ -550,6 +550,7 @@ async function resume(t: Task): Promise<void> {
                 <span>{{ when(r.startedAt) }}</span>
                 <span>{{ STATUS_TEXT[r.status] }}</span>
                 <span>{{ runDuration(r) }}</span>
+                <span v-if="r.label" :data-run-label="t.id + ':' + i">{{ r.label }}</span>
                 <span v-if="r.rounds" :data-run-rounds="t.id + ':' + i">最后请求：第 {{ r.rounds }} 轮</span>
               </div>
               <p class="tp-run-tools" :data-run-tools="t.id + ':' + i">{{ formatRunTools(r.tools) }}</p>

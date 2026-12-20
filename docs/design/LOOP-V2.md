@@ -364,3 +364,27 @@
 - `useWorkflow.test.ts` +2（每步同一个 taskId、只建一条 task、goal 正确；error → task failed）；
 - `scheduledAgent.test.ts` +1（`run({taskId})` 顺序 reset → armResume(taskId, null) → runTurn）；
 - 单测 3338 → **3342 通过**（3344 条 / 181 文件）；useTasks 覆盖保持 100%。
+
+---
+
+## Loop v2 · 第 11 刀：workflow 每一步的 run 贴上「第 N 步 · prompt」标签（2026-12-21）
+
+> 第 10 刀后一条 workflow task 下有多条 run，但任务页只看到 run 的时间 / 状态，分不出哪条
+> 是哪一步。这一刀给 run 加一个纯展示标签（不改执行语义）。
+
+- `TaskRun.label?: string`（旧档没有 = 无标签）；读档清洗：折空白 + trim + 码点截
+  `TASK_RUN_LABEL_MAX = 80`；非字符串 / 空 ⇒ 丢字段不丢 run。
+- `labelLastRun(tasks, id, label, at)` 纯函数：只贴**最近一次** run；空 / 找不到任务 /
+  没有 run / 标签没变 ⇒ 原引用（不写盘）；`TasksApi.labelRun(taskId, label)` 落盘（变更才 commit）。
+- `useWorkflow`：`await runStep(...)` 之后 `labelRun(flowTask.id, '第 N 步 · ' + step.prompt)`
+  —— 失败那一步也贴（能看出停在哪步）。
+- `TaskPanel`：run 行显示 run label（`data-run-label`，`v-if="r.label"`）。
+- 测试：tasks +2（labelLastRun 各分支 / 读档清洗）、useTasks +1、useWorkflow +1（fake runner
+  reopen 模拟 armResume → runs 的 label 序列）。单测 3342 → **3346 通过**（3348 条 / 181 文件），
+  tasks / useTasks 覆盖保持 100%。
+
+### 仍缺
+
+- label 只在 run 层；`workflow.runs` 记录仍无 stepId / taskId 互链字段。
+- workflow 第一刀之前的老任务没有 label（未知就是不显示）。
+- 没有把「第 N 步 / 共 M 步」分开存字段（label 是一行文本，模型 prompt 变了标签也跟着变）。
