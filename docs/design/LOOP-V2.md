@@ -408,3 +408,57 @@
 - 测试：`scheduledAgent.test.ts` +1（fake timers：到点 → waitApproval 变 false、
   pendingApprovals 0、notice 含「按拒绝收尾」；按时 resolve → 计时器清掉、notice 仍 null）。
   单测 3346 → **3347 通过**（3349 条 / 181 文件）。
+
+---
+
+## Loop v2 · 第 13 刀：标准工具消息协议（`assistant.tool_calls` + `role:"tool"`）（2026-12-21）
+
+> 上游 P1-4。supportsTools 的**工具续轮**不再把结果伪装成一条 user 消息：
+> 发真正的 `assistant(tool_calls)` → `role:"tool"`（带 `tool_call_id`）。
+
+### TS
+
+- `OutgoingMsg` 加 `role: ... | 'tool'` 与可选 `tool_calls?: OutgoingToolCall[]`（`{id,type:'function',
+  function:{name, arguments:string}}`）/ `tool_call_id?: string`。
+- `applyNativeToolProtocol(messages, turns)`（aiChat.ts，纯函数）：
+  - 只看 buildMessages 的输出末条是不是合成 `（工具结果）` user 消息（`isActionResult`）；
+  - 找紧邻的那条带 `tools` 的 assistant turn；把前一条同内容的 assistant 文本并进同一条
+    assistant（带 `tool_calls`），去掉合成 user 消息，按 steps 顺序补 `role:'tool'` 消息
+    （`tool_call_id = step.id`；content 复用 `toolResultLine` 行文 → **S1 的 MCP 来源标记照旧**，
+    失败步走失败文案）；
+  - 参数 `JSON.stringify(args ?? {})`，序列化失败兜底 `'{}'`；防御：空 messages / 末条不是合成
+    user / turns 对不上 / 找不到带工具的 assistant → 原样返回。
+- `agentTurn.streamTurn` 的 `buildFor`：`supportsTools ? applyNativeToolProtocol(built, turns.value)
+  : built`（contextWindow 的 fitMessagesToWindow 也自动吃这个投影）。**普通轮 / 不支持工具的
+  provider / wrapUp（末条是 WRAP_UP_PROMPT）都逐字不变**。
+
+### Rust
+
+- `protocol::Msg` 加 `#[serde(default, skip_serializing_if = "Option::is_none")] tool_calls:
+  Option<Value>` 与 `tool_call_id: Option<String>` → 没有就不序列化，**老请求体逐字不变**；
+  更新 7 处 Msg 字面量（compose_messages / summarize / protocol & request 测试）。
+- `openai_compat::history_view`：标准工具消息落历史前投影回展示形 —— `role:"tool"` → `user` +
+  「（工具结果）」前缀（`turnsFromHistory` 只认 user/assistant；`merge_messages` 用最后一个 user
+  当追加边界，不折的话会把整段对话重复追加）；`assistant.tool_calls` 只留 content 原文。
+  用它替换 `full` 的构造（原来直接 `(role,content)`）。
+
+### 边界 / 仍缺
+
+- 只投**最近一轮**工具续轮：buildMessages 的 kept 里更早的工具轮仍是合成 user 文本（老格式），
+  AI 看到的是一段混合历史；语义可用，但不是全程标准协议。
+- 历史落盘（HistoryMsg）仍只有 role/content、没有 tool_calls —— 刷新后历史是投影形，
+  工具调用结构不再可回放；`history_view` 是单向的展示投影。
+- 话音 / 非 supportsTools 的 provider 依旧 synthetic user 回灌。
+- Rust 全量 Tauri crate 未在本机编译：用 mini-crate 编译了 protocol/request（`cargo test`
+  34 passed；2 个 URL 用例因为把 `crate::net::blocked_reason` 桩成 None 而失败，与改动无关），
+  openai_compat.rs 只过了 rustfmt 语法检查。需 CI / Windows 真编译确认。
+- E2E 未跑。
+
+### 测试
+
+- `aiChat.test.ts` +5：合成 user → assistant(tool_calls)+tool（含前一条 assistant 文本）；空
+  assistant / 失败步 / args 缺失；防御分支；跳过没有工具的 assistant；args 序列化不了兜底 `{}`。
+- `agentTurn.test.ts` 的 S1 用例改断标准协议：`messages.at(-1).role === 'tool'`、
+  `tool_call_id === 'x1'`、前一条 assistant 有 `tool_calls`；并给假 deps 补
+  `toolSource = () => 'mcp'`（原来固定 null，生产由 toolSourceOf 标）。
+- 单测 3347 → **3352 通过**（3354 条 / 181 文件）；aiChat 分支覆盖保持 100%；typecheck / build 绿。

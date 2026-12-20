@@ -72,6 +72,8 @@ mod tests {
         Msg {
             role: "user".into(),
             content: "看看我的版面".into(),
+            tool_calls: None,
+            tool_call_id: None,
         }
     }
 

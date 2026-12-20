@@ -419,12 +419,18 @@ describe('C11.3 agentTurn：运行循环', () => {
             ]
           : [{ t: 'text', delta: '收到' }, { t: 'done', reason: 'stop' }],
     })
+    // 生产的 toolSourceOf 会按本轮下发表标 mcp；这个假 deps 原本固定 null，这里补上
+    h.deps.toolSource = () => 'mcp'
     await h.api.runTurn('问一下外部服务', [], [])
     await vi.waitFor(() => expect(h.calls).toHaveLength(2), { timeout: 2000 })
     const back = h.requests[1]!.messages.at(-1)!
-    expect(back.role, '工具结果是合成的 user 消息').toBe('user')
+    expect(back.role, '标准工具消息：role=tool').toBe('tool')
+    expect(back.tool_call_id).toBe('x1')
     expect(back.content).toContain('【来源：MCP 外部】')
     expect(back.content).toContain('回声：你好')
+    const call = h.requests[1]!.messages.at(-2)!
+    expect(call.role).toBe('assistant')
+    expect(call.tool_calls?.[0]).toMatchObject({ id: 'x1', type: 'function' })
   })
 
   it('F-23 v2：结果摘要给内置与 MCP 成功工具；无来源不落账', async () => {

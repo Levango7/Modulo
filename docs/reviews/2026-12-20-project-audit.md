@@ -662,3 +662,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   `labelLastRun` / `TasksApi.labelRun` / TaskPanel `data-run-label`。
 - **2026-12-21**：Loop v2 第 12 刀 —— 后台审批等待超时：5 分钟没人点 → `flushApprovals`
   按拒绝收尾 + notice；按时 resolve 清 timer。前台审批无超时。
+- **2026-12-21**：Loop v2 第 13 刀 —— 标准工具消息协议：TS `applyNativeToolProtocol`
+  → `assistant(tool_calls)` + `role:'tool'`；Rust `Msg` 可选 `tool_calls` / `tool_call_id`
+  （skip 序列化）+ history_view 投影。只投最近一轮；Rust 未全量编译（mini-crate 验过 protocol/request）。

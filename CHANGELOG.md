@@ -11,6 +11,21 @@
 
 ## 未发布
 
+### Loop v2 第 13 刀：标准工具消息协议（`assistant.tool_calls` + `role:"tool"`）（2026-12-21）
+
+- `OutgoingMsg` 加 `role:'tool'`、`tool_calls?`、`tool_call_id?`；`applyNativeToolProtocol(messages, turns)`
+  把合成 `（工具结果）` user 消息投成标准 `assistant(tool_calls)` → `role:'tool'`（content 复用
+  `toolResultLine`：MCP 来源标记照旧）；`streamTurn.buildFor` 在 supportsTools 时套用它
+  （普通轮 / 不支持工具 / wrapUp 不变）。
+- Rust `Msg` 加可选 `tool_calls: Option<Value>` / `tool_call_id: Option<String>`
+  （`skip_serializing_if` → 老请求体逐字不变）；7 处 Msg 字面量补 None。
+- 新增 `openai_compat::history_view`：落历史前把 `role:'tool'` 折成 user +「（工具结果）」前缀
+  （否则 `merge_messages` 的「最后一个 user」边界错位会重复追加）；assistant.tool_calls 只留原文。
+- 边界：只投最近一轮工具续轮（更早的仍是合成 user 文本）；历史落盘无 tool_calls（不可回放）；
+  Rust 全量未编译（mini-crate 34 过 / 2 个 net 桩失败；openai_compat 仅 rustfmt 过）；E2E 未跑。
+- 测试：aiChat +5、agentTurn 的 S1 用例改断标准协议并补 `toolSource` → 单测 3347 → **3352 通过**
+  （3354 条 / 181 文件）；aiChat 分支覆盖 100%。
+
 ### Loop v2 第 12 刀：后台审批等待超时（2026-12-21）
 
 - `SCHEDULED_APPROVAL_TIMEOUT_MS = 5 * 60_000` + `startScheduledApprovalTimeout(host, ms?)`：

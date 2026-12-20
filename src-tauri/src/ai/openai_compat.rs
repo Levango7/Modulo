@@ -167,10 +167,7 @@ pub async fn ai_chat(
         // C12 起 upsert 内部按「最后一个 user 起的尾部」增量合并，不会覆盖更早原文。
         // **附件正文不进历史**：历史是给人回看的，8k 字贴进气泡只会把列表拖慢；
         // 思考等级同理 —— 它是这一轮的说话方式，不是这段对话的内容（§12.65 如实记）。
-        let mut full: Vec<(String, String)> = messages
-            .iter()
-            .map(|m| (m.role.clone(), m.content.clone()))
-            .collect();
+        let mut full = history_view(&messages);
         // 真正发出去的那一份：需要时在最前面并入/插入一条 system
         let outgoing = compose_messages(messages, thinking.as_deref(), &attachments);
         // 第一条就是轮次：时间线要先有"第 n 轮"这一行，再谈里面发生了什么。
@@ -231,6 +228,24 @@ pub fn ai_chat_cancel(conversation_id: String) -> Result<(), String> {
         token.cancel();
     }
     Ok(())
+}
+
+/// 标准工具消息（2026-12-21）落历史时的展示形投影：
+/// - `role:"tool"` → `user` + 「（工具结果）」前缀 —— `turnsFromHistory` 只认 user/assistant，
+///   且 `merge_messages` 用「最后一个 user」当追加边界；不折的话工具续轮的边界会错位到最初提问，
+///   把整段对话再追加一遍；
+/// - `assistant.tool_calls` 只留 content 原文（历史气泡没有工具调用块）。
+fn history_view(messages: &[Msg]) -> Vec<(String, String)> {
+    messages
+        .iter()
+        .map(|m| {
+            if m.role == "tool" {
+                ("user".to_string(), format!("（工具结果）{}", m.content))
+            } else {
+                (m.role.clone(), m.content.clone())
+            }
+        })
+        .collect()
 }
 
 /// 一轮流式对话的产出。`used_tools` 决定 `Done{reason}` 是 `tool` 还是 `stop`。
@@ -373,10 +388,14 @@ pub async fn ai_summarize(
         Msg {
             role: "system".into(),
             content: system.into(),
+            tool_calls: None,
+            tool_call_id: None,
         },
         Msg {
             role: "user".into(),
             content: text,
+            tool_calls: None,
+            tool_call_id: None,
         },
     ];
     let client = reqwest::Client::builder()

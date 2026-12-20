@@ -17,6 +17,7 @@ import {
   applyEvent,
   applyToolEvent,
   buildMessages,
+  applyNativeToolProtocol,
   redactTraceError,
   settleToolSteps,
   toolArgsHint,
@@ -404,8 +405,8 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
         if (!run.isCurrent(token)) return
       }
       const activeTools = toolsOn ? (turnTools ?? deps.fallbackTools()) : []
-      const buildFor = (chars: number): ReturnType<typeof buildMessages> =>
-        buildMessages(
+      const buildFor = (chars: number): ReturnType<typeof buildMessages> => {
+        const built = buildMessages(
           turns.value,
           usedChips,
           excerptOf,
@@ -414,6 +415,10 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
           agentStatus,
           supportsTools,
         )
+        // 2026-12-21 标准工具消息：supportsTools 的续轮把合成的工具 user 消息投成 assistant.tool_calls
+        // + role:"tool"；不支持工具的 provider / 普通轮逐字不变。
+        return supportsTools ? applyNativeToolProtocol(built, turns.value) : built
+      }
       const configuredChars = historyCharsOf(provider)
       let messages = buildFor(configuredChars)
       if (provider?.contextWindow) {

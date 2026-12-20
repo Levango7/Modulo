@@ -8,6 +8,7 @@
 //! 一个子功能，留在这里会把本文件继续撑大。
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 // ---- URL 白名单（契约 ai_chat notes：https，或 localhost/127.0.0.1 的 http）----
 
@@ -125,6 +126,13 @@ pub(crate) const READ_STREAM_FAILED: &str = "读模型响应失败，连接中�
 pub struct Msg {
     pub role: String,
     pub content: String,
+    /// 2026-12-21 标准工具消息：assistant 发起的工具调用（OpenAI 线形状 `[{id,type,function}]`）。
+    /// 没有就**不序列化** → 老请求体逐字不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Value>,
+    /// 2026-12-21 标准工具消息：`role: "tool"` 时对应的 call id。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
 }
 
 /// composer「添加文件」带上来的一份附件：文件名 + 正文。
@@ -247,6 +255,8 @@ pub(crate) fn compose_messages(
         Msg {
             role: "system".to_string(),
             content: head,
+            tool_calls: None,
+            tool_call_id: None,
         },
     );
     messages
@@ -500,6 +510,8 @@ mod tests {
         let user = || Msg {
             role: "user".into(),
             content: "看这张".into(),
+            tool_calls: None,
+            tool_call_id: None,
         };
         // 原本没有 system：插一条，原有消息顺序不动
         let plain = compose_messages(vec![user()], Some("high"), &[]);
@@ -512,6 +524,8 @@ mod tests {
                 Msg {
                     role: "system".into(),
                     content: "卡片内容".into(),
+                    tool_calls: None,
+                    tool_call_id: None,
                 },
                 user(),
             ],
