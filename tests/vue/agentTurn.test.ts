@@ -845,14 +845,14 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(h.run.notice.value).toContain('完成前核验未通过')
   })
 
-  it('F-20 轮次预算：原轮已到第 3 轮 ⇒ 不留「工具轮 + 最终答复轮」两格，不补', async () => {
+  it('F-20 轮次预算：原轮已到第 11 轮（12 轮上限）⇒ 不留「工具轮 + 最终答复轮」两格，不补', async () => {
     const h = make({
       withTasks: true,
       supportsTools: true,
       autoCorrect: true,
       onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'tool', tool: 'todo_add' }),
       script: (n) =>
-        n < 2
+        n < 10
           ? [
               { t: 'toolStart', id: `x${n}`, name: 'context_read', args: {} },
               { t: 'done', reason: 'tool' },
@@ -865,8 +865,38 @@ describe('C11.3 agentTurn：运行循环', () => {
     await h.api.runTurn('先看版面，再加一条待办：周五交周报', [], [])
     await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed'))
     const task = h.tasks!.tasks.value[0]!
-    expect(h.calls, '第 3 轮失败后不补').toHaveLength(3)
+    expect(h.calls, '第 11 轮失败后不补').toHaveLength(11)
     expect(task.correctionUsed).toBeUndefined()
+  })
+
+  it('Loop v2：用满 12 轮工具 → 再发一次不带工具的收尾总结；任务记 failed、提示含上限与继续任务', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      script: (n) =>
+        n < 12
+          ? [
+              { t: 'toolStart', id: `x${n}`, name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'text', delta: '总结：做了 xx，还差 yy。' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    await h.api.runTurn('把这件事做完', [], [])
+    await vi.waitFor(() => expect(h.calls).toHaveLength(13), { timeout: 4000 })
+    await vi.waitFor(() => expect(h.turns.value.at(-1)?.status).toBe('done'), { timeout: 4000 })
+    expect(h.requests).toHaveLength(13)
+    expect(h.requests[11]).toHaveProperty('tools')
+    expect(h.requests[12]).not.toHaveProperty('tools')
+    expect(h.requests[12]!.messages.at(-1)!.content).toContain('工具轮次已达到上限')
+    expect(h.turns.value.at(-1)?.content).toContain('总结')
+    expect(h.run.notice.value).toContain('上限')
+    expect(h.run.notice.value).toContain('继续任务')
+    expect(h.settle).toHaveBeenCalledWith('failed')
+    expect(h.tasks!.tasks.value[0]!.status).toBe('failed')
+    expect(h.run.busy.value).toBe(false)
   })
 
   it('F-20 provider 在间隙被换掉 ⇒ 不静默换模型补跑，清 busy 并失败', async () => {

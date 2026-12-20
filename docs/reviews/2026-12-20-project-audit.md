@@ -623,3 +623,7 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   completion / total / calls，本地月份，最多 12 个月）、可选月预算（tokens）与超预算**提示**；
   usage 事件同时记入月台账（无任务的调用也计）；设置页实验室 / 任务页显示本月累计。
   正本：[USAGE-LEDGER.md](../design/USAGE-LEDGER.md)。仍缺：价格 / 费用上限、真实 tokenizer。
+- **2026-12-20**：Loop v2 第 1 刀已实现 —— 轮次上限 4 → 12（net-policy 单源）；剩余 ≤2 轮时
+  状态栏提示收尾；到限后先发一次**不带工具**的收尾总结请求，再按 failed 收尾并提示
+  「继续任务」（不写核验、不自动补轮、不冒充完成）。正本：[LOOP-V2.md](../design/LOOP-V2.md)。
+  仍未做：标准工具消息协议、幂等键、run 状态持久化、调度统一。

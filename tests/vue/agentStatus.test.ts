@@ -81,6 +81,19 @@ describe('buildAgentStatus：状态栏只装运行时事实，且有界/可注�
     const s = buildAgentStatus({ task: t, round: 1, maxRounds: 4, pendingApprovals: 0 })!
     expect(Array.from(s).length).toBeLessThanOrEqual(STATUS_MAX)
   })
+
+  it('Loop v2：剩余工具轮次 ≤ 2 时出现「轮次提示」（收尾 + 继续任务）；还剩 3 轮时不出现', () => {
+    const t = task({ plan: [{ id: 's1', title: '做这件事', status: 'todo' }] })
+    const early = buildAgentStatus({ task: t, round: 1, maxRounds: 4, pendingApprovals: 0 })!
+    expect(early).toContain('剩余工具轮次：4')
+    expect(early).not.toContain('轮次提示')
+    const late = buildAgentStatus({ task: t, round: 3, maxRounds: 4, pendingApprovals: 0 })!
+    expect(late).toContain('剩余工具轮次：2')
+    expect(late).toContain('轮次提示')
+    expect(late).toContain('继续任务')
+    expect(buildAgentStatus({ task: t, round: 4, maxRounds: 4, pendingApprovals: 0 })).toContain('剩余工具轮次：1')
+    expect(buildAgentStatus({ task: t, round: 5, maxRounds: 4, pendingApprovals: 0 })).toContain('剩余工具轮次：0')
+  })
 })
 
 describe('oneLine：状态栏 / 自纠理由共用的单行清洗', () => {

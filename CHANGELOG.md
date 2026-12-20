@@ -11,6 +11,25 @@
 
 ## 未发布
 
+### Loop v2 第 1 刀：轮次预算 12 + 到限收尾总结（2026-12-20）
+
+- `net-policy.json` 的 `limits.mcpMaxRounds` **4 → 12**（生成物 `MCP_MAX_ROUNDS = 12`；
+  说明文字同步）。仍是单源，`agentTurn` 只读生成值。
+- `agentStatus`：剩余工具轮次 ≤ 2 时追加一行「轮次提示」—— 不要再开新工具调用，先用文字
+  总结已完成 / 未完成 / 建议的下一步（用户可以点「继续任务」接着做）。
+- `agentTurn`：到限不再直接 `finishToolPhase('failed')` —— 先 `await streamTurn(WRAP_UP_PROMPT,
+  round + 1, ..., wrapUp=true)` 发**一次不带 tools 的收尾总结请求**（不 prepareTools、不计工具轮；
+  意外 `done{tool}` 直接收尾防无限循环）。收尾的 done **不算自然完成**：不写 verification、
+  不自动补轮，直接 failed；notice 写明「上限」与「继续任务」；队列暂停。
+  F-20 的 `round + 2 <= MAX_TOOL_ROUNDS` 自动补轮条件沿用（最后一轮后不会再补）。
+- 测试：agentTurn 轮次预算用例改到第 11 轮不补；新增「12 轮 → 第 13 次无 tools → failed + 提示」；
+  agentStatus 提示用例；E2E 上限用例（12 轮 + 12 次审批 + 第 13 次收尾，先等 busy 清掉再核账本）；
+  eval `round-limit` 用例（13 回合、`rounds: runLimit + 1`、`noticeHas: '继续任务'`）。
+- 单测：+2（agentStatus 1、agentTurn 1），3312 → **3314 通过**（3316 条 / 180 文件）；
+  eval 19/19 通过；`net-policy-check` 53/53 通过；typecheck / build / 覆盖率门禁绿。
+- 仍待（Loop v2 后续刀）：标准工具消息协议、工具幂等键、run 状态持久化、调度统一。
+  设计正本：`docs/design/LOOP-V2.md`。
+
 ### 本地用量台账 v3：按月累计 + 月预算提示（2026-12-20）
 
 - 新纯模块 `src/vue/usageLedger.ts`（落盘键 `modulo.usage.v1`，已登记 `DATA_KEYS`）：

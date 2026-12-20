@@ -1,0 +1,64 @@
+# Loop v2 · 第 1 刀：轮次预算 12 + 到限收尾总结（2026-12-20）
+
+> 状态：**已实现**。上游：`docs/reviews/2026-12-20-project-audit.md` §7 第 2 步（P1-4 / P1-5 / P1-6 / P2-1）。
+> 这一刀只动「轮次预算与到限交接」；标准工具消息协议、幂等键、运行状态持久化、调度统一
+> 仍是后续刀（见 §四）。
+
+## 一、改了什么
+
+1. **轮次上限 4 → 12**（单源 `net-policy.json` 的 `limits.mcpMaxRounds`，生成
+   `packages/engine/src/netPolicy.generated.ts` 的 `MCP_MAX_ROUNDS`；`agentTurn` 的
+   `MAX_TOOL_ROUNDS` 仍只读生成物）。说明文字同步改写（2026-12-20 Loop v2）。
+2. **到限前提示**：`buildAgentStatus` 在「剩余工具轮次 ≤ 2」时加一行：
+   「轮次提示：工具轮次即将用尽 —— 不要再开新的工具调用；先用文字总结已完成 / 未完成 /
+   建议的下一步（用户可以点「继续任务」接着做）。」
+   （早于此刻不出现；`剩余工具轮次` 的语义仍是 `max(0, maxRounds - round + 1)`。）
+3. **到限后：一次不带工具的收尾总结，不再直接掐死**
+   - `runToolPhase` 在 `round >= MAX_TOOL_ROUNDS`（且这一轮工具已执行完）时，不再
+     `finishToolPhase('failed')`，而是 `await streamTurn(WRAP_UP_PROMPT, ..., round + 1,
+     'auto', pinnedTaskId ?? turnTaskId, true)`；
+   - `WRAP_UP_PROMPT` 明确要求**不再调用工具**，用中文总结：① 已完成并留下的结果 / 产物；
+     ② 尚未完成或未验证的事项；③ 建议的下一步；
+   - `streamTurn` 新增第 8 参数 `wrapUp = false`：`toolsOn = supportsTools && !wrapUp`，
+     收尾请求**不发 `tools`、不 prepareTools、不计工具轮**（`round` 记 MAX+1，状态栏剩余 0）；
+     `buildMessages` 的 `toolsEnabled` 仍按 `supportsTools`（不注入 `@@act` 说明）；
+   - 若收尾请求仍意外给出 `done{tool}` → 不再起工具阶段，直接 `finishToolPhase('failed')`
+     （防无限套娃）；
+   - 收尾的 `done{reason:'stop'}`：**不走 completion 核验 / 不写 verification / 不自动补轮**，
+     直接 `failed = true` → `settleTask('failed')`，notice 写明
+     「工具轮次已用到上限（12 轮），已让模型总结现状 —— 做过的都留在账本里；到任务页点
+     「继续任务」或再发一句可以接着做」；
+   - `failed` 会让 `taskQueue.pause()`；用户可在任务页「继续任务」开新一次 run（旧记录都在）。
+4. **测试更新**：agentTurn 轮次预算用例改到第 11 轮（12 上限的倒数第二格 ⇒ 不再补轮）；
+   新增「用满 12 轮 → 第 13 次请求不含 tools → failed + 提示有上限与继续任务」；
+   agentStatus 新增「剩余 ≤2 轮才出现提示」；E2E 上限用例改 12 轮 + 第 13 次收尾 + 12 次审批；
+   eval `round-limit` 用例加第 13 条收尾脚本、`rounds: runLimit + 1`、`noticeHas: '继续任务'`。
+
+## 二、不变量 / 边界
+
+- 轮次上限仍是**单源**：不得在代码里硬写 12；改 `net-policy.json` 后跑
+  `node scripts/gen-net-policy.mjs` + `node scripts/net-policy-check.mjs`；
+- 收尾请求**只发一次**、只在「工具轮次真正用尽且这一轮工具已执行完」时发生；
+  用户停止 / 换会话 / 换 provider / 缺 provider 时不会发（沿用既有 token / current 判定）；
+- 轮次用尽**永不改结算为 done**（就算证据看起来齐全）—— 用 failed + 继续任务入口表达
+  「这一轮没跑到自然收尾」，不冒充完成；
+- 预算/限额仍是**本轮对话**范围内的（不是月预算）；月预算见 `USAGE-LEDGER.md`（只提示）。
+- 老行为（<12 轮的普通工具循环、自动补轮）不变；`round + 2 <= MAX_TOOL_ROUNDS` 的
+  F-20 自动补轮条件沿用（所以最后一轮收尾后不会再补）。
+
+## 三、验收
+
+1. `MCP_MAX_ROUNDS === 12`；`net-policy-check.mjs` 全过、gen 幂等；
+2. 连续 12 轮工具后续第 13 次请求收到 `WRAP_UP_PROMPT` 且**没有 tools 字段**；状态栏最后
+   出现「轮次提示」；任务 status=failed，notice 含「上限」「继续任务」；busy 清掉；
+3. 第 11 轮失败（accept 未满足）不补轮（`round + 2 > 12`），计数 11；
+4. eval 19/19 场景通过，`round-limit` rounds=13、verify=none、status=failed；
+5. typecheck / build / 单测 / 覆盖率门禁（含新分支）。
+
+## 四、后续刀（未做，明确记着）
+
+- P1-4 标准工具消息协议（`assistant.tool_calls` + `role:"tool"`，能力允许时；其余回退合成 user）
+  与统一 `ToolCallRecord`；
+- P1-6 工具调用幂等键（同任务已成功 id 去重）；
+- P2-1 run 状态持久化（queued / awaiting_approval / paused / checkpoint）；
+- P1-5 调度统一（cron / workflow → Task → 同一条 agentTurn；队列落盘与容量重设计）。
