@@ -652,3 +652,31 @@
   `net-policy-check` 的 wired 断言；net_policy 的新字段 / 单测未在本机 cargo 跑。
 - `node scripts/net-policy-check.mjs` **57/57** 通过；vitest 3368 通过 / 2 跳过（3370 条）；
   typecheck / build 绿；E2E 未跑。
+
+---
+
+## Loop v2 · 第 20 刀：429 / 5xx 退避重试（P1-3 最后一条，2026-12-21）
+
+> P1-3 的另一条尾巴：限流 / 上游 5xx 以前直接报错。这一刀在**还没开始读流**时对 429 / 5xx
+> 做指数退避重试（最多 2 次：等 500ms、1000ms）。
+
+- 单源：`net-policy.json` 加 `timeouts.aiRetryBaseMs: 500` 与 `limits.aiRetryMax: 2`
+  （+ notes）；`gen-net-policy.mjs` 产出 `AI_RETRY_BASE_MS` / `AI_RETRY_MAX`；`net-policy-check`
+  的 key 列表 / expectNumbers 与 4 条 wired 断言同步（65/65 通过）。
+- `net_policy.rs`：`Timeouts.ai_retry_base_ms`、`Limits.ai_retry_max` +
+  `ai_retry_base_ms()` / `ai_retry_max()`。
+- `protocol.rs` 纯函数：`should_retry_status(u16)` = `429 || 500..=599`；
+  `retry_delay_ms(base, attempt)` = `base * 2^attempt`（attempt 封顶 10）。加了 protocol 单测。
+- `openai_compat::run_chat`：send 放进 loop（每次重建 `req`）；成功 break；
+  `attempt < retry_max && should_retry_status(status)` ⇒ `token.run_until_cancelled(
+  tokio::time::sleep(retry_delay_ms(retry_base_ms, attempt)))`（取消 → 「已中止」）→
+  `attempt += 1` 重发；否则 `humanize_status(status)`。**只在读流前**：读流中出错 / 空闲超时
+  仍立即报错，不重发（避免重复输出 / 重复工具调用）。
+
+### 边界 / 验证
+
+- 只按 HTTP 状态码重试；传输层 `req.send()` 的 Err（连接失败 / 超时）仍不重试；不解析 `Retry-After`。
+- Rust 全量本机仍不能编译：protocol.rs 用 mini-crate 跑了（35 passed；2 个 URL 用例因 net 桩失败，
+  与改动无关），`openai_compat.rs` / `net_policy.rs` 只过 rustfmt + `net-policy-check` wired；
+  `net_policy` 的新字段 / 单测未在本机 cargo 跑。
+- `net-policy-check` 65/65；vitest 3368 / 2 跳过；typecheck / build 绿；E2E 未跑。

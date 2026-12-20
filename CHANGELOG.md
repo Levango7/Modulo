@@ -11,6 +11,17 @@
 
 ## 未发布
 
+### Loop 后续：429 / 5xx 指数退避重试（P1-3 最后一条，2026-12-21）
+
+- `net-policy.json` 加 `timeouts.aiRetryBaseMs: 500`、`limits.aiRetryMax: 2`；生成产物加
+  `AI_RETRY_BASE_MS` / `AI_RETRY_MAX`；net-policy-check 65/65（含 4 条新 wired）。
+- `net_policy.rs` 加 `ai_retry_base_ms()` / `ai_retry_max()`；`protocol.rs` 加
+  `should_retry_status`（429 / 5xx）与 `retry_delay_ms`（base * 2^attempt，cap 10）+ 单测。
+- `openai_compat::run_chat`：send 放进重试循环（重建 req）；没开始读流时，429 / 5xx 最多重试 2 次
+  （等 500ms、1000ms，sleep 可被取消 → 「已中止」）；读流中出错 / 空闲超时不重试。
+- 边界：不重试传输层 Err；不解析 Retry-After；Rust 全量未本机编译（protocol mini-crate 35 passed
+  / 2 个 net 桩失败）。vitest 3368 / 2 跳过；typecheck / build 绿；E2E 未跑。
+
 ### Loop 后续：流式空闲读超时（P1-3 尾巴，2026-12-21）
 
 - `net-policy.json` 加 `timeouts.aiStreamIdleMs: 120000`；生成产物加 `AI_STREAM_IDLE_TIMEOUT_MS`；

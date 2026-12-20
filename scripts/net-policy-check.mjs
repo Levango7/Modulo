@@ -51,10 +51,10 @@ function wired(name, file, needle) {
 // ── 1. 单源本身 ────────────────────────────────────────────────────────────
 const policy = JSON.parse(read('net-policy.json'))
 ok('单源有 version', typeof policy.version === 'number')
-for (const k of ['fetchMs', 'desktopFetchMs', 'aiSummarizeMs', 'aiProbeMs', 'aiConnectMs', 'aiStreamIdleMs', 'mcpCallMs']) {
+for (const k of ['fetchMs', 'desktopFetchMs', 'aiSummarizeMs', 'aiProbeMs', 'aiConnectMs', 'aiStreamIdleMs', 'aiRetryBaseMs', 'mcpCallMs']) {
   ok(`单源 timeouts.${k} 是正数`, Number.isInteger(policy.timeouts?.[k]) && policy.timeouts[k] > 0)
 }
-for (const k of ['urlLength', 'httpBodyBytes', 'feedBodyBytes', 'mcpMaxRounds']) {
+for (const k of ['urlLength', 'httpBodyBytes', 'feedBodyBytes', 'mcpMaxRounds', 'aiRetryMax']) {
   ok(`单源 limits.${k} 是正数`, Number.isInteger(policy.limits?.[k]) && policy.limits[k] > 0)
 }
 ok(
@@ -77,11 +77,13 @@ const expectNumbers = {
   AI_PROBE_TIMEOUT_MS: policy.timeouts.aiProbeMs,
   AI_CONNECT_TIMEOUT_MS: policy.timeouts.aiConnectMs,
   AI_STREAM_IDLE_TIMEOUT_MS: policy.timeouts.aiStreamIdleMs,
+  AI_RETRY_BASE_MS: policy.timeouts.aiRetryBaseMs,
   MAX_URL_LENGTH: policy.limits.urlLength,
   MAX_HTTP_BODY_BYTES: policy.limits.httpBodyBytes,
   MAX_FEED_BODY_BYTES: policy.limits.feedBodyBytes,
   MCP_CALL_TIMEOUT_MS: policy.timeouts.mcpCallMs,
   MCP_MAX_ROUNDS: policy.limits.mcpMaxRounds,
+  AI_RETRY_MAX: policy.limits.aiRetryMax,
 }
 for (const [name, value] of Object.entries(expectNumbers)) {
   const m = new RegExp(`export const ${name} = (\\d+)`).exec(generated)
@@ -135,6 +137,26 @@ wired(
   'openai_compat.rs 用 ai_stream_idle() 包住等下一块（空闲超时真接线）',
   'src-tauri/src/ai/openai_compat.rs',
   'tokio::time::timeout(stream_idle, token.run_until_cancelled(resp.chunk()))',
+)
+wired(
+  'net_policy.rs 的 ai_retry_max 真读单源 POLICY.limits.ai_retry_max',
+  'src-tauri/src/net_policy.rs',
+  'POLICY.limits.ai_retry_max',
+)
+wired(
+  'net_policy.rs 的 ai_retry_base_ms 真读单源 POLICY.timeouts.ai_retry_base_ms',
+  'src-tauri/src/net_policy.rs',
+  'POLICY.timeouts.ai_retry_base_ms',
+)
+wired(
+  'openai_compat.rs 的 run_chat 用 should_retry_status(status) 判 429/5xx',
+  'src-tauri/src/ai/openai_compat.rs',
+  'should_retry_status(status)',
+)
+wired(
+  'openai_compat.rs 的 run_chat 用 retry_delay_ms(retry_base_ms, attempt) 退避',
+  'src-tauri/src/ai/openai_compat.rs',
+  'retry_delay_ms(retry_base_ms, attempt)',
 )
 wired('net_policy.rs 内嵌单源 JSON', 'src-tauri/src/net_policy.rs', 'include_str!("../../net-policy.json")')
 ok('net_policy.rs 在 lib.rs 里登记了模块', read('src-tauri/src/lib.rs').includes('mod net_policy;'))

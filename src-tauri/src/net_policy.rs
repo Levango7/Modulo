@@ -60,6 +60,8 @@ pub struct Timeouts {
     pub ai_connect_ms: u64,
     /// 流式对话两次收到新块之间的最长空闲（超过即报错停止；整场对话仍不设总超时）
     pub ai_stream_idle_ms: u64,
+    /// AI 请求 429 / 5xx 退避基数（毫秒）
+    pub ai_retry_base_ms: u64,
     /// 单次 MCP stdio 工具调用往返的墙钟上限（F4c-2 第一笔接上真实消费点）。
     /// 由 `mcp_call_timeout()` 读，`ai::mcp::wire` 用 `tokio::time::timeout` 包一次往返。
     pub mcp_call_ms: u64,
@@ -83,6 +85,8 @@ pub struct Limits {
     /// 而网页取数是单条、一次一目的地。统一成同一个数会让"一次刷新 40 个订阅"
     /// 的峰值内存涨四倍。
     pub feed_body_bytes: usize,
+    /// AI 请求在还没开始读流前，对 429 / 5xx 的最多重试次数
+    pub ai_retry_max: u32,
 }
 
 /// 桌面壳取数超时。WinHTTP 的 `WinHttpSetOption` 要的是毫秒 `u32`。
@@ -125,6 +129,17 @@ pub fn ai_stream_idle() -> Duration {
     Duration::from_millis(POLICY.timeouts.ai_stream_idle_ms)
 }
 
+/// AI 请求 429 / 5xx 的最多重试次数（读流前）。`openai_compat::run_chat` 用
+/// `protocol::should_retry_status` + `protocol::retry_delay_ms(base, attempt)` 退避。
+pub fn ai_retry_max() -> u32 {
+    POLICY.limits.ai_retry_max
+}
+
+/// AI 请求退避基数（毫秒）。实际等待 = `base * 2^attempt`（上限指数项 2^10 封顶，见 protocol）。
+pub fn ai_retry_base_ms() -> u64 {
+    POLICY.timeouts.ai_retry_base_ms
+}
+
 /// 单次 MCP stdio 工具调用往返的墙钟上限。真读单源 `timeouts.mcpCallMs`（30s）：
 /// `ai::mcp::wire` 的 `Session::recv_matching` 用 `tokio::time::timeout` 包住一次往返，
 /// 不是没人消费的常量。
@@ -147,6 +162,8 @@ mod tests {
         assert_eq!(p.timeouts.ai_probe_ms, 3000);
         assert_eq!(p.timeouts.ai_connect_ms, 5000);
         assert_eq!(p.timeouts.ai_stream_idle_ms, 120_000);
+        assert_eq!(p.timeouts.ai_retry_base_ms, 500);
+        assert_eq!(p.limits.ai_retry_max, 2);
         assert_eq!(p.timeouts.mcp_call_ms, 30_000);
         assert_eq!(p.limits.url_length, 300);
         assert_eq!(p.limits.http_body_bytes, 1024 * 1024);
@@ -172,6 +189,8 @@ mod tests {
         assert_eq!(ai_probe_timeout(), Duration::from_secs(3));
         assert_eq!(ai_connect(), Duration::from_secs(5));
         assert_eq!(ai_stream_idle(), Duration::from_secs(120));
+        assert_eq!(ai_retry_base_ms(), 500);
+        assert_eq!(ai_retry_max(), 2);
         assert_eq!(desktop_fetch_ms(), 10_000);
         assert_eq!(mcp_call_timeout(), Duration::from_secs(30));
     }

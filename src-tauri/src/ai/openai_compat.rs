@@ -23,8 +23,8 @@ use super::keys;
 // E3：消息与附件两个类型搬进 protocol（纯函数的家）—— 命令签名与线上字段一字不变，
 // 这里只是把它们重新导出，`ai::openai_compat::Msg` 的老路径继续可用。
 use super::protocol::{
-    compose_messages, humanize_connect, humanize_status, validate_base_url, BASE_NOT_ALLOWED,
-    CONNECT_FAILED, HTTP_CLIENT_FAILED, READ_STREAM_FAILED,
+    compose_messages, humanize_connect, humanize_status, retry_delay_ms, should_retry_status,
+    validate_base_url, BASE_NOT_ALLOWED, CONNECT_FAILED, HTTP_CLIENT_FAILED, READ_STREAM_FAILED,
 };
 pub use super::protocol::{Attachment, Msg};
 use super::request::chat_body;
@@ -276,30 +276,49 @@ async fn run_chat(
         .map_err(|_| HTTP_CLIENT_FAILED.to_string())?;
     // 请求体在 request.rs 组装（`tools` 的线形状与"没有就不发"都由那边保证）
     let body = chat_body(model, &messages, true, tools, stream_usage, max_tokens);
-    let mut req = client
-        .post(format!("{}/chat/completions", base.trim_end_matches('/')))
-        .json(&body);
-    if let Some(k) = &key {
-        req = req.bearer_auth(k);
-    }
-    let resp = token
-        .run_until_cancelled(req.send())
-        .await
-        .ok_or_else(|| "已中止".to_string())?
-        .map_err(|e| {
-            if e.is_connect() {
-                humanize_connect(base)
-            } else if e.is_timeout() {
-                "模型服务连接超时，稍后再试".into()
-            } else {
-                // reqwest 的 Display 可能拼出完整 URL（含主机 / 查询串）—— 只给稳定人话
-                CONNECT_FAILED.into()
+    // 429 / 5xx 退避重试（P1-3 尾巴）：**只重试还没开始读流**的响应 —— 重试次数 / 基数单源；
+    // 读流开始后的失败不重试（免得重复输出 / 重复工具调用）。
+    let retry_max = crate::net_policy::ai_retry_max();
+    let retry_base_ms = crate::net_policy::ai_retry_base_ms();
+    let mut attempt: u32 = 0;
+    let mut resp = loop {
+        let mut req = client
+            .post(format!("{}/chat/completions", base.trim_end_matches('/')))
+            .json(&body);
+        if let Some(k) = &key {
+            req = req.bearer_auth(k);
+        }
+        let resp = token
+            .run_until_cancelled(req.send())
+            .await
+            .ok_or_else(|| "已中止".to_string())?
+            .map_err(|e| {
+                if e.is_connect() {
+                    humanize_connect(base)
+                } else if e.is_timeout() {
+                    "模型服务连接超时，稍后再试".into()
+                } else {
+                    // reqwest 的 Display 可能拼出完整 URL（含主机 / 查询串）—— 只给稳定人话
+                    CONNECT_FAILED.into()
+                }
+            })?;
+        if resp.status().is_success() {
+            break resp;
+        }
+        let status = resp.status().as_u16();
+        if attempt < retry_max && should_retry_status(status) {
+            let wait = retry_delay_ms(retry_base_ms, attempt);
+            let slept = token
+                .run_until_cancelled(tokio::time::sleep(Duration::from_millis(wait)))
+                .await;
+            if slept.is_none() {
+                return Err("已中止".to_string());
             }
-        })?;
-    if !resp.status().is_success() {
-        return Err(humanize_status(resp.status().as_u16()));
-    }
-    let mut resp = resp;
+            attempt += 1;
+            continue;
+        }
+        return Err(humanize_status(status));
+    };
     // **字节缓冲**：SSE 按 \n 切行后才做 UTF-8 解码——中文多字节字符可能被
     // 网络分块从中间劈开，直接对 chunk 做 lossy 会出替换符
     let mut buf: Vec<u8> = Vec::new();

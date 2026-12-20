@@ -684,3 +684,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-21**：Loop 后续（P1-3 尾巴）—— 流式空闲读超时：`net-policy.json` 加
   `aiStreamIdleMs: 120000` → `net_policy::ai_stream_idle()` → run_chat 每次 `resp.chunk()`
   用 `tokio::time::timeout` 包住（整场不设总超时）。429/5xx 退避重试仍未做。
+- **2026-12-21**：Loop 后续（P1-3 最后一条）—— 429 / 5xx 退避重试：单源加 `aiRetryBaseMs: 500`
+  / `aiRetryMax: 2`，`protocol::should_retry_status` / `retry_delay_ms`，run_chat 在读流前重试
+  最多 2 次；读流中 / 传输层 Err 不重试。协议单测走 mini-crate（35 passed）。
