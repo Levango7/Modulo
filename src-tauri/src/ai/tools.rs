@@ -19,6 +19,10 @@ use std::collections::BTreeMap;
 
 use super::events::AiEvent;
 
+/// 一次回复里不同工具调用槽位的上限（P2-8，2026-12-21）。模型（或坏上游）能塞任意多的
+/// `index` —— 不封顶的话 BTreeMap / 事件列表会被撑爆；超过就整批拒收（不执行半批）。
+pub(crate) const MAX_TOOL_CALL_SLOTS: usize = 32;
+
 /// 一帧 SSE 里的一段工具调用增量（由 `protocol::parse_sse_data_line` 解析出来）。
 ///
 /// 三个字段都是"这一片带了什么"，不是"到这里为止是什么"——累积在
@@ -49,6 +53,8 @@ pub(crate) struct ToolCallAccumulator {
     slots: BTreeMap<u32, Slot>,
     /// 这次请求允许的工具名。`None` = 没传 tools（provider 不支持）⇒ 不校验、也不拒收
     allowed: Option<Vec<String>>,
+    /// 出现过超过 [`MAX_TOOL_CALL_SLOTS`] 个不同槽位（超出的槽丢弃；`finish` 报协议错误）
+    overflow: bool,
 }
 
 impl ToolCallAccumulator {
@@ -56,11 +62,16 @@ impl ToolCallAccumulator {
         Self {
             slots: BTreeMap::new(),
             allowed,
+            overflow: false,
         }
     }
 
     /// 收下分片。**不解析、不判断**：这里看不到"完整"，只有 `finish` 才知道。
     pub(crate) fn push(&mut self, delta: ToolCallDelta) {
+        if !self.slots.contains_key(&delta.index) && self.slots.len() >= MAX_TOOL_CALL_SLOTS {
+            self.overflow = true;
+            return;
+        }
         let slot = self.slots.entry(delta.index).or_default();
         if let Some(id) = delta.id.filter(|s| !s.is_empty()) {
             if slot.id.is_empty() {
@@ -83,7 +94,16 @@ impl ToolCallAccumulator {
     /// `Err` = 有槽的参数没闭合（协议错误），调用方发 `Error` 而不是 `ToolEnd{ok:false}`。
     pub(crate) fn finish(self) -> Result<(Vec<AiEvent>, bool), String> {
         // 先拆开：`slots` 被消费，`allowed` 还要在循环里读
-        let Self { slots, allowed } = self;
+        let Self {
+            slots,
+            allowed,
+            overflow,
+        } = self;
+        if overflow {
+            return Err(format!(
+                "模型一次返回了太多工具调用（超过 {MAX_TOOL_CALL_SLOTS} 个），已拒收，没有执行任何工具"
+            ));
+        }
         let mut events = Vec::new();
         for (index, slot) in slots {
             if slot.name.is_empty() {
@@ -306,5 +326,26 @@ mod tests {
         acc.push(d(Some("c1"), None, Some("{}")));
         let err = acc.finish().expect_err("没名字不能瞎猜");
         assert!(err.contains("缺少工具名"), "实为：{err}");
+    }
+
+    #[test]
+    fn 一次回复的工具槽位有上限_超出整批拒收() {
+        let mut exact = ToolCallAccumulator::new(None);
+        for i in 0..MAX_TOOL_CALL_SLOTS {
+            exact.push(at(i as u32, None, Some("todo_add"), Some("{}")));
+        }
+        // 满槽后同 index 的分片不占新槽、不触发拒收
+        exact.push(at(0, None, None, Some("")));
+        let (events, used) = exact.finish().expect("正好到上限仍然收");
+        assert!(used);
+        assert_eq!(events.len(), MAX_TOOL_CALL_SLOTS);
+
+        let mut over = ToolCallAccumulator::new(None);
+        for i in 0..=MAX_TOOL_CALL_SLOTS {
+            over.push(at(i as u32, None, Some("todo_add"), Some("{}")));
+        }
+        let err = over.finish().expect_err("超上限必须报协议错误");
+        assert!(err.contains("太多工具调用"), "实为：{err}");
+        assert!(err.contains("没有执行"), "整批拒收而不是半批：{err}");
     }
 }

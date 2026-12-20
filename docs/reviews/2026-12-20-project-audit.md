@@ -687,3 +687,5 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-21**：Loop 后续（P1-3 最后一条）—— 429 / 5xx 退避重试：单源加 `aiRetryBaseMs: 500`
   / `aiRetryMax: 2`，`protocol::should_retry_status` / `retry_delay_ms`，run_chat 在读流前重试
   最多 2 次；读流中 / 传输层 Err 不重试。协议单测走 mini-crate（35 passed）。
+- **2026-12-21**：审计 P2-8 —— `ToolCallAccumulator` 槽位封顶 `MAX_TOOL_CALL_SLOTS = 32`：
+  超出 index 丢弃 + overflow，finish 整批拒收（协议 Error）；arguments 字节上限仍未做。

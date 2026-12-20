@@ -680,3 +680,20 @@
   与改动无关），`openai_compat.rs` / `net_policy.rs` 只过 rustfmt + `net-policy-check` wired；
   `net_policy` 的新字段 / 单测未在本机 cargo 跑。
 - `net-policy-check` 65/65；vitest 3368 / 2 跳过；typecheck / build 绿；E2E 未跑。
+
+---
+
+## 审计 P2-8：一次回复的工具调用槽位封顶（2026-12-21）
+
+> `ToolCallAccumulator` 按任意 `index` 建槽 —— 模型 / 坏上游塞几千个 index 能把 BTreeMap
+> 与事件列表撑爆。这一刀封 32 个不同槽位：超过就**整批拒收**（不执行半批）。
+
+- `tools.rs`：`MAX_TOOL_CALL_SLOTS: usize = 32`；`ToolCallAccumulator` 加 `overflow: bool`。
+  - `push`：`!slots.contains_key(&index) && slots.len() >= MAX` → `overflow = true` 并丢弃该片
+    （超限的 index 不再建槽；已有 index 的分片照常拼接）。
+  - `finish`：`overflow` ⇒ `Err("模型一次返回了太多工具调用（超过 32 个），已拒收，没有执行任何工具")`
+    —— 走既有协议错误路径（`run_chat` → `AiEvent::Error` → `Done{error}`），不是 `ToolEnd{ok:false}`。
+- 测试：`tools.rs` +1（正好 32 个通过；满槽后同 index 的分片不触发拒收；32+1 个 → Err 含
+  「太多工具调用」「没有执行」）。mini-crate 36 passed（2 个 URL 用例仍因 net 桩失败）。
+- 仍缺：arguments 分片的总字节数没设上限（这一刀只封槽位数量）；Rust 全量本地未编译。
+- vitest 3368 / 2 跳过（TS 未受影响的回归）；E2E 未跑。

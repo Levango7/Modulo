@@ -11,6 +11,14 @@
 
 ## 未发布
 
+### 审计 P2-8：一次回复的工具调用槽位封顶 32（2026-12-21）
+
+- `ToolCallAccumulator`（tools.rs）：不同 `index` 的槽位最多 32 个；超出的 index 丢弃并置
+  `overflow`，`finish` 返回协议错误「模型一次返回了太多工具调用（超过 32 个），已拒收，没有执行
+  任何工具」→ 走既有 Error 路径（不执行半批）；已有槽位的分片不受影响。
+- 测试：tools +1；mini-crate 36 passed（2 个 net 桩 URL 用例照旧失败）；vitest 3368 / 2 跳过。
+- 仍缺：arguments 分片总字节上限未设；Rust 全量本地未编译。
+
 ### Loop 后续：429 / 5xx 指数退避重试（P1-3 最后一条，2026-12-21）
 
 - `net-policy.json` 加 `timeouts.aiRetryBaseMs: 500`、`limits.aiRetryMax: 2`；生成产物加
