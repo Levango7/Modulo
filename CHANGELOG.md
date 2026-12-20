@@ -11,6 +11,18 @@
 
 ## 未发布
 
+### 修复：desktop-probe spawn 失败用例在非 Windows 上误报（2026-12-21）
+
+- `tests/scripts/desktop-probe-spawn-failure.test.ts` 的第三例（「路径存在但不可执行 ⇒
+  EFTYPE ⇒ SPAWN-FAIL」）只在 Windows 成立：Windows 的 libuv 对非可执行文件**同步抛
+  EFTYPE**；POSIX 的 `execvp` 遇到 ENOEXEC 会把无 shebang 的文本交给 `/bin/sh`，既不抛也
+  不发 `'error'`，探针于是进入 30 秒等待（WSL 上表现为超时后只剩 STALE-NOTE 输出）。
+- 该用例改为 `it.skipIf(process.platform !== 'win32')`（加注释说明原因）；探针本身只测
+  Windows 桌面版（默认路径 / WebView2 / PowerShell），不在 Linux 改期望值凑绿。
+- 结果：WSL 全量 **3337 通过 / 0 失败 / 2 跳过（3339 条 / 181 文件）** —— 之前挂着的那条
+  `desktop-probe-spawn-failure` 不再红；`--coverage` 不再需要 `--exclude` 它，门禁仍绿。
+  Windows 上这条用例照旧运行。
+
 ### Loop v2 第 6 刀：调度统一第 3 小步 —— 后台工具开启 + 审批按拒绝收尾（2026-12-21）
 
 - 后台宿主（cron / workflow 的 runAgent）**启用工具**：provider 原样，不再把 `supportsTools` 置 false；

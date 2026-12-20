@@ -20,6 +20,13 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const SCRIPT = join(REPO, 'scripts', 'desktop-probe.mjs')
 
 const TIMEOUT = 30_000
+/**
+ * 第三例只对 Windows 成立：Windows 的 libuv 对「存在但不是可执行文件」同步抛 `EFTYPE`；
+ * 而 POSIX 的 `execvp` 遇到 ENOEXEC 会把没有 shebang 的文本交给 `/bin/sh` 执行 —— 既不抛
+ * 也不发 `'error'`，探针会照常进入 30 秒等待。探针本身只测 Windows 桌面版（默认路径 /
+ * WebView2 / PowerShell），所以这条断言在非 Windows 上 skip，而不是改期望值凑绿。
+ */
+const IS_WINDOWS = process.platform === 'win32'
 
 // 每条都起一个 node 子进程：全量跑（`docs:check` 内部那一跑）会把默认 5s 顶穿——
 // 11-03 本机就红过一次 6.3s，所以显式给到与 spawnSync 同档的 30s（与 §12.53 那组同一条纪律）。
@@ -68,7 +75,7 @@ describe('探针起不来时：干净退出，不崩堆栈', () => {
     expectCleanGiveUp(r)
   }, TIMEOUT)
 
-  it('路径存在但不可执行（spawn 同步抛 EFTYPE）→ 同样收成 SPAWN-FAIL，退 2', () => {
+  it.skipIf(!IS_WINDOWS)('路径存在但不可执行（spawn 同步抛 EFTYPE）→ 同样收成 SPAWN-FAIL，退 2', () => {
     const r = runProbe({ ...FREE, MODULO_EXE: 'package.json' })
     expect(r.out).toContain('SPAWN-FAIL')
     expect(r.out).toContain('EFTYPE')

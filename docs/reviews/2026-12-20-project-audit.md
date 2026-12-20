@@ -646,3 +646,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-21**：Loop v2 第 6 刀 —— 后台宿主**启用工具**；`denyBackgroundApprovals` 把后台
   写工具的挂起审批按拒绝收尾（只读工具照常；文案仍是用户拒绝说法）。审批仍未推给 UI；
   未 E2E。见 [SCHEDULED-AGENT.md](../design/SCHEDULED-AGENT.md)。
+- **2026-12-21**：修掉长期挂着的 WSL 红用例 —— `desktop-probe-spawn-failure` 的 EFTYPE
+  用例只在 Windows 成立，改为 `skipIf(!win32)`（POSIX execvp 会把无 shebang 文本交给 sh）。
+  WSL 全量 3337 通过 / 0 失败 / 2 跳过；Windows 照旧跑这条。
