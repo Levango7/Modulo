@@ -51,6 +51,11 @@ import {
   pickCurrentTask,
   taskSummary,
   taskUsageTotal,
+  toolCallKey,
+  hasExecutedToolCall,
+  markToolCallExecuted,
+  TASK_RUN_EXECUTED_MAX,
+  TASK_RUN_EXECUTED_KEY_MAX,
   usageText,
   RUN_USAGE_MAX,
   type Task,
@@ -78,6 +83,88 @@ const T = (over: Partial<Task> = {}): Task => ({
   conversationId: null,
   runs: [{ conversationId: null, startedAt: 100, endedAt: null, status: 'running' }],
   ...over,
+})
+
+describe('Loop v2：工具调用幂等键（round:id）', () => {
+  it('toolCallKey：round:id；id trim / 截 80 码点；空 id 或坏 round → 空串', () => {
+    expect(toolCallKey(2, ' call_1 ')).toBe('2:call_1')
+    expect(toolCallKey(2, '')).toBe('')
+    expect(toolCallKey(2, '   ')).toBe('')
+    expect(toolCallKey(0, 'x')).toBe('')
+    expect(toolCallKey(Number.NaN, 'x')).toBe('')
+    expect(toolCallKey(2, 'a'.repeat(100))).toBe('2:' + 'a'.repeat(80))
+  })
+
+  it('markToolCallExecuted：记到最近一次 run（去重、只增、更新 updatedAt）；找不到 / 空 id → 原引用', () => {
+    const a = newTask('x', 't1', 1)
+    const b = newTask('y', 't2', 1)
+    const l1 = markToolCallExecuted([a, b], 't1', 1, 'call_1', 10)
+    expect(l1[1]).toBe(b)
+    expect(l1[0]!.runs[0]!.executedCalls).toEqual(['1:call_1'])
+    expect(l1[0]!.updatedAt).toBe(10)
+    expect(markToolCallExecuted(l1, 't1', 1, 'call_1', 11)).toBe(l1)
+    const l2 = markToolCallExecuted(l1, 't1', 2, 'call_1', 12)
+    expect(l2[0]!.runs[0]!.executedCalls).toEqual(['1:call_1', '2:call_1'])
+    expect(markToolCallExecuted(l2, 'nope', 1, 'x', 13)).toBe(l2)
+    expect(markToolCallExecuted(l2, 't1', 0, 'x', 13)).toBe(l2)
+    const noRuns: Task = { ...T(), runs: [] }
+    const n1 = [noRuns]
+    expect(markToolCallExecuted(n1, 't1', 1, 'x', 13)).toBe(n1)
+    const two = startRun(l1, 't1', 5)
+    const m2 = markToolCallExecuted(two, 't1', 1, 'call_2', 14)
+    expect(m2[0]!.runs[0]!.executedCalls).toEqual(['1:call_1'])
+    expect(m2[0]!.runs[1]!.executedCalls).toEqual(['1:call_2'])
+  })
+
+  it('环形上限：超过 TASK_RUN_EXECUTED_MAX 条只留最近', () => {
+    let list: readonly Task[] = [newTask('x', 't1', 1)]
+    for (let i = 0; i < TASK_RUN_EXECUTED_MAX + 2; i++) {
+      list = markToolCallExecuted(list, 't1', 1, `c${i}`, i)
+    }
+    const keys = list[0]!.runs[0]!.executedCalls!
+    expect(keys).toHaveLength(TASK_RUN_EXECUTED_MAX)
+    expect(keys[0]).toBe('1:c2')
+    expect(keys.at(-1)).toBe(`1:c${TASK_RUN_EXECUTED_MAX + 1}`)
+  })
+
+  it('hasExecutedToolCall：只有最近一次 run 命中才 true；空 key / 无任务 / 无 run → false', () => {
+    const l1 = markToolCallExecuted([newTask('x', 't1', 1)], 't1', 2, 'call_1', 3)
+    const t = l1[0]!
+    expect(hasExecutedToolCall(t, 2, 'call_1')).toBe(true)
+    expect(hasExecutedToolCall(t, 2, 'other')).toBe(false)
+    expect(hasExecutedToolCall(t, 3, 'call_1')).toBe(false)
+    expect(hasExecutedToolCall(t, 2, '')).toBe(false)
+    expect(hasExecutedToolCall(undefined, 2, 'call_1')).toBe(false)
+    const noRuns: Task = { ...T(), runs: [] }
+    expect(hasExecutedToolCall(noRuns, 2, 'call_1')).toBe(false)
+    const two = startRun(l1, 't1', 5)
+    expect(hasExecutedToolCall(two[0]!, 2, 'call_1')).toBe(false)
+  })
+
+  it('读档清洗：executedCalls 非字符串 / 空 / 超长丢弃、trim 去重、只留最近 120', () => {
+    const base = newTask('x', 't1', 1)
+    const doc = JSON.parse(serializeTasks([base]))
+    doc.tasks[0].runs[0].executedCalls = [
+      1,
+      '',
+      '   ',
+      'x'.repeat(TASK_RUN_EXECUTED_KEY_MAX + 1),
+      ' 1:call_1 ',
+      '1:call_1',
+      '1:other',
+    ]
+    const t = parseTasksDoc(JSON.stringify(doc))[0]!
+    expect(t.runs[0]!.executedCalls).toEqual(['1:call_1', '1:other'])
+    doc.tasks[0].runs[0].executedCalls = 'nope'
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.executedCalls).toBeUndefined()
+    doc.tasks[0].runs[0].executedCalls = Array.from(
+      { length: TASK_RUN_EXECUTED_MAX + 3 },
+      (_, i) => `1:c${i}`,
+    )
+    const kept = parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.executedCalls!
+    expect(kept).toHaveLength(TASK_RUN_EXECUTED_MAX)
+    expect(kept[0]).toBe('1:c3')
+  })
 })
 
 describe('Loop v2：run.rounds 落账（最后一次请求的轮次号）', () => {

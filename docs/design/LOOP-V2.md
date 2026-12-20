@@ -87,3 +87,48 @@
 
 **仍不做**：完整 checkpoint（待回灌工具结果 / 中间态恢复）、跨进程自动续跑、标准工具消息协议、
 幂等键、调度统一。`rounds` 只读展示，不影响任何判定。
+
+---
+
+## Loop v2 · 第 3 刀：工具调用幂等键（2026-12-21）
+
+> 上游 P1-6。防的是「同一次工具调用被跑两遍」：同一条流里重复的 `done{tool}` 事件 /
+> 事件重放 / 重复提交。**不做跨 run 的幂等** —— 「继续任务」是新 run，模型可能真想让再写一次。
+
+### 幂等键
+
+- `toolCallKey(round, id)` → `round:id`（id trim、最长 80 码点；round 非有限或 <1 / 空 id → 空串，
+  调用方据此不启用幂等判定）。
+- `TaskRun.executedCalls?: string[]`：本运行**成功执行**过的键，环形保留最近
+  `TASK_RUN_EXECUTED_MAX = 120` 条；读档清洗（非字符串 / 空 / 超
+  `TASK_RUN_EXECUTED_KEY_MAX = 160` 码点丢弃、trim 去重）。
+- 纯函数 `hasExecutedToolCall(task, round, callId)` / `markToolCallExecuted(tasks, id, round,
+  callId, at)`（只增 / 去重 / 找不到任务、无 run、空 key ⇒ 原引用）；`TasksApi.markToolCall`
+  落盘（变更才 commit）。失败不记账（失败允许重试）。
+
+### agentTurn 接线
+
+1. **同流只交棒一次**：`streamTurn` 内 `let toolHandedOff = false`；`done{tool}` 第一次交棒后置
+   true，同一流后续重复的 `done{tool}` 直接 `continue`。修的是真实竞态：两次 `runToolPhase`
+   在第一次 `await runStep` 之前都会读到同一批 running steps，原来会执行两遍。
+2. **已成功执行过的不再执行**：`runToolPhase` 开头从任务最近 run 的 `executedCalls` 建
+   `doneKeys`；每个 step 的 `toolCallKey(round, s.id)` 命中 → 不调 `runStep`、不写产物 / trace；
+   构造 `ToolResult{ ok: true, result: '（同一次调用已成功执行过，按幂等跳过，没有再次执行）' }`
+   回灌给模型，并把时间线这一步的 `toolEnd` 标成 ok（不让行悬着）。
+3. **成功后记账**：`runStep` 返回 `r.ok` 且当前有 taskId → `doneKeys.add(key)` +
+   `deps.tasks?.markToolCall?.(turnTaskId, round, s.id)`（可选调用；假 TasksApi 兼容）。
+
+### 边界 / 不做
+
+- 只认「最近一次 run」；跨 run 不拦（继续任务是用户明确再来一次）。
+- 同 id 不同 args 仍视为同一键（同轮 call id 由模型给，本应唯一）；跳过结果里写清原因。
+- 不改 `ToolTrace` schema；`executedCalls` 独立环；与 wrapUp 的兜底 `done{tool}` 不冲突。
+- 真正的「写入口去重」不止这一步：一次性工具（写卡）的副作用发生在执行器；幂等键只保证
+  同一次 run 里同一个 call 不被执行第二遍，不是跨进程去重事务。
+
+### 测试
+
+- `tasks.test.ts` +5（key / 记账 / 环形 / 查询 / 清洗）、`useTasks.test.ts` +1（落盘重开 / 不空写）、
+  `agentTurn.test.ts` +2（重复 `done{tool}` 只跑一次 `runStep`；预置 `executedCalls` 命中 →
+  不调 `runStep` 且回灌含「幂等」）；`agentForeground.test.ts` 假 TasksApi 补 `markToolCall`。
+- 单测 3318 → **3326 通过**（3328 条 / 180 文件；含环境相关 probe 1 失败 1 跳过）。

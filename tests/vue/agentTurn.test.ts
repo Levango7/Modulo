@@ -900,6 +900,51 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(h.run.busy.value).toBe(false)
   })
 
+  it('Loop v2 幂等：同一条流重复的 done{tool} 只交棒一次 —— 工具只执行一次', async () => {
+    const h = make({
+      supportsTools: true,
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'text', delta: '好了' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    await h.api.runTurn('看看版面', [], [])
+    await vi.waitFor(() => expect(h.turns.value.at(-1)?.status).toBe('done'))
+    expect(h.runStep).toHaveBeenCalledTimes(1)
+    expect(h.calls).toHaveLength(2)
+  })
+
+  it('Loop v2 幂等：本运行已成功执行过的 (round,id) 再次出现 → 不再 runStep，回灌「幂等跳过」', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      onBeginTask: (tasks, id) => tasks.markToolCall(id, 1, 'x1'),
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'text', delta: '跳过了' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    await h.api.runTurn('看看版面', [], [])
+    await vi.waitFor(() => expect(h.turns.value.at(-1)?.status).toBe('done'))
+    expect(h.runStep).not.toHaveBeenCalled()
+    expect(h.calls).toHaveLength(2)
+    expect(h.requests[1]!.messages.at(-1)!.content).toContain('幂等')
+    expect(h.tasks!.tasks.value[0]!.runs[0]!.executedCalls).toEqual(['1:x1'])
+  })
+
   it('F-20 provider 在间隙被换掉 ⇒ 不静默换模型补跑，清 busy 并失败', async () => {
     vi.useFakeTimers()
     try {

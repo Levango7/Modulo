@@ -465,3 +465,18 @@ describe('Loop v2：recordRound 落盘', () => {
     expect(storage.get(TASKS_DOC_KEY)).toBe(before)
   })
 })
+
+describe('Loop v2：markToolCall 幂等键落盘', () => {
+  it('记录并落盘；重开读得回；重复 / 找不到任务不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('整理')
+    a.markToolCall(t.id, 1, 'call_1')
+    expect(a.tasks.value[0]!.runs[0]!.executedCalls).toEqual(['1:call_1'])
+    expect(createTasks(storage, at(200)).tasks.value[0]!.runs[0]!.executedCalls).toEqual(['1:call_1'])
+    const before = storage.get(TASKS_DOC_KEY)
+    a.markToolCall(t.id, 1, 'call_1')
+    a.markToolCall('missing', 1, 'call_2')
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})

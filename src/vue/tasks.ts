@@ -61,6 +61,10 @@ export const TASK_CORRECTION_TEXT_MAX = 120
 export const RUN_USAGE_MAX = 1_000_000_000_000
 /** Loop v2：run.rounds（最后一次请求的轮次号，1 起）的钳制上限（只防坏档） */
 export const TASK_RUN_ROUNDS_MAX = 1_000_000
+/** Loop v2：单次运行保留多少条「已成功执行的 tool call」幂等键（环形保留最近的） */
+export const TASK_RUN_EXECUTED_MAX = 120
+/** 幂等键长度上限（`round:id`；id 由模型给，防坏档 / 超长） */
+export const TASK_RUN_EXECUTED_KEY_MAX = 160
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'cancelled'
 /** 终态（结算只认这三个） */
@@ -278,6 +282,11 @@ export interface TaskRun {
   usage?: RunUsage
   /** Loop v2：本次运行最后一次请求的 round 号（1 起；含收尾总结轮）——旧档没有 = 未知 */
   rounds?: number
+  /**
+   * Loop v2：本运行已**成功执行**过的 tool call 幂等键（`round:id`；环形保留最近
+   * `TASK_RUN_EXECUTED_MAX` 条）。重复的 done/事件重放命中它就不再执行第二次。
+   */
+  executedCalls?: string[]
 }
 
 /**
@@ -574,6 +583,14 @@ function cleanRun(v: unknown): TaskRun | null {
   const plan = sanitizePlan(v.plan)
   const usage = cleanRunUsage(v.usage)
   const rawRounds = num(v.rounds)
+  const executedCalls: string[] = []
+  for (const x of Array.isArray(v.executedCalls) ? v.executedCalls.slice(-TOOL_TRACE_SCAN_MAX) : []) {
+    if (typeof x !== 'string') continue
+    const key = x.trim()
+    if (!key || key.length > TASK_RUN_EXECUTED_KEY_MAX) continue
+    if (executedCalls.includes(key)) continue
+    executedCalls.push(key)
+  }
   const okTools: string[] = []
   for (const x of Array.isArray(v.okTools) ? v.okTools.slice(-TOOL_TRACE_SCAN_MAX) : []) {
     if (typeof x !== 'string') continue
@@ -593,6 +610,7 @@ function cleanRun(v: unknown): TaskRun | null {
     ...(rawRounds !== null && rawRounds >= 1
       ? { rounds: Math.min(TASK_RUN_ROUNDS_MAX, Math.floor(rawRounds)) }
       : {}),
+    ...(executedCalls.length ? { executedCalls: executedCalls.slice(-TASK_RUN_EXECUTED_MAX) } : {}),
   }
 }
 
@@ -1241,6 +1259,50 @@ export function recordRunRound(
   const run = task.runs[runIdx]
   if (!run || round <= (run.rounds ?? 0)) return tasks
   const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, rounds: round } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
+}
+
+/**
+ * Loop v2 工具幂等键：`round:id`。id 是模型给的 call id（trim、最长 80 码点）；
+ * 空 id 或空 round 无效 ⇒ 返回空串（调用方据此跳过幂等判定）。
+ */
+export function toolCallKey(round: number, id: string): string {
+  if (!Number.isFinite(round) || round < 1) return ''
+  const one = Array.from(id.trim()).slice(0, 80).join('')
+  return one ? `${Math.floor(round)}:${one}` : ''
+}
+
+/** 最近一次 run 里，这个 (round, call id) 是否已经成功执行过（重复事件 / 重放的幂等判据） */
+export function hasExecutedToolCall(task: Task | undefined, round: number, callId: string): boolean {
+  const key = toolCallKey(round, callId)
+  if (!key) return false
+  const run = task?.runs[task.runs.length - 1]
+  return !!run?.executedCalls?.includes(key)
+}
+
+/**
+ * 记一条「已成功执行」的幂等键到最近一次 run（只增、去重、环形保留最近
+ * `TASK_RUN_EXECUTED_MAX` 条）。空 key / 找不到任务 / 没有 run / 已有 ⇒ 原引用（不写盘）。
+ */
+export function markToolCallExecuted(
+  tasks: readonly Task[],
+  id: string,
+  round: number,
+  callId: string,
+  at: number,
+): readonly Task[] {
+  const key = toolCallKey(round, callId)
+  if (!key) return tasks
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = task.runs.length - 1
+  const run = task.runs[runIdx]
+  if (!run) return tasks
+  const prev = run.executedCalls ?? []
+  if (prev.includes(key)) return tasks
+  const executedCalls = [...prev, key].slice(-TASK_RUN_EXECUTED_MAX)
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, executedCalls } : r))
   return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
 }
 

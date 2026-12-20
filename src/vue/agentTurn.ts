@@ -52,6 +52,7 @@ import { toolElapsedMs, type ToolAsk } from './toolExec'
 import { historyCharsOf } from './historyPolicy'
 import type { TraceDecision } from './toolTrace'
 import { estimateTokens, fitMessagesToWindow } from './tokenBudget'
+import { toolCallKey } from './tasks'
 
 /** 一轮对话。比 `ChatTurn` 多的是纯内存派生量（不落盘、不进历史）。 */
 export type Turn = ChatTurn & {
@@ -247,6 +248,9 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     const idx = turns.value.length - 1
     deps.scrollDown()
 
+    /** Loop v2：同一条流里 `done{tool}` 只交棒一次（重复的 done 事件不能把同一轮工具跑第二遍） */
+    let toolHandedOff = false
+
     /**
      * 流的分发口：气泡状态交给 `applyEvent`、时间线状态交给 `applyToolEvent`。
      * 收尾只认 `done`（`error` 只是通道破了，后面一定跟 `done{error}`）。
@@ -276,6 +280,8 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
             finishToolPhase(idx, 'failed', turnTaskId)
             continue
           }
+          if (toolHandedOff) continue
+          toolHandedOff = true
           // 流结束了、活没干完：交棒给工具阶段；不结 running 行、不清 busy
           deps.attachActions(idx)
           streamConv.value = null
@@ -483,12 +489,38 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     const steps = (turns.value[idx]?.tools?.steps ?? []).filter((s) => s.step === 'running')
     const results: ToolResult[] = []
     const executed = new Set<string>()
+    // Loop v2：本运行已成功执行过的 (round, call id) 幂等账 —— 重复事件 / 重放不再执行第二次。
+    const taskNow = turnTaskId ? deps.tasks?.tasks.value.find((t) => t.id === turnTaskId) : undefined
+    const doneKeys = new Set(taskNow?.runs[taskNow.runs.length - 1]?.executedCalls ?? [])
     // F-18：产物来源的运行坐标要在 await 之前固化（回来时 turns 可能已被整份换掉）
     const runStartedAt = turns.value[idx]?.runStartedAt
     for (const s of steps) {
       if (!run.isCurrent(token) || run.aborted) break
       if (executed.has(s.id)) continue
       executed.add(s.id)
+      const callKey = toolCallKey(round, s.id)
+      if (callKey && doneKeys.has(callKey)) {
+        // 幂等命中：之前已成功执行过 —— 不再调 runStep（没有第二次副作用），
+        // 但给模型与时间线一个明确结果，不让这一步悬着。
+        const skipped: ToolResult = {
+          id: s.id,
+          name: s.name,
+          ok: true,
+          result: '（同一次调用已成功执行过，按幂等跳过，没有再次执行）',
+          error: null,
+          truncated: false,
+        }
+        results.push(skipped)
+        turns.value[idx] = {
+          ...turns.value[idx],
+          tools: applyToolEvent(
+            turns.value[idx].tools,
+            { t: 'toolEnd', id: s.id, ok: true, result: skipped.result, error: null },
+            deps.toolSource,
+          ),
+        }
+        continue
+      }
       /**
        * C2 / C2.2 审批闸门：写与外部逐次确认。判定与执行都在 `toolExec`；这里只负责
        * 「怎么问」：落 pending、等用户按钮、批准后回 running。拒绝不终止这一批。
@@ -588,6 +620,10 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
           },
           deps.toolSource,
         ),
+      }
+      if (r.ok && callKey && turnTaskId) {
+        doneKeys.add(callKey)
+        deps.tasks?.markToolCall?.(turnTaskId, round, s.id)
       }
       if (run.aborted) break
     }

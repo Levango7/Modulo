@@ -11,6 +11,24 @@
 
 ## 未发布
 
+### Loop v2 第 3 刀：工具调用幂等键（2026-12-21）
+
+- 新幂等键 `toolCallKey(round, id)` = `round:id`（id trim 最长 80 码点；空 / 坏 round ⇒ 空串）。
+- `TaskRun.executedCalls?: string[]`：本运行**成功执行**过的键，环形保留最近 120 条
+  （`TASK_RUN_EXECUTED_MAX`）；读档清洗：非字符串 / 空 / 超 160 码点丢弃、trim 去重。
+- 纯函数 `hasExecutedToolCall` / `markToolCallExecuted`（只增 / 去重 / 找不到任务、无 run、
+  空 key ⇒ 原引用）；`TasksApi.markToolCall` 落盘（变更才 commit）；失败不记账，允许重试。
+- `agentTurn`：
+  ① `streamTurn` 的 `toolHandedOff` —— 同一条流重复的 `done{tool}` 只交棒一次（修掉两次
+     `runToolPhase` 在第一个 await 前都读到同一批 running steps → 工具跑两遍的竞态）；
+  ② `runToolPhase` 开头从最近 run 的 `executedCalls` 建 `doneKeys`，命中 → 不调 `runStep`、
+     不写产物 / trace，回灌 `ToolResult{ok:true, result:'…按幂等跳过…'}` 并给时间线补 `toolEnd` ok；
+  ③ `r.ok` 且有 taskId → 记 `doneKeys` + `deps.tasks?.markToolCall?.(…)`。
+- 测试：tasks +5、useTasks +1、agentTurn +2（重复 done 只跑一次；预置幂等键命中 → runStep 不调用）；
+  agentForeground 假 TasksApi 补 `markToolCall`。单测 3318 → **3326 通过**（3328 条 / 180 文件）。
+- 不做：跨 run 幂等（继续任务是新 run）；不改 ToolTrace schema；不是跨进程去重事务。
+  设计：`docs/design/LOOP-V2.md` 第 3 刀。
+
 ### Loop v2 第 2 刀：run.rounds 落账（2026-12-20）
 
 - `TaskRun.rounds?: number`：本次运行最后一次请求的 `round` 号（1 起；含收尾总结轮 MAX+1）。

@@ -630,3 +630,8 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-20**：Loop v2 第 2 刀（小）—— `TaskRun.rounds` 把「最后请求的轮次号」落账
   （读档清洗 / 只增不减 / 任务页显示「最后请求：第 N 轮」）；是运行状态持久化的地基，
   仍不是完整 checkpoint。见 [LOOP-V2.md](../design/LOOP-V2.md) 第 2 刀。
+- **2026-12-21**：Loop v2 第 3 刀 —— 工具调用幂等键（`round:id`）：
+  `TaskRun.executedCalls`（环形 120 条）、`hasExecutedToolCall` / `markToolCallExecuted`；
+  `agentTurn` 同流 `done{tool}` 只交棒一次，命中已成功幂等键不再 `runStep`、回灌「幂等跳过」。
+  见 [LOOP-V2.md](../design/LOOP-V2.md) 第 3 刀。仍待：标准工具消息协议、完整 checkpoint、
+  调度统一、跨 run 幂等。

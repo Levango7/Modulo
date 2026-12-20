@@ -134,6 +134,7 @@ function makeTasks(): TasksHarness {
     recordTool: vi.fn(),
     recordToolForTask: vi.fn(),
     recordRound: vi.fn(),
+    markToolCall: vi.fn(),
     setPlan: vi.fn(),
     adoptPlan: vi.fn(),
     updatePlan: vi.fn(),
