@@ -129,6 +129,14 @@ interface Seed {
   docs?: { id: string; name: string; text: string }[]
   /** F-32：给预置 provider 加单会话 token 上限（测试用；缺省不写，旧形状不变） */
   tokenBudget?: number
+  /** F-34：顶层全局 / 月度 / 单任务 token 预算（写进 AI 文档顶层；缺省不写） */
+  budget?: {
+    globalTokenBudget?: number
+    monthlyTokenBudget?: number
+    taskTokenBudget?: number
+  }
+  /** F-34：给预置 provider 加单价配置（缺省不写） */
+  price?: { currency?: 'CNY' | 'USD'; inputPricePerM?: number; outputPricePerM?: number }
   /** 预置技能（PR-F3）：写进 `modulo.__stubdoc.modulo.skills.v1`（v1.7 找东西用例） */
   skills?: { id: string; name: string; text: string }[]
   /**
@@ -209,7 +217,9 @@ async function open(seed: Seed = {}, errs?: string[]): Promise<Page> {
               ...p,
               ...(seed.aiTools === true ? { supportsTools: true } : {}),
               ...(seed.tokenBudget !== undefined ? { tokenBudget: seed.tokenBudget } : {}),
+              ...(seed.price !== undefined ? seed.price : {}),
             })),
+            ...(seed.budget ?? {}),
           },
         ),
     seed.history ? JSON.stringify(seed.history) : null,
@@ -1224,6 +1234,92 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     )
     const chats = (await calls(page)).filter((c) => c.cmd === 'ai_chat')
     expect(chats).toHaveLength(1)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('F-34 全局预算：历史 usage 聚合超限 → 控件行显示已用/上限，禁用发送并拒绝再发', async () => {
+    const errs: string[] = []
+    const nowSec = Math.floor(Date.now() / 1000)
+    const page = await open(
+      {
+        budget: { globalTokenBudget: 100 },
+        history: [
+          {
+            id: 'c-old',
+            title: '旧对话',
+            updatedAt: nowSec,
+            messages: [
+              { role: 'user', content: '旧问', ts: nowSec - 10 },
+              {
+                role: 'assistant',
+                content: '旧答',
+                ts: nowSec - 5,
+                usage: { promptTokens: 80, completionTokens: 40, totalTokens: 120 },
+              },
+            ],
+          },
+        ],
+      },
+      errs,
+    )
+    await expand(page)
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-global-tokens]')?.textContent ?? '').includes('已达上限'),
+      { timeout: 15000 },
+    )
+    expect(await text(page, '[data-chat-global-tokens]')).toContain('全局 120 / 100 token')
+    expect(
+      await page.$eval('[data-chat-send]', (el) => (el as HTMLButtonElement).disabled),
+      '全局超限后发送按钮禁用',
+    ).toBe(true)
+    await page.type('[data-chat-input]', '还想再问')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-notice]')?.textContent ?? '').includes('全局 token 已用'),
+      { timeout: 10000 },
+    )
+    expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(0)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('F-34 用量与费用：done.usage 累计进任务账本、任务页显示用量，按配置单价显示估算费用', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        reply: '好。',
+        price: { currency: 'CNY', inputPricePerM: 2, outputPricePerM: 8 },
+      },
+      errs,
+    )
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_USAGE__?: unknown }).__STUB_AI_USAGE__ = {
+        promptTokens: 80,
+        completionTokens: 40,
+        totalTokens: 120,
+      }
+    })
+    await expand(page)
+    await ask(page, '记一下费用')
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-tokens]')?.textContent ?? '').includes('已用 120 token'),
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-cost]')?.textContent ?? '').includes('估算 ¥0.0005'),
+      { timeout: 10000 },
+    )
+    expect(await text(page, '[data-chat-cost]')).toContain('1 轮，按配置单价')
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { usage?: { totalTokens?: number } }[] }
+        return doc.tasks?.[0]?.usage?.totalTokens === 120
+      },
+      { timeout: 15000 },
+    )
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-usage]', { timeout: 15000 })
+    expect(await text(page, '[data-task-usage]')).toContain('120')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 

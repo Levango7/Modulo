@@ -68,6 +68,51 @@ pub struct HistoryDetail {
     pub messages: Vec<HistoryMsg>,
 }
 
+/// F-34：全局 / 月度 token 用量统计（来自历史里已落盘的 assistant usage）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageStats {
+    pub total_tokens: u64,
+    /// ts >= since（本月起点）的已确认 token 之和
+    pub since_tokens: u64,
+    pub known_messages: usize,
+    /// 没有可用 usage 的 assistant 消息数（旧档 / 关掉统计 / 空回复）
+    pub unknown_messages: usize,
+}
+
+fn usage_total_tokens(u: &Usage) -> Option<u64> {
+    u.total_tokens.or_else(|| {
+        u.prompt_tokens
+            .zip(u.completion_tokens)
+            .map(|(p, c)| p.saturating_add(c))
+    })
+}
+
+fn usage_stats_of(messages: &[HistoryMsg], since: u64) -> UsageStats {
+    let mut out = UsageStats {
+        total_tokens: 0,
+        since_tokens: 0,
+        known_messages: 0,
+        unknown_messages: 0,
+    };
+    for m in messages {
+        if m.role != "assistant" {
+            continue;
+        }
+        match m.usage.as_ref().and_then(usage_total_tokens) {
+            Some(n) => {
+                out.total_tokens = out.total_tokens.saturating_add(n);
+                out.known_messages += 1;
+                if m.ts >= since {
+                    out.since_tokens = out.since_tokens.saturating_add(n);
+                }
+            }
+            None => out.unknown_messages += 1,
+        }
+    }
+    out
+}
+
 /// 读改写全局锁：并发两个会话收尾不能互相覆盖
 static HISTORY_LOCK: Mutex<()> = Mutex::new(());
 
@@ -241,6 +286,26 @@ pub fn ai_history_delete(app: AppHandle, id: &str) -> Result<(), String> {
     let mut doc = read_history(&app)?;
     doc.conversations.retain(|c| c.id != id);
     write_history(&app, &doc)
+}
+
+/// F-34：读全部历史聚合 token 用量（`since` 由前端按本机时区本月起点传 Unix 秒）。
+#[tauri::command]
+pub fn ai_usage_stats(app: AppHandle, since: u64) -> Result<UsageStats, String> {
+    let doc = read_history(&app)?;
+    let mut out = UsageStats {
+        total_tokens: 0,
+        since_tokens: 0,
+        known_messages: 0,
+        unknown_messages: 0,
+    };
+    for c in &doc.conversations {
+        let s = usage_stats_of(&c.messages, since);
+        out.total_tokens = out.total_tokens.saturating_add(s.total_tokens);
+        out.since_tokens = out.since_tokens.saturating_add(s.since_tokens);
+        out.known_messages += s.known_messages;
+        out.unknown_messages += s.unknown_messages;
+    }
+    Ok(out)
 }
 
 /// 一键清除全部对话（Spec §6，D-11 落地）。幂等：没有历史也是成功。
@@ -498,5 +563,31 @@ mod tests {
         assert!(!serde_json::to_string(&old).unwrap().contains("usage"));
         let back: Vec<HistoryMsg> = serde_json::from_str(&json).expect("反序列化");
         assert_eq!(back[3].usage, Some(u));
+    }
+
+    /// F-34：全局 / 月度统计按 since 分账；缺 usage 记 unknown；user / system 不计。
+    #[test]
+    fn usage_stats按since分账并统计unknown() {
+        let mut a1 = msg("assistant", "a1");
+        a1.ts = 100;
+        a1.usage = Some(Usage {
+            prompt_tokens: Some(12),
+            completion_tokens: Some(5),
+            total_tokens: Some(17),
+        });
+        let mut a2 = msg("assistant", "a2");
+        a2.ts = 50;
+        a2.usage = Some(Usage {
+            prompt_tokens: Some(10),
+            completion_tokens: Some(4),
+            total_tokens: None,
+        });
+        let mut a3 = msg("assistant", "old");
+        a3.ts = 60;
+        let s = usage_stats_of(&[msg("user", "q"), a1, a2, a3], 80);
+        assert_eq!(s.total_tokens, 31, "17 + (10+4) 精确相加");
+        assert_eq!(s.since_tokens, 17, "只有 ts=100 落在本月");
+        assert_eq!(s.known_messages, 2);
+        assert_eq!(s.unknown_messages, 1);
     }
 }

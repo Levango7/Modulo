@@ -9,9 +9,11 @@ import {
   makeProviderId,
   mergeProbe,
   parseAiAutoCorrect,
+  parseAiBudget,
   parseAiDoc,
   PROVIDER_KINDS,
   providerHost,
+  providerPrice,
   removeProvider,
   serializeAiDoc,
   updateProvider,
@@ -395,5 +397,100 @@ describe('F-33 usageStream 兼容开关', () => {
     expect(addProvider([], 'p-x', { ...base, usageStream: false })[0]!.usageStream).toBe(false)
     expect(updateProvider([P()], 'p-1', { ...base, usageStream: false })[0]!.usageStream).toBe(false)
     expect(addProvider([], 'p-x', { ...base, usageStream: true })[0]).not.toHaveProperty('usageStream')
+  })
+})
+
+describe('F-34 顶层全局/月度/任务预算与 provider 单价', () => {
+  const base = {
+    kind: 'openai-compatible' as const,
+    baseUrl: 'https://api.example.com/v1',
+    model: 'm',
+    supportsTools: false,
+  }
+
+  it('parseAiBudget：合法整数读回；坏文档/坏值/越界/小数丢弃；缺键不猜', () => {
+    expect(parseAiBudget(null)).toEqual({})
+    expect(parseAiBudget('not json')).toEqual({})
+    expect(parseAiBudget('[]')).toEqual({})
+    expect(
+      parseAiBudget(
+        JSON.stringify({
+          globalTokenBudget: 100,
+          monthlyTokenBudget: 10_000_000,
+          taskTokenBudget: 5000,
+        }),
+      ),
+    ).toEqual({ globalTokenBudget: 100, monthlyTokenBudget: 10_000_000, taskTokenBudget: 5000 })
+    expect(
+      parseAiBudget(
+        JSON.stringify({
+          globalTokenBudget: 99,
+          monthlyTokenBudget: 10_000_001,
+          taskTokenBudget: 1000.5,
+        }),
+      ),
+    ).toEqual({})
+    expect(parseAiBudget(JSON.stringify({ globalTokenBudget: '5000', taskTokenBudget: null }))).toEqual({})
+  })
+
+  it('serializeAiDoc：合法预算写顶层；缺省/坏值不写（老文档形状不变）', () => {
+    const raw = JSON.parse(
+      serializeAiDoc([P()], false, {
+        globalTokenBudget: 5000,
+        monthlyTokenBudget: 3000,
+        taskTokenBudget: 2000,
+      }),
+    ) as Record<string, unknown>
+    expect(raw.globalTokenBudget).toBe(5000)
+    expect(raw.monthlyTokenBudget).toBe(3000)
+    expect(raw.taskTokenBudget).toBe(2000)
+    const partial = JSON.parse(
+      serializeAiDoc([P()], false, { globalTokenBudget: 5000, monthlyTokenBudget: 0 }),
+    ) as Record<string, unknown>
+    expect(partial).not.toHaveProperty('monthlyTokenBudget')
+    const bare = JSON.parse(serializeAiDoc([P()], false, { globalTokenBudget: 10 })) as Record<string, unknown>
+    expect(bare).not.toHaveProperty('globalTokenBudget')
+  })
+
+  it('provider 单价：校验成对与范围；解析/序列化/增改往返；坏值整组丢弃', () => {
+    expect(checkDraft({ ...base, inputPricePerM: 2, outputPricePerM: 8 })).toBeNull()
+    expect(checkDraft({ ...base, currency: 'USD', inputPricePerM: 0, outputPricePerM: 1_000_000 })).toBeNull()
+    expect(checkDraft({ ...base, inputPricePerM: 2 })).toContain('同时填写')
+    expect(checkDraft({ ...base, outputPricePerM: 8 })).toContain('同时填写')
+    expect(checkDraft({ ...base, inputPricePerM: -1, outputPricePerM: 8 })).toContain('单价')
+    expect(checkDraft({ ...base, inputPricePerM: 1_000_001, outputPricePerM: 8 })).toContain('单价')
+    expect(checkDraft({ ...base, inputPricePerM: Number.NaN, outputPricePerM: 8 })).toContain('单价')
+
+    const parsed = parseAiDoc(
+      JSON.stringify({
+        providers: [
+          { id: 'a', currency: 'USD', inputPricePerM: 1.5, outputPricePerM: 6 },
+          { id: 'b', inputPricePerM: 2 },
+          { id: 'c', currency: 'EUR', inputPricePerM: 2, outputPricePerM: 8 },
+          { id: 'd', inputPricePerM: -1, outputPricePerM: 8 },
+          { id: 'e', currency: 'CNY', inputPricePerM: 0, outputPricePerM: 1_000_000 },
+        ],
+      }),
+    )
+    expect(providerPrice(parsed[0])).toEqual({ currency: 'USD', inputPerM: 1.5, outputPerM: 6 })
+    expect(providerPrice(parsed[1])).toBeNull()
+    expect(providerPrice(parsed[2])).toEqual({ currency: 'CNY', inputPerM: 2, outputPerM: 8 })
+    expect(providerPrice(parsed[3])).toBeNull()
+    expect(providerPrice(parsed[4])).toEqual({ currency: 'CNY', inputPerM: 0, outputPerM: 1_000_000 })
+    expect(providerPrice(undefined)).toBeNull()
+
+    const raw = JSON.parse(
+      serializeAiDoc([P({ currency: 'USD', inputPricePerM: 1.5, outputPricePerM: 6 })]),
+    ) as { providers: Record<string, unknown>[] }
+    expect(raw.providers[0]).toMatchObject({ currency: 'USD', inputPricePerM: 1.5, outputPricePerM: 6 })
+    expect(parseAiDoc(serializeAiDoc([P({ currency: 'USD', inputPricePerM: 1.5, outputPricePerM: 6 })]))[0])
+      .toMatchObject({ currency: 'USD', inputPricePerM: 1.5, outputPricePerM: 6 })
+    expect(
+      addProvider([], 'p-x', { ...base, currency: 'USD', inputPricePerM: 1, outputPricePerM: 2 })[0],
+    ).toMatchObject({ currency: 'USD', inputPricePerM: 1, outputPricePerM: 2 })
+    expect(
+      updateProvider([P()], 'p-1', { ...base, inputPricePerM: 3, outputPricePerM: 9 })[0],
+    ).toMatchObject({ inputPricePerM: 3, outputPricePerM: 9 })
+    expect(addProvider([], 'p-x', { ...base, inputPricePerM: 3 })[0]).not.toHaveProperty('inputPricePerM')
   })
 })

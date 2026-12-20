@@ -14,9 +14,9 @@
  *   `detachDock` 只暂停「开始下一条」，不 bump / 不结算 / 不清 turns；显式切会话、
  *   新对话、停止与 App 退出仍按旧语义收口。
  */
-import { computed, nextTick, ref, watch, type Ref } from 'vue'
+import { computed, nextTick, ref, watch, type ComputedRef, type Ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import type { AiProvider } from './aiSettings'
+import type { AiBudgetConfig, AiProvider } from './aiSettings'
 import type { CardChoice, MountedFile, ToolResult, ToolStep } from './aiChat'
 import { turnsFromHistory } from './aiChat'
 import type { MemoryEntry } from './aiMemory'
@@ -36,7 +36,15 @@ import { queueGate, TASK_QUEUE_MAX } from './taskQueue'
 import { isDesktop } from './useShell'
 import type { ToolAsk } from './toolExec'
 import { toolSourceOf } from './toolRegistry'
-import { budgetBlockedReason, budgetState } from './tokenBudget'
+import {
+  budgetBlockedReason,
+  budgetState,
+  globalBudgetBlockedReason,
+  globalBudgetState,
+  monthStartSec,
+  normalizeUsageStats,
+  type GlobalUsageStats,
+} from './tokenBudget'
 
 export interface AgentForegroundDeps {
   sessions: AiSessionsApi
@@ -46,6 +54,10 @@ export interface AgentForegroundDeps {
   providers: () => AiProvider[]
   /** F-20：核验未通过自动补一轮的开关（读盘，实时） */
   autoCorrect: () => boolean
+  /** F-34：顶层预算配置（全局 / 本月 / 单任务；读盘函数，随 settingsVersion 重算） */
+  budgetConfig?: () => AiBudgetConfig
+  /** F-34：读历史聚合用量（App 注入；缺省不查全局/月度预算） */
+  usageStats?: (since: number) => Promise<GlobalUsageStats | null>
   memoryEntries: Ref<MemoryEntry[]>
   excerptOf: (c: CardChoice) => string
   actionExec: ActionExecApi
@@ -70,6 +82,12 @@ export interface AgentForegroundApi {
   providers: Ref<AiProvider[]>
   providerId: Ref<string>
   thinking: Ref<string>
+  /** F-34：顶层预算配置（响应式；设置页保存后自动更新） */
+  budgetConfig: ComputedRef<AiBudgetConfig>
+  /** F-34：历史聚合用量（null = 未加载/不可用，预算文案如实说「未加载」） */
+  usageStats: Ref<GlobalUsageStats | null>
+  /** F-34：刷新历史聚合用量（挂载 / 发送前 / 每轮带 usage 的 done 后） */
+  refreshUsageStats(): Promise<void>
   /** UI 的摘录入口与 chips/usage 同源 */
   excerptOf: (c: CardChoice) => string
   /** B2a：复刻旧 ChatDock 的卸载语义；B2b 会换成真正的跨页存活 */
@@ -114,6 +132,17 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
   const run = createAgentRunControl()
   const agentStream = deps.stream ?? createAgentStream()
   const providers = computed(() => deps.providers())
+  const budgetConfig = computed<AiBudgetConfig>(() => deps.budgetConfig?.() ?? {})
+  const usageStats = ref<GlobalUsageStats | null>(null)
+  async function refreshUsageStats(): Promise<void> {
+    if (!deps.usageStats) return
+    try {
+      const s = normalizeUsageStats(await deps.usageStats(monthStartSec(Date.now())))
+      if (s) usageStats.value = s
+    } catch {
+      // 统计读不到时保持旧值 / null —— 预算文案如实说「未加载」，不假装是 0
+    }
+  }
   const providerId = ref('')
   const thinking = ref('off')
   const busy = run.busy
@@ -340,12 +369,38 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     accept?: TaskAcceptance,
   ): Promise<void> {
     if (!text || busy.value) return
+    const pendingResumeTaskId = (): string | null => resumeTaskId as string | null
+    const budgets = budgetConfig.value
+    // F-34：全局 / 月度预算按历史落盘 usage 核验（设了预算就先刷新，避免用旧数放行）
+    if (budgets.globalTokenBudget !== undefined || budgets.monthlyTokenBudget !== undefined) {
+      await refreshUsageStats()
+    }
     // F-32：本会话 token 已达上限 → 拒绝发起新请求（含「照做」自动续轮）；保留原任务状态
     const active = providers.value.find((p) => p.id === providerId.value) ?? providers.value[0]
     const blocked = budgetBlockedReason(budgetState(turns.value, active?.tokenBudget ?? null))
     if (blocked) {
       notice.value = blocked
       return
+    }
+    const gBlocked = globalBudgetBlockedReason(
+      usageStats.value,
+      globalBudgetState(usageStats.value, budgets.globalTokenBudget, budgets.monthlyTokenBudget),
+    )
+    if (gBlocked) {
+      notice.value = gBlocked
+      return
+    }
+    // F-34：单任务预算（按任务账本里的累计 token；新任务 / 找不到任务不拦）
+    if (budgets.taskTokenBudget !== undefined && deps.tasks) {
+      const conv = deps.sessions.activeId.value
+      const byConv = conv ? deps.tasks.findByConversation(conv)?.id : undefined
+      const tid: string | null = taskId !== null ? taskId : byConv ?? pendingResumeTaskId()
+      const target = tid ? deps.tasks.tasks.value.find((t) => t.id === tid) : undefined
+      const used = target?.usage?.totalTokens ?? 0
+      if (used >= budgets.taskTokenBudget) {
+        notice.value = `本任务 token 已用 ${used} / 上限 ${budgets.taskTokenBudget} —— 请到设置里提高上限，或开始新任务再继续`
+        return
+      }
     }
     // 自动续轮接回原任务：把它设为 currentTaskId，stop()/reset() 才能立即结算它，
     // 而不是等流自己发 done（挂死时任务会永远停在 running）。
@@ -389,6 +444,12 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
       autoCorrect: () => deps.autoCorrect(),
       // S1：来源按**本轮真实路由索引**判定；未知名回 null（时间线不冒充 MCP）。
       toolSource: (name) => toolSourceOf(name, turnIndex),
+      // F-34：每收到带 usage 的 done 就刷新全局/月度统计（预算核验也有兜底刷新）
+      usageSeen: () => {
+        if (budgetConfig.value.globalTokenBudget !== undefined || budgetConfig.value.monthlyTokenBudget !== undefined) {
+          void refreshUsageStats()
+        }
+      },
     })
     await turn.runTurn(text, chips, files, origin, taskId)
   }
@@ -524,6 +585,9 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     providers,
     providerId,
     thinking,
+    budgetConfig,
+    usageStats,
+    refreshUsageStats,
     excerptOf: deps.excerptOf,
     detachDock,
     attachDock,

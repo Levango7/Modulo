@@ -71,13 +71,13 @@ export interface BudgetState extends UsageSummary {
   near: boolean
 }
 
+const asBudget = (v: number | null | undefined): number | null =>
+  typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : null
+
 /** 预算状态：budget 非法 / 缺省 / <=0 一律按「不设上限」处理 */
 export function budgetState(turns: readonly ChatTurn[], tokenBudget: number | null | undefined): BudgetState {
   const summary = usageSummary(turns)
-  const budget =
-    typeof tokenBudget === 'number' && Number.isFinite(tokenBudget) && tokenBudget > 0
-      ? Math.floor(tokenBudget)
-      : null
+  const budget = asBudget(tokenBudget)
   const over = budget !== null && summary.total >= budget
   const near = budget !== null && !over && summary.total >= budget * 0.8
   return { ...summary, budget, over, near }
@@ -103,4 +103,137 @@ export function budgetBlockedReason(s: BudgetState): string | null {
   if (!s.over) return null
   const unknown = s.unknownTurns > 0 ? `，另有 ${s.unknownTurns} 轮未返回 usage` : ''
   return `本会话 token 已用 ${s.total} / 上限 ${s.budget}${unknown} —— 请到设置里提高上限，或开一段新对话再继续`
+}
+
+/** F-34：历史里全部会话的 usage 汇总（由 Rust `ai_usage_stats` 按 since 月界算） */
+export interface GlobalUsageStats {
+  /** 全部历史 assistant 消息的已确认 token 之和 */
+  totalTokens: number
+  /** ts >= since（本月起点）的 assistant 消息已确认 token 之和 */
+  sinceTokens: number
+  knownMessages: number
+  unknownMessages: number
+}
+
+export function normalizeUsageStats(raw: unknown): GlobalUsageStats | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const o = raw as Record<string, unknown>
+  const totalTokens = asCount(o.totalTokens)
+  const sinceTokens = asCount(o.sinceTokens)
+  const knownMessages = asCount(o.knownMessages)
+  const unknownMessages = asCount(o.unknownMessages)
+  if (totalTokens === null || sinceTokens === null || knownMessages === null || unknownMessages === null) {
+    return null
+  }
+  return { totalTokens, sinceTokens, knownMessages, unknownMessages }
+}
+
+/** 本机时区的「本月起点」Unix 秒（给 Rust `ai_usage_stats` 的 since） */
+export function monthStartSec(nowMs: number): number {
+  const d = new Date(nowMs)
+  return Math.floor(new Date(d.getFullYear(), d.getMonth(), 1).getTime() / 1000)
+}
+
+export interface GlobalBudgetState {
+  globalBudget: number | null
+  monthlyBudget: number | null
+  globalOver: boolean
+  monthlyOver: boolean
+  globalNear: boolean
+  monthlyNear: boolean
+}
+
+/** F-34：全局 / 月度预算状态（stats=null 时不可核验，over 一律 false 由文案层说「未加载」） */
+export function globalBudgetState(
+  stats: GlobalUsageStats | null,
+  globalBudget: number | null | undefined,
+  monthlyBudget: number | null | undefined,
+): GlobalBudgetState {
+  const g = asBudget(globalBudget)
+  const m = asBudget(monthlyBudget)
+  const total = stats?.totalTokens ?? 0
+  const since = stats?.sinceTokens ?? 0
+  const globalOver = stats !== null && g !== null && total >= g
+  const monthlyOver = stats !== null && m !== null && since >= m
+  const globalNear = stats !== null && g !== null && !globalOver && total >= g * 0.8
+  const monthlyNear = stats !== null && m !== null && !monthlyOver && since >= m * 0.8
+  return { globalBudget: g, monthlyBudget: m, globalOver, monthlyOver, globalNear, monthlyNear }
+}
+
+/** F-34：控件行上的全局 / 月度用量短句；没设任何全局预算返回 null */
+export function globalBudgetNote(stats: GlobalUsageStats | null, s: GlobalBudgetState): string | null {
+  if (s.globalBudget === null && s.monthlyBudget === null) return null
+  const parts: string[] = []
+  const unknown = stats && stats.unknownMessages > 0 ? `（${stats.unknownMessages} 条无 usage）` : ''
+  if (s.globalBudget !== null) {
+    const tail = s.globalOver ? ' · 已达上限' : s.globalNear ? ' · 接近上限' : ''
+    parts.push(
+      stats
+        ? `全局 ${stats.totalTokens} / ${s.globalBudget} token${unknown}${tail}`
+        : `全局用量未加载 / 上限 ${s.globalBudget} token`,
+    )
+  }
+  if (s.monthlyBudget !== null) {
+    const tail = s.monthlyOver ? ' · 已达上限' : s.monthlyNear ? ' · 接近上限' : ''
+    parts.push(
+      stats
+        ? `本月 ${stats.sinceTokens} / ${s.monthlyBudget} token${unknown}${tail}`
+        : `本月用量未加载 / 上限 ${s.monthlyBudget} token`,
+    )
+  }
+  return parts.join(' · ')
+}
+
+/** F-34：全局 / 月度预算超限（或已设预算但统计未加载）时的拒绝理由；否则 null */
+export function globalBudgetBlockedReason(
+  stats: GlobalUsageStats | null,
+  s: GlobalBudgetState,
+): string | null {
+  if (s.globalBudget === null && s.monthlyBudget === null) return null
+  if (stats === null) {
+    return '全局/月度 token 预算已设，但用量统计还没加载好 —— 稍等重试，或到设置里提高上限'
+  }
+  const suffix = ' —— 请到设置里提高上限，或开一段新对话再继续'
+  if (s.globalOver) {
+    return `全局 token 已用 ${stats.totalTokens} / 上限 ${s.globalBudget}${suffix}`
+  }
+  if (s.monthlyOver) {
+    return `本月 token 已用 ${stats.sinceTokens} / 上限 ${s.monthlyBudget}${suffix}`
+  }
+  return null
+}
+
+/** F-34：费用估算的单价配置（每百万 token，币种为展示单位；不做汇率换算） */
+export interface PriceConfig {
+  currency: 'CNY' | 'USD'
+  inputPerM: number
+  outputPerM: number
+}
+
+/**
+ * F-34：当前会话的估算费用（按配置单价算；需要 promptTokens 与 completionTokens 都有值）。
+ * 返回 null = 没有可算的轮次；cost=0 且 unknownTurns>0 也如实返回供文案说明。
+ * 这是估算：单价由用户填，实际计费以服务商账单为准。
+ */
+export function usageCost(
+  turns: readonly ChatTurn[],
+  price: PriceConfig,
+): { cost: number; turns: number; unknownTurns: number } | null {
+  if (!Number.isFinite(price.inputPerM) || !Number.isFinite(price.outputPerM)) return null
+  if (price.inputPerM < 0 || price.outputPerM < 0) return null
+  let cost = 0
+  let priced = 0
+  let unknownTurns = 0
+  for (const t of turns) {
+    if (t.role !== 'assistant' || t.status !== 'done' || t.summary) continue
+    const p = t.usage?.promptTokens
+    const c = t.usage?.completionTokens
+    if (p === null || p === undefined || c === null || c === undefined) {
+      unknownTurns += 1
+      continue
+    }
+    cost += (p * price.inputPerM + c * price.outputPerM) / 1_000_000
+    priced += 1
+  }
+  return priced === 0 && unknownTurns === 0 ? null : { cost, turns: priced, unknownTurns }
 }

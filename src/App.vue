@@ -86,7 +86,8 @@ import { createSkills } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
 import { createMcp } from './vue/useMcp'
 import { createMcpExecution } from './vue/useMcpExecution'
-import { AI_DOC_KEY, parseAiAutoCorrect, parseAiDoc } from './vue/aiSettings'
+import { AI_DOC_KEY, parseAiAutoCorrect, parseAiBudget, parseAiDoc } from './vue/aiSettings'
+import type { GlobalUsageStats } from './vue/tokenBudget'
 import { canShowDock, cardChoices, excerptFor, fullContentFor } from './vue/aiChat'
 import { briefFromCards } from './vue/aiBrief'
 import { flashElement } from './vue/flashElement'
@@ -1202,6 +1203,13 @@ const agentForeground = createAgentForeground({
     void aiSettingsVersion.value
     return parseAiAutoCorrect(storage.get(AI_DOC_KEY))
   },
+  // F-34：顶层全局 / 月度 / 单任务预算与 provider 同一份文档
+  budgetConfig: () => {
+    void aiSettingsVersion.value
+    return parseAiBudget(storage.get(AI_DOC_KEY))
+  },
+  // F-34：历史落盘 usage 聚合（全局 / since 起累计）；Rust 侧只读历史目录
+  usageStats: async (since) => invoke<GlobalUsageStats>('ai_usage_stats', { since }),
   memoryEntries: memory.entries,
   excerptOf: (c) =>
     excerptWithSkills(
