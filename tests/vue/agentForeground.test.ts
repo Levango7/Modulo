@@ -1171,4 +1171,25 @@ describe('F-34 全局 / 月度 / 任务级 token 预算与用量累计', () => {
     await h.fg.runTurn('换个新会话', [], [])
     expect(h.requests).toHaveLength(1)
   })
+
+  it('send 就拦预算（含接回任务）：返回 ignored 保留草稿语义，不发请求也不建任务', async () => {
+    const h = make({ budget: { taskTokenBudget: 500 } })
+    h.tasks.list.value = [
+      {
+        id: 't9',
+        goal: '旧任务',
+        createdAt: 0,
+        updatedAt: 0,
+        status: 'cancelled',
+        conversationId: null,
+        runs: [],
+        usage: { totalTokens: 500 },
+      },
+    ]
+    h.fg.armResume('t9', null)
+    expect(await h.fg.send('继续任务', [], [])).toBe('ignored')
+    expect(h.fg.notice.value).toContain('本任务 token 已用 500 / 上限 500')
+    expect(h.requests).toHaveLength(0)
+    expect(h.tasks.start).not.toHaveBeenCalled()
+  })
 })

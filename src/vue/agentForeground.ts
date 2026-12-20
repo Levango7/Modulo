@@ -360,6 +360,36 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     }
   }
 
+  /** F-32/F-34：发起新请求前的预算核验（会话 / 全局 / 本月 / 单任务）；通过返回 null */
+  async function budgetBlock(taskId: string | null): Promise<string | null> {
+    const budgets = budgetConfig.value
+    // F-34：全局 / 月度预算按历史落盘 usage 核验（设了预算就先刷新，避免用旧数放行）
+    if (budgets.globalTokenBudget !== undefined || budgets.monthlyTokenBudget !== undefined) {
+      await refreshUsageStats()
+    }
+    // F-32：本会话 token 已达上限 → 拒绝发起新请求（含「照做」自动续轮）；保留原任务状态
+    const active = providers.value.find((p) => p.id === providerId.value) ?? providers.value[0]
+    const blocked = budgetBlockedReason(budgetState(turns.value, active?.tokenBudget ?? null))
+    if (blocked) return blocked
+    const gBlocked = globalBudgetBlockedReason(
+      usageStats.value,
+      globalBudgetState(usageStats.value, budgets.globalTokenBudget, budgets.monthlyTokenBudget),
+    )
+    if (gBlocked) return gBlocked
+    // F-34：单任务预算（按任务账本里的累计 token；新任务 / 找不到任务不拦）
+    if (budgets.taskTokenBudget !== undefined && deps.tasks) {
+      const conv = deps.sessions.activeId.value
+      const byConv = conv ? deps.tasks.findByConversation(conv)?.id : undefined
+      const tid: string | null = taskId !== null ? taskId : byConv ?? resumeTaskId
+      const target = tid ? deps.tasks.tasks.value.find((t) => t.id === tid) : undefined
+      const used = target?.usage?.totalTokens ?? 0
+      if (used >= budgets.taskTokenBudget) {
+        return `本任务 token 已用 ${used} / 上限 ${budgets.taskTokenBudget} —— 请到设置里提高上限，或开始新任务再继续`
+      }
+    }
+    return null
+  }
+
   async function runTurn(
     text: string,
     chips: CardChoice[],
@@ -369,38 +399,10 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     accept?: TaskAcceptance,
   ): Promise<void> {
     if (!text || busy.value) return
-    const pendingResumeTaskId = (): string | null => resumeTaskId as string | null
-    const budgets = budgetConfig.value
-    // F-34：全局 / 月度预算按历史落盘 usage 核验（设了预算就先刷新，避免用旧数放行）
-    if (budgets.globalTokenBudget !== undefined || budgets.monthlyTokenBudget !== undefined) {
-      await refreshUsageStats()
-    }
-    // F-32：本会话 token 已达上限 → 拒绝发起新请求（含「照做」自动续轮）；保留原任务状态
-    const active = providers.value.find((p) => p.id === providerId.value) ?? providers.value[0]
-    const blocked = budgetBlockedReason(budgetState(turns.value, active?.tokenBudget ?? null))
+    const blocked = await budgetBlock(taskId)
     if (blocked) {
       notice.value = blocked
       return
-    }
-    const gBlocked = globalBudgetBlockedReason(
-      usageStats.value,
-      globalBudgetState(usageStats.value, budgets.globalTokenBudget, budgets.monthlyTokenBudget),
-    )
-    if (gBlocked) {
-      notice.value = gBlocked
-      return
-    }
-    // F-34：单任务预算（按任务账本里的累计 token；新任务 / 找不到任务不拦）
-    if (budgets.taskTokenBudget !== undefined && deps.tasks) {
-      const conv = deps.sessions.activeId.value
-      const byConv = conv ? deps.tasks.findByConversation(conv)?.id : undefined
-      const tid: string | null = taskId !== null ? taskId : byConv ?? pendingResumeTaskId()
-      const target = tid ? deps.tasks.tasks.value.find((t) => t.id === tid) : undefined
-      const used = target?.usage?.totalTokens ?? 0
-      if (used >= budgets.taskTokenBudget) {
-        notice.value = `本任务 token 已用 ${used} / 上限 ${budgets.taskTokenBudget} —— 请到设置里提高上限，或开始新任务再继续`
-        return
-      }
     }
     // 自动续轮接回原任务：把它设为 currentTaskId，stop()/reset() 才能立即结算它，
     // 而不是等流自己发 done（挂死时任务会永远停在 running）。
@@ -462,6 +464,12 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
   ): Promise<ForegroundSendResult> {
     const goal = text.trim()
     if (!goal) return 'ignored'
+    // F-32/F-34：预算拦截在 send 就返回 ignored（调用方保留草稿），含 busy 排队路径与接回任务
+    const blocked = await budgetBlock(null)
+    if (blocked) {
+      notice.value = blocked
+      return 'ignored'
+    }
     if (busy.value || deps.sessions.loadingConversation.value) {
       if (!busy.value || !stoppable.value || !deps.taskQueue) {
         if (busy.value && deps.taskQueue) notice.value = '这一轮还在准备，稍后再排队'
