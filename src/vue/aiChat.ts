@@ -215,6 +215,8 @@ export interface HistoryMsg {
   role: string
   content: string
   ts: number
+  /** F-33：该条 assistant 回复的 token 用量（旧档缺省；坏值由 turnsFromHistory 丢掉） */
+  usage?: unknown
 }
 
 /** 「@卡片」的候选：label 是给人看的（同模块多实例带序号），id 是引用键 */
@@ -1212,7 +1214,15 @@ export function turnsFromHistory(messages: readonly HistoryMsg[]): ChatTurn[] {
     // 回填只给人看人话 —— 提议状态不落盘，历史里也不该露出裸 JSON。
     const content = m.role === 'assistant' ? stripActionLines(m.content) : m.content
     if (!content.trim()) continue
-    out.push({ role: m.role, content, status: 'done', error: null })
+    // F-33：历史回填把 assistant 的 usage 还原回来（坏值/旧档缺省 → 不挂，预算按未知轮算）
+    const usage = m.role === 'assistant' ? normalizeUsage(m.usage) : null
+    out.push({
+      role: m.role,
+      content,
+      status: 'done',
+      error: null,
+      ...(usage ? { usage } : {}),
+    })
   }
   return out
 }

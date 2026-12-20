@@ -11,6 +11,17 @@
 
 ## 未发布
 
+### F-33 用量持久化 + usage 统计兼容开关（成本上限 v2，2026-12-21）
+
+- `HistoryMsg` 增可选 `usage`（camelCase，旧档不写键）：`upsert_conversation` 只把本轮 usage
+  挂到本次追加的最后一条 assistant 回复上（空回复只落 user 时不挂）；`turnsFromHistory`
+  校验后还原 `ChatTurn.usage`，刷新 / 切会话后累计与单会话上限继续生效。
+- provider 增 `usageStream` 开关（默认 true，仅 false 写盘；Rust `ProviderCfg` 缺键默认
+  true）：关掉后流式请求不发 `stream_options`，兼容不认该字段的服务端（该服务用量记未知）；
+  AiLab 表单可勾选、列表关闭时标「usage 统计：关」。
+- 仍无全局 / 月度 / 任务级预算；不换算货币；空回复轮 usage 不落历史。
+- 单测 3298 → 3301 / 178 文件（+3）、E2E 251 → 252（+1）、Rust 272 → 275（+3）。
+
 ### F-32 token 用量与单会话上限 v1（2026-12-21）
 
 - 流式 `chat_body` 加 `stream_options: {include_usage: true}`；SSE 解析独立的 usage chunk

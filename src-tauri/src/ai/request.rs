@@ -24,15 +24,16 @@ pub(crate) fn chat_body(
     messages: &[Msg],
     stream: bool,
     tools: Option<&[ToolSpec]>,
+    include_usage: bool,
 ) -> Value {
     let mut body = json!({
         "model": model,
         "messages": messages,
         "stream": stream,
     });
-    // F-32：流式请求向 OpenAI 兼容服务要 usage 收尾 chunk（拿不到就由上层如实记未知）。
-    // 非流式（摘要）不需要 —— 它不返回给用量账本，也不多发字段。
-    if stream {
+    // F-32/F-33：流式且服务商开了 usage 统计时请求收尾 usage chunk（拿不到由上层如实记未知）。
+    // F-33 加开关：不认 stream_options 的严格服务端可在设置里关掉（关掉就不发这个顶层字段）。
+    if stream && include_usage {
         body["stream_options"] = json!({ "include_usage": true });
     }
     if let Some(list) = tools.filter(|l| !l.is_empty()) {
@@ -83,7 +84,7 @@ mod tests {
     /// ④ 不传 tools 时请求体里**没有**这个字段（行为与 v0.8.12 逐字一致）
     #[test]
     fn 不传tools时请求体里没有这个字段() {
-        let body = chat_body("gpt-x", &[user_msg()], true, None);
+        let body = chat_body("gpt-x", &[user_msg()], true, None, true);
         let obj = body.as_object().expect("请求体是对象");
         assert!(
             !obj.contains_key("tools"),
@@ -102,7 +103,7 @@ mod tests {
     /// 空清单等同于不传：不许发一个空的 `tools: []`
     #[test]
     fn 空工具清单等同于不传() {
-        let body = chat_body("gpt-x", &[user_msg()], true, Some(&[]));
+        let body = chat_body("gpt-x", &[user_msg()], true, Some(&[]), true);
         assert!(!body.as_object().unwrap().contains_key("tools"));
     }
 
@@ -110,7 +111,7 @@ mod tests {
     #[test]
     fn tools按openai线形状包装() {
         let specs = [spec()];
-        let body = chat_body("gpt-x", &[user_msg()], true, Some(&specs));
+        let body = chat_body("gpt-x", &[user_msg()], true, Some(&specs), true);
         let tools = body["tools"].as_array().expect("tools 是数组");
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0]["type"], "function", "type 判别字段不能少");
@@ -129,9 +130,23 @@ mod tests {
     /// 摘要（非流式）走同一条组装，且永远不带 tools
     #[test]
     fn 非流式_摘要请求不带tools() {
-        let body = chat_body("gpt-x", &[user_msg()], false, None);
+        let body = chat_body("gpt-x", &[user_msg()], false, None, true);
         assert_eq!(body["stream"], false);
         assert!(!body.as_object().unwrap().contains_key("tools"));
         assert!(!body.as_object().unwrap().contains_key("stream_options"));
+    }
+
+    /// F-33：服务商关掉 usage 统计时，流式请求也不带 stream_options（兼容不认该字段的服务端）
+    #[test]
+    fn 关闭usage统计时流式请求不带stream_options() {
+        let body = chat_body("gpt-x", &[user_msg()], true, None, false);
+        let obj = body.as_object().expect("请求体是对象");
+        assert!(
+            !obj.contains_key("stream_options"),
+            "关掉 usage 后不该多发 stream_options：{body}"
+        );
+        let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["messages", "model", "stream"]);
     }
 }

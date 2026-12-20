@@ -50,6 +50,11 @@ export interface AiProvider {
    * 只在当前会话内累计 usage 判断，超限拒绝发起新消息。
    */
   tokenBudget?: number
+  /**
+   * F-33：流式请求是否带 `stream_options.include_usage`（缺省 true；写 false 才落盘）。
+   * 关掉可兼容不认该字段的服务商，代价是这一路对话用量记未知。
+   */
+  usageStream?: boolean
 }
 
 /** `ai_providers` 的返回条目（Rust `ProviderView`，camelCase） */
@@ -73,6 +78,8 @@ export interface ProviderDraft {
   historyChars?: number
   /** F-32：单会话 token 上限；可空 = 不限，给值必须在 TOKEN_BUDGET_MIN..MAX 内 */
   tokenBudget?: number
+  /** F-33：是否请求流式 usage 统计（缺省 true；仅 false 落盘） */
+  usageStream?: boolean
 }
 
 /** 本机三个写法：Ollama / LM Studio 就住这儿，明文 http 也放行（与 Rust 的 `is_local_host` 同集） */
@@ -202,6 +209,7 @@ export function parseAiDoc(raw: string | null): AiProvider[] {
       supportsTools: o.supportsTools === true,
       ...(historyChars !== undefined ? { historyChars } : {}),
       ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+      ...(o.usageStream === false ? { usageStream: false } : {}),
     })
   }
   return out
@@ -243,6 +251,7 @@ export function serializeAiDoc(list: readonly AiProvider[], autoCorrect = false)
         supportsTools: p.supportsTools,
         ...(historyChars !== undefined ? { historyChars } : {}),
         ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+        ...(p.usageStream === false ? { usageStream: false } : {}),
       }
     }),
     ...(autoCorrect ? { autoCorrect: true } : {}),
@@ -279,6 +288,7 @@ export function addProvider(list: readonly AiProvider[], id: string, draft: Prov
       supportsTools: draft.supportsTools,
       ...(historyChars !== undefined ? { historyChars } : {}),
       ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+      ...(draft.usageStream === false ? { usageStream: false } : {}),
     },
   ]
 }
@@ -301,6 +311,7 @@ export function updateProvider(list: readonly AiProvider[], id: string, draft: P
           supportsTools: draft.supportsTools,
           ...(historyChars !== undefined ? { historyChars } : {}),
           ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+          ...(draft.usageStream === false ? { usageStream: false } : {}),
         }
       : p,
   )

@@ -16,6 +16,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+use super::events::Usage;
+
 /// title 截断长度（字）。超了截断加省略号，不花 AI
 const TITLE_MAX_CHARS: usize = 24;
 
@@ -26,6 +28,9 @@ pub struct HistoryMsg {
     pub role: String,
     pub content: String,
     pub ts: u64,
+    /// F-33：该轮 assistant 回复的 token 用量（可选；旧档缺省不写键；只挂在 assistant 上）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -142,14 +147,26 @@ fn merge_messages(existing: &[HistoryMsg], incoming: &[HistoryMsg]) -> Vec<Histo
     out
 }
 
+/// F-33：把本轮 usage 挂到**本次追加的最后一条 assistant 消息**上；last 不是 assistant
+/// （例如空回复只追加了 user）就不挂 —— 绝不把本轮用量错挂到窗口里更早的助手消息。
+fn attach_usage(messages: &mut [HistoryMsg], usage: Option<&Usage>) {
+    if let (Some(u), Some(last)) = (usage, messages.last_mut()) {
+        if last.role == "assistant" {
+            last.usage = Some(u.clone());
+        }
+    }
+}
+
 /// upsert 一轮对话（ai_chat 每轮成功后调用一次；空 assistant 也落 user）。
 /// messages 为**本次请求的窗口**；已有历史按 `merge_messages` 增量合并。不做内容幂等：
 /// 重复内容可能是合法的新一轮，宁可极端重放时多一条，也不静默吞掉新交换。
 /// ts 统一用当前时刻（消息级精确时间戳需要 ai_chat 逐条带出，MVP 不做——updatedAt 已足够列表排序）
+/// F-33：`usage` 只挂到本次追加的 assistant 回复上（见 `attach_usage`）。
 pub(crate) fn upsert_conversation(
     app: &AppHandle,
     id: &str,
     messages: &[(String, String)],
+    usage: Option<&Usage>,
 ) -> Result<(), String> {
     let _guard = HISTORY_LOCK.lock().unwrap();
     let mut doc = read_history(app)?;
@@ -157,14 +174,16 @@ pub(crate) fn upsert_conversation(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let msgs: Vec<HistoryMsg> = messages
+    let mut msgs: Vec<HistoryMsg> = messages
         .iter()
         .map(|(role, content)| HistoryMsg {
             role: role.clone(),
             content: content.clone(),
             ts: now,
+            usage: None,
         })
         .collect();
+    attach_usage(&mut msgs, usage);
     match doc.conversations.iter_mut().find(|c| c.id == id) {
         Some(existing) => {
             // 已有会话保留首轮标题：压缩窗口的第一个 user 可能不是原首条 user
@@ -244,6 +263,7 @@ mod tests {
             role: role.to_string(),
             content: content.to_string(),
             ts: 0,
+            usage: None,
         }
     }
 
@@ -436,5 +456,47 @@ mod tests {
         // 空 user 内容也走兜底，不出空 title
         let empty_user = vec![("user".to_string(), "   ".to_string())];
         assert_eq!(title_from(&empty_user), "新对话");
+    }
+
+    /// F-33：usage 只挂到最后一条 assistant（本轮回复）上；末尾是 user / None 都不挂。
+    #[test]
+    fn usage_只挂到最后一条助手消息并往返保留() {
+        let u = Usage {
+            prompt_tokens: Some(12),
+            completion_tokens: Some(5),
+            total_tokens: Some(17),
+        };
+        let mut msgs = vec![
+            msg("user", "u1"),
+            msg("assistant", "a1"),
+            msg("user", "u2"),
+            msg("assistant", "a2"),
+        ];
+        attach_usage(&mut msgs, Some(&u));
+        assert!(
+            msgs[1].usage.is_none(),
+            "更早的 assistant 不许被挂上本轮 usage"
+        );
+        assert_eq!(msgs[3].usage.as_ref(), Some(&u));
+
+        // 空回复只有 user 结尾：不挂（不会错挂到窗口里更早的 assistant）
+        let mut only_user = vec![
+            msg("user", "u1"),
+            msg("assistant", "old"),
+            msg("user", "u2"),
+        ];
+        attach_usage(&mut only_user, Some(&u));
+        assert!(only_user[1].usage.is_none());
+        assert!(only_user[2].usage.is_none());
+
+        // 落盘形状：usage 用 camelCase；没有 usage 的旧消息不写这个键
+        let json = serde_json::to_string(&msgs).expect("序列化历史消息");
+        assert!(
+            json.contains(r#""usage":{"promptTokens":12,"completionTokens":5,"totalTokens":17}"#)
+        );
+        let old = msg("user", "旧");
+        assert!(!serde_json::to_string(&old).unwrap().contains("usage"));
+        let back: Vec<HistoryMsg> = serde_json::from_str(&json).expect("反序列化");
+        assert_eq!(back[3].usage, Some(u));
     }
 }

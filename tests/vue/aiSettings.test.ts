@@ -368,3 +368,32 @@ describe('F-32 tokenBudget（单会话 token 上限）', () => {
     expect(addProvider([], 'p-x', { ...base, tokenBudget: 10 })[0]!.tokenBudget).toBeUndefined()
   })
 })
+
+describe('F-33 usageStream 兼容开关', () => {
+  it('缺省不写、按 true 解释；只有 false 落盘并往返保留', () => {
+    const bare = parseAiDoc(JSON.stringify({ providers: [{ id: 'a' }] }))[0]!
+    expect(bare.usageStream).toBeUndefined()
+    const off = parseAiDoc(JSON.stringify({ providers: [{ id: 'a', usageStream: false }] }))[0]!
+    expect(off.usageStream).toBe(false)
+    const raw = JSON.parse(serializeAiDoc([P({ usageStream: false })])) as {
+      providers: Record<string, unknown>[]
+    }
+    expect(raw.providers[0]!.usageStream).toBe(false)
+    const trueRaw = JSON.parse(serializeAiDoc([P({ usageStream: true })])) as {
+      providers: Record<string, unknown>[]
+    }
+    expect(trueRaw.providers[0]).not.toHaveProperty('usageStream')
+  })
+
+  it('addProvider / updateProvider：false 写盘、缺省 / true 不写', () => {
+    const base = {
+      kind: 'openai-compatible' as const,
+      baseUrl: 'https://api.example.com/v1',
+      model: 'm',
+      supportsTools: false,
+    }
+    expect(addProvider([], 'p-x', { ...base, usageStream: false })[0]!.usageStream).toBe(false)
+    expect(updateProvider([P()], 'p-1', { ...base, usageStream: false })[0]!.usageStream).toBe(false)
+    expect(addProvider([], 'p-x', { ...base, usageStream: true })[0]).not.toHaveProperty('usageStream')
+  })
+})

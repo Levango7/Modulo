@@ -1219,3 +1219,23 @@ describe('F-32 usage 事件（done.usage）', () => {
     expect(t.usage).toEqual(existed)
   })
 })
+
+describe('F-33 历史 usage 还原', () => {
+  it('turnsFromHistory 把 assistant 的 usage 校验后挂回；user / 旧档 / 坏 usage 不挂', () => {
+    const turns = turnsFromHistory([
+      { role: 'user', content: '问', ts: 1, usage: { promptTokens: 99 } },
+      {
+        role: 'assistant',
+        content: '答',
+        ts: 2,
+        usage: { promptTokens: 12, completionTokens: 5, totalTokens: 17 },
+      },
+      { role: 'assistant', content: '旧的', ts: 3 },
+      { role: 'assistant', content: '坏的', ts: 4, usage: { oops: 1 } },
+    ])
+    expect(turns[0]!.usage).toBeUndefined()
+    expect(turns[1]!.usage).toEqual({ promptTokens: 12, completionTokens: 5, totalTokens: 17 })
+    expect(turns[2]!.usage).toBeUndefined()
+    expect(turns[3]!.usage).toBeUndefined()
+  })
+})

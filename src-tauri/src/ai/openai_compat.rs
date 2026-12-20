@@ -158,6 +158,7 @@ pub async fn ai_chat(
     let sink = on_chunk.clone();
     let base = cfg.base_url.clone();
     let model = cfg.model.clone();
+    let usage_stream = cfg.usage_stream;
     let task_conv = conv_id.clone();
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -183,6 +184,7 @@ pub async fn ai_chat(
             key,
             outgoing,
             tools.as_deref(),
+            usage_stream,
             &token,
             &sink,
         )
@@ -196,15 +198,27 @@ pub async fn ai_chat(
                     } else {
                         DoneReason::Stop
                     },
-                    usage: out.usage,
+                    usage: out.usage.clone(),
                 });
-                if !out.reply.trim().is_empty() {
+                let reply_pushed = !out.reply.trim().is_empty();
+                if reply_pushed {
                     full.push(("assistant".to_string(), out.reply));
                 }
                 // C12：**每轮成功都落盘**，空回复也不例外 —— 工具首轮 assistant 可能
                 // content=null，若这里跳过，下一轮按「最后一个 user」合并时会把原始
                 // user 跳过（历史 merge_messages 的边界）。空 assistant 只落 user。
-                let _ = super::history::upsert_conversation(&app2, &task_conv, &full);
+                // F-33：usage 只挂到本次新追加的 assistant 回复上（空回复不挂，避免错挂旧消息）。
+                let usage_for_history = if reply_pushed {
+                    out.usage.as_ref()
+                } else {
+                    None
+                };
+                let _ = super::history::upsert_conversation(
+                    &app2,
+                    &task_conv,
+                    &full,
+                    usage_for_history,
+                );
             }
             Err(msg) => {
                 // 先说明"哪里破了"，再给终止信号。两者分开是契约要求：Error 是通道级错误，
@@ -240,12 +254,15 @@ struct ChatOutcome {
     usage: Option<Usage>,
 }
 
+// 8 个参数越过 clippy 阈值：F-33 加 include_usage（同 ai_chat 的显式豁免，不为 lint 打包参数）
+#[allow(clippy::too_many_arguments)]
 async fn run_chat(
     base: &str,
     model: &str,
     key: Option<String>,
     messages: Vec<Msg>,
     tools: Option<&[ToolSpec]>,
+    include_usage: bool,
     token: &CancellationToken,
     sink: &Channel<AiEvent>,
 ) -> Result<ChatOutcome, String> {
@@ -258,7 +275,7 @@ async fn run_chat(
         .build()
         .map_err(|_| HTTP_CLIENT_FAILED.to_string())?;
     // 请求体在 request.rs 组装（`tools` 的线形状与"没有就不发"都由那边保证）
-    let body = chat_body(model, &messages, true, tools);
+    let body = chat_body(model, &messages, true, tools, include_usage);
     let mut req = client
         .post(format!("{}/chat/completions", base.trim_end_matches('/')))
         .json(&body);
@@ -380,7 +397,7 @@ pub async fn ai_summarize(
         .build()
         .map_err(|_| HTTP_CLIENT_FAILED.to_string())?;
     // 摘要永远不带 tools（它不是 agent 循环的一环），`None` 保证请求体里没这个字段
-    let body = chat_body(&cfg.model, &messages, false, None);
+    let body = chat_body(&cfg.model, &messages, false, None, false);
     let mut req = client
         .post(format!(
             "{}/chat/completions",
