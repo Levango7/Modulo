@@ -38,6 +38,9 @@ import {
   type ProviderView,
 } from '../aiSettings'
 import { memorySourceLabel, memoryWhen } from '../aiMemory'
+import type { UsageLedgerApi } from '../useUsageLedger'
+import { USAGE_BUDGET_MAX, USAGE_BUDGET_MIN, cleanBudget } from '../usageLedger'
+import { usageText } from '../tasks'
 import {
   HISTORY_CHARS_DEFAULT,
   HISTORY_CHARS_MAX,
@@ -96,6 +99,38 @@ const keys = ref<Record<string, boolean>>({})
 const testing = ref<string | null>(null)
 const probeError = ref<Record<string, string>>({})
 const notice = ref<string | null>(null)
+
+/** v3：月用量台账（App 提供；组件单测 / 旧宿主可能没有 → 整块隐藏）。 */
+const usageLedger = inject<UsageLedgerApi | null>('usageLedger', null)
+const monthUsage = computed(() => usageLedger?.month.value ?? null)
+const monthBudgetLine = computed<string | null>(() => {
+  const s = usageLedger?.state.value
+  if (!s || s.budget === null) return null
+  const pct = s.usedPercent ?? 0
+  return `已用 ${pct}% · 预算 ${s.budget.toLocaleString('en-US')} tokens${s.over ? ' · 已超出本月预算（只提示，不拦截发送）' : ''}`
+})
+const initBudget = usageLedger?.state.value.budget
+const budgetDraft = ref(initBudget != null ? String(initBudget) : '')
+const budgetNotice = ref<string | null>(null)
+
+/** 保存月预算：留空清除；非法数字不猜（只提示，不送请求）。 */
+function saveBudget(): void {
+  if (!usageLedger) return
+  const raw = budgetDraft.value.trim()
+  if (!raw) {
+    usageLedger.setBudget(null)
+    budgetNotice.value = '已清除月预算'
+    return
+  }
+  const b = cleanBudget(Number(raw))
+  if (b === undefined) {
+    budgetNotice.value = `月预算需为 ${USAGE_BUDGET_MIN}–${USAGE_BUDGET_MAX} 的整数 tokens（留空 = 不设）`
+    return
+  }
+  usageLedger.setBudget(b)
+  budgetDraft.value = String(b)
+  budgetNotice.value = `月预算已设为 ${b.toLocaleString('en-US')} tokens（只提示，不拦截发送）`
+}
 
 const form = ref<FormState | null>(null)
 const confirmDelete = ref<string | null>(null)
@@ -296,6 +331,22 @@ const keyLines = computed(() =>
         写失败、工具全失败与用户停止都不重试。
       </span>
     </label>
+
+    <div v-if="usageLedger" class="usage-month" data-usage-month>
+      <p class="muted small">
+        本月用量（本地台账，按本地月份）：
+        <span data-usage-month-text>{{ monthUsage ? usageText(monthUsage) : '本月还没有收到过 usage（服务端需支持流式 usage 并在 provider 里勾选）' }}</span>
+      </p>
+      <div class="row">
+        <label class="field grow">
+          <span>月预算（tokens，可空；只提示不拦截）</span>
+          <input v-model="budgetDraft" type="text" inputmode="numeric" placeholder="例如 5000000" data-usage-budget />
+        </label>
+        <button data-usage-budget-save @click="saveBudget">保存月预算</button>
+      </div>
+      <p v-if="budgetNotice" class="small" data-usage-budget-notice>{{ budgetNotice }}</p>
+      <p v-if="monthBudgetLine" class="small" data-usage-budget-state>{{ monthBudgetLine }}</p>
+    </div>
 
     <ul v-if="providers.length" class="list">
       <li v-for="p in providers" :key="p.id" :data-provider="p.id">

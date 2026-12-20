@@ -71,6 +71,7 @@ import { createKnowledge } from './vue/useKnowledge'
 import { createMemory } from './vue/useMemory'
 import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
+import { createUsageLedger } from './vue/useUsageLedger'
 import { createTaskQueue } from './vue/useTaskQueue'
 import { createAgentRuntime } from './vue/agentRuntime'
 import type { ReadToolSpec } from './vue/agentLane'
@@ -646,6 +647,9 @@ provide('knowledge', knowledge)
  */
 const tasks = createTasks(storage)
 provide('tasks', tasks)
+/** v3：本地月用量台账（App 级一份；agentTurn 的 usage 事件写、设置页 / 任务页读）。 */
+const usageLedger = createUsageLedger(storage)
+provide('usageLedger', usageLedger)
 /** C10：串行任务队列（App 级一份；ChatDock 负责执行，App 只持有数据）。 */
 const taskQueue = createTaskQueue(storage)
 provide('taskQueue', taskQueue)
@@ -1190,6 +1194,7 @@ provide('overlayOpen', overlayOpen)
 const agentForeground = createAgentForeground({
   sessions: aiSessions,
   tasks,
+  usageLedger,
   taskQueue,
   overlayOpen,
   // 设置页改完模型清单后要重算（storage 本身不是响应式）

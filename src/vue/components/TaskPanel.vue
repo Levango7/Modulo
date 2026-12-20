@@ -20,6 +20,7 @@ import { computed, inject, nextTick, ref, type Ref } from 'vue'
 import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { TasksApi } from '../useTasks'
+import type { UsageLedgerApi } from '../useUsageLedger'
 import type { Task, TaskArtifact, TaskCorrection, TaskResumeRequest } from '../tasks'
 import {
   TASK_STATUS_LABEL as STATUS_TEXT,
@@ -44,6 +45,8 @@ import { PLAN_STATUS_LABEL, planSummary, type PlanStep } from '../plan'
 import { isDesktop } from '../useShell'
 
 const api = inject<TasksApi | null>('tasks', null)
+/** v3：本地月用量台账（App 提供；没有就隐藏本月行）。 */
+const usageLedger = inject<UsageLedgerApi | null>('usageLedger', null)
 const sessions = inject<AiSessionsApi | null>('aiSessions', null)
 const bus = inject<CommandBus | null>('commandBus', null)
 /** B2b：只读窄口 —— 判断「查看会话」是不是正在跑的同一条（不拿宿主控件面） */
@@ -71,6 +74,15 @@ const artifactEdit = inject<{
 } | null>('artifactEdit', null)
 
 const list = computed(() => api?.tasks.value ?? [])
+const monthUsageText = computed(() => {
+  const m = usageLedger?.month.value
+  return m ? usageText(m) : null
+})
+const monthBudgetText = computed<string | null>(() => {
+  const s = usageLedger?.state.value
+  if (!s || s.budget === null) return null
+  return `月预算 ${s.budget.toLocaleString('en-US')} tokens（已用 ${s.usedPercent ?? 0}%${s.over ? '，已超出' : ''}）`
+})
 const confirm = ref<string | null>(null)
 const openRuns = ref<string | null>(null)
 
@@ -356,6 +368,9 @@ async function resume(t: Task): Promise<void> {
       <p class="tp-note" data-task-scope>
         这里记的是你和 AI 的每一次委托：目标（你那条消息）、状态、时间，以及对应哪次对话。
         定时任务与工作流的运行暂未并进来。
+      </p>
+      <p v-if="monthUsageText" class="tp-note" data-month-usage>
+        本月累计：{{ monthUsageText }}<template v-if="monthBudgetText"> · {{ monthBudgetText }}</template>
       </p>
       <p v-if="!list.length" class="tp-empty" data-task-empty>
         还没有任务。开一段对话、说出你想让它做的事，这里就会多一条。

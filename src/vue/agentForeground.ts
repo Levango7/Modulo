@@ -30,6 +30,7 @@ import type { McpApi } from './useMcp'
 import type { McpExecutionApi } from './useMcpExecution'
 import type { TasksApi } from './useTasks'
 import type { TaskQueueApi } from './useTaskQueue'
+import type { UsageLedgerApi } from './useUsageLedger'
 import type { AiSessionsApi } from './useAiSessions'
 import { acceptanceText, sameAcceptance, type Task, type TaskAcceptance, type TaskResumeRequest } from './tasks'
 import { queueGate, TASK_QUEUE_MAX } from './taskQueue'
@@ -51,6 +52,8 @@ export interface AgentForegroundDeps {
   mcp: McpApi
   mcpExec: McpExecutionApi
   taskResume: Ref<TaskResumeRequest | null> | null
+  /** v3：本地月用量台账（App 级同一份；测试 / 老调用方可不传） */
+  usageLedger?: UsageLedgerApi | null
   /** 停止时取消当前会话；默认真 IPC */
   cancel?: (conversationId: string) => Promise<void>
   /** 测试注入；默认真实传输层 */
@@ -360,6 +363,7 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
       sessions: deps.sessions,
       tasks: deps.tasks,
       taskQueue: deps.taskQueue,
+      usageLedger: deps.usageLedger ?? null,
       agentStream,
       currentTaskId: () => currentTaskId,
       // 续轮不会新建任务；accept 只随用户首轮进入，复用任务时保留原条件

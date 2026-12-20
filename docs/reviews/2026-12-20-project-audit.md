@@ -619,3 +619,7 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   超限时不发请求并给出可读报错、Rust 只在配置时发 `max_tokens`。
   正本：[TOKEN-BUDGET.md](../design/TOKEN-BUDGET.md)。仍缺：真实 tokenizer、价格/月预算、
   上下文窗口自动识别（原 v3）。
+- **2026-12-20**：本地用量台账 v3 已实现 —— `modulo.usage.v1` 按月分桶累计（prompt /
+  completion / total / calls，本地月份，最多 12 个月）、可选月预算（tokens）与超预算**提示**；
+  usage 事件同时记入月台账（无任务的调用也计）；设置页实验室 / 任务页显示本月累计。
+  正本：[USAGE-LEDGER.md](../design/USAGE-LEDGER.md)。仍缺：价格 / 费用上限、真实 tokenizer。

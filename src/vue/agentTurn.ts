@@ -43,6 +43,7 @@ import type { MemoryEntry } from './aiMemory'
 import type { AiSessionsApi } from './useAiSessions'
 import type { TasksApi } from './useTasks'
 import type { TaskQueueApi } from './useTaskQueue'
+import type { UsageLedgerApi } from './useUsageLedger'
 import { MCP_TOOL_META, toolEntryOf } from './toolRegistry'
 import { buildAgentStatus, oneLine } from './agentStatus'
 import { verifyTaskCompletion } from './taskVerify'
@@ -83,6 +84,8 @@ export interface AgentTurnDeps {
   sessions: Pick<AiSessionsApi, 'activeId' | 'refresh'>
   tasks: TasksApi | null
   taskQueue: TaskQueueApi | null
+  /** v3：本地月用量台账（可选；App 给同一份；缺省不影响 v1 的任务用量） */
+  usageLedger?: UsageLedgerApi | null
   agentStream: AgentStreamApi
   /** 本轮 task id 的现读值（由 `beginTask` 立、`settleCurrentTask` 清） */
   currentTaskId(): string | null
@@ -250,6 +253,8 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
         if (ev.t === 'usage') {
           // 用量计量 v1：服务端报告的 token 用量按本次任务累计（多轮 / 自纠都落同一 run）。
           // 只进账本，不动气泡；没有任务账本的调用方（老测试 / 纯聊天）静默跳过。
+          // v3：不管有没有任务，都进本地月台账（月预算是跨任务的总账）。
+          deps.usageLedger?.record(ev.usage)
           if (turnTaskId && deps.tasks) deps.tasks.recordUsage(turnTaskId, ev.usage)
           continue
         }

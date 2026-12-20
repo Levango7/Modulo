@@ -11,6 +11,28 @@
 
 ## 未发布
 
+### 本地用量台账 v3：按月累计 + 月预算提示（2026-12-20）
+
+- 新纯模块 `src/vue/usageLedger.ts`（落盘键 `modulo.usage.v1`，已登记 `DATA_KEYS`）：
+  按**本地月份**分桶的 tokens 台账（prompt / completion / total / calls）+ 可选 `budgetTokens`
+  （10,000–1,000,000,000，缺省不设）。读档逐项清洗（坏月份键 / 坏桶丢、数字取整并钳到 1e12、
+  只留最近 12 个月），`addUsage` 跨月自动换桶并裁剪旧月；`budgetStateOf` 给出
+  `{used, budget, over, usedPercent}`（达到预算即 `over`，百分比封顶 100）。
+- 存储胶水 `src/vue/useUsageLedger.ts`（`createUsageLedger(storage, now?)`）：读档 / 落盘 /
+  `month` · `state` computed / `record` / `setBudget`（同值或非法返回 false 且不写盘）。
+- 接线：`agentTurn` 收到 `usage` 事件时在任务账本之外同时记入月台账 —— **没有任务 id 的
+  纯聊天也计**；`agentForeground` 透传 `usageLedger`；`App.vue` 建 App 级一份并
+  `provide('usageLedger')`。
+- 展示：设置 → 实验室「AI 模型服务」新增「本月用量」与「月预算（tokens）」输入
+  （`data-usage-month` / `data-usage-budget` / `data-usage-budget-state` / `data-usage-over`）；
+  任务页顶部显示「本月累计：… · 月预算 …」。超预算只给提示
+  「已超出本月预算（只提示，不拦截发送）」—— **不硬拦**。
+- 受测层新增 `usageLedger.ts` / `useUsageLedger.ts`（branches 100 地板）；新增
+  `tests/vue/usageLedger.test.ts` 10 条、`tests/vue/useUsageLedger.test.ts` 4 条、
+  `agentTurn` +1 条：单测 3297 → **3312 通过**（3314 条 / 180 文件）。
+- 不做：价格 / 金额（没有可信单价表不编账单）、硬拦截、历史回填、cron / workflow / summarize
+  的 usage；月台账与任务账本同取舍，不进备份 / 多端同步。正本：`docs/design/USAGE-LEDGER.md`。
+
 ### 上下文预算 v2：contextWindow / maxOutputTokens / token-aware 裁剪（2026-12-20）
 
 - provider 新增两个可选数字（`ai-settings.v1`，留空 = 不启用）：`contextWindow`

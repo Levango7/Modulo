@@ -208,6 +208,10 @@ const GATED_VUE_MODULES = [
   // 上下文预算 v2（2026-12-20）：离线 token 估算 + 窗口二分裁剪。
   // 纯函数、无 IO；是「发之前不发爆窗口」的唯一口径，必须锁住。
   'src/vue/tokenBudget.ts',
+  // 本地用量台账 v3（2026-12-20）：按月桶累计、读档清洗、月预算状态。
+  // 纯函数 + 一层内存存储胶水；坏了不报错只会算错月账，必须钉住。
+  'src/vue/usageLedger.ts',
+  'src/vue/useUsageLedger.ts',
 ]
 
 /** 仓库内按源码解析引擎包（与 vite.config.ts 同一条约定） */
@@ -457,6 +461,9 @@ export default defineConfig({
         // 上下文预算 v2（2026-12-20）：估算是启发式（ASCII ÷4 / 非 ASCII 1），
         // fit 的二分与 over 两条路都被 tests/vue/tokenBudget.test.ts 钉住 —— 实测后锁满。
         'src/vue/tokenBudget.ts': { branches: 100 },
+        // 本地用量台账 v3（2026-12-20）：洗档 / 跨月 / 裁剪 / 预算四态全覆盖后锁满。
+        'src/vue/usageLedger.ts': { branches: 100 },
+        'src/vue/useUsageLedger.ts': { branches: 100 },
 
         // ── 逐文件棘轮：6 个低于 90 的引擎文件 ─────────────────────────────
         'packages/engine/src/breakpoints.ts': { branches: 75 },

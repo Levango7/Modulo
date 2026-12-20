@@ -15,6 +15,7 @@ import type { AiProvider } from '../../src/vue/aiSettings'
 import type { ToolResult } from '../../src/vue/aiChat'
 import type { ToolSpecLite } from '../../src/vue/aiActions'
 import { createTasks } from '../../src/vue/useTasks'
+import { createUsageLedger } from '../../src/vue/useUsageLedger'
 import { memoryStorage } from '../../src/vue/store'
 
 const provider = (
@@ -69,6 +70,8 @@ function make(
     /** F-20：打开自动补一轮 */
     autoCorrect?: boolean
     onBeginTask?: (tasks: ReturnType<typeof createTasks>, id: string) => void
+    /** v3：月用量台账（真实 composable；不传 = 不上报） */
+    usageLedger?: ReturnType<typeof createUsageLedger>
   } = {},
 ): Harness {
   const run = createAgentRunControl()
@@ -138,6 +141,7 @@ function make(
     excerptOf: () => '',
     sessions: { activeId: ref<string | null>(null), refresh: vi.fn() },
     tasks,
+    usageLedger: over.usageLedger ?? null,
     taskQueue: null,
     agentStream,
     currentTaskId: () => taskId,
@@ -278,6 +282,44 @@ describe('C11.3 agentTurn：运行循环', () => {
       totalTokens: 36,
       calls: 2,
     })
+  })
+
+  it('用量台账 v3：usage 事件同时进月台账（没有任务也记）；任务账本的 run.usage 照旧', async () => {
+    const ledger = createUsageLedger(memoryStorage(), () => new Date(2026, 11, 20).getTime())
+    const h = make({
+      withTasks: true,
+      usageLedger: ledger,
+      script: () => [
+        { t: 'usage', usage: { promptTokens: 100, completionTokens: 20, totalTokens: 120 } },
+        { t: 'text', delta: 'hi' },
+        { t: 'done', reason: 'stop' },
+      ],
+    })
+    await h.api.runTurn('你好', [], [])
+    expect(ledger.month.value).toEqual({
+      promptTokens: 100,
+      completionTokens: 20,
+      totalTokens: 120,
+      calls: 1,
+    })
+    expect(h.tasks!.tasks.value[0]!.runs[0]!.usage).toEqual({
+      promptTokens: 100,
+      completionTokens: 20,
+      totalTokens: 120,
+      calls: 1,
+    })
+    // 没有任务账本的调用（tasks: null）也进月台账
+    const ledger2 = createUsageLedger(memoryStorage(), () => new Date(2026, 11, 20).getTime())
+    const h2 = make({
+      usageLedger: ledger2,
+      script: () => [
+        { t: 'usage', usage: { promptTokens: 10, completionTokens: 2, totalTokens: 12 } },
+        { t: 'text', delta: 'hi' },
+        { t: 'done', reason: 'stop' },
+      ],
+    })
+    await h2.api.runTurn('你好', [], [])
+    expect(ledger2.month.value?.totalTokens).toBe(12)
   })
 
   it('上下文预算 v2：配了 contextWindow，超长历史被 token-aware 裁剪后仍发送', async () => {
