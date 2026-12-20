@@ -67,6 +67,9 @@ export const TASK_RUN_EXECUTED_MAX = 120
 export const TASK_RUN_EXECUTED_KEY_MAX = 160
 /** 调度统一（2026-12-21）：run 标签（workflow 步骤名）的码点上限 */
 export const TASK_RUN_LABEL_MAX = 80
+/** Loop v2 checkpoint（2026-12-21）：待回灌工具结果最多留多少条 / 每条最多多少码点 */
+export const TASK_RUN_CHECKPOINT_MAX = 20
+export const TASK_RUN_CHECKPOINT_TEXT_MAX = 8000
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'cancelled'
 /** 终态（结算只认这三个） */
@@ -291,6 +294,21 @@ export interface TaskRun {
   executedCalls?: string[]
   /** 调度统一（2026-12-21）：这次运行的标签（workflow 的「第 N 步 · …」）；旧档没有 = 无 */
   label?: string
+  /**
+   * Loop v2 checkpoint（2026-12-21）：工具循环的中间态 —— 上一轮工具**已执行完、结果还没
+   * 回灌给模型**时落账，下一步请求被受理 / 任务结算后清除。崩溃后据此知道「停在哪一轮、
+   * 有哪些工具结果没回灌」。
+   */
+  checkpoint?: TaskRunCheckpoint
+}
+
+export interface TaskRunCheckpoint {
+  /** 下一步要发的请求 round（1 起） */
+  round: number
+  /** 待回灌到模型的工具结果行（`toolResultLine` 行文；最多 20 条） */
+  pending: string[]
+  /** 落账时刻（毫秒） */
+  at: number
 }
 
 /**
@@ -459,8 +477,11 @@ export function resumePrompt(task: Task): string {
     task.verification && !task.verification.ok && task.verification.reason
       ? `；上次核验未通过：${resumeOneLine(task.verification.reason)}`
       : ''
+  // Loop v2 checkpoint：上次工具循环停在哪一轮、还有多少条结果没回灌模型
+  const ck = task.runs[task.runs.length - 1]?.checkpoint
+  const checkpoint = ck ? `；上次停在工具循环第 ${ck.round} 轮，有 ${ck.pending.length} 条工具结果没回灌` : ''
   const head = goal ? `继续完成这个任务：${goal}` : '继续完成这个任务'
-  const suffixChars = Array.from(`${tail}${verify}`)
+  const suffixChars = Array.from(`${tail}${verify}${checkpoint}`)
   const suffix =
     suffixChars.length <= TASK_RESUME_MAX ? suffixChars.join('') : suffixChars.slice(0, TASK_RESUME_MAX).join('')
   const maxHead = Math.max(0, TASK_RESUME_MAX - Array.from(suffix).length)
@@ -569,6 +590,26 @@ function cleanRunUsage(v: unknown): RunUsage | undefined {
   }
 }
 
+/** Loop v2 checkpoint 读档清洗：坏形状 / 坏 round / 空 pending ⇒ undefined（丢字段不丢 run）。 */
+function cleanRunCheckpoint(v: unknown): TaskRunCheckpoint | undefined {
+  if (!isRec(v)) return undefined
+  const round = num(v.round)
+  const at = num(v.at)
+  if (round === null || round < 1 || at === null) return undefined
+  const pending: string[] = []
+  if (Array.isArray(v.pending)) {
+    for (const x of v.pending) {
+      if (typeof x !== 'string') continue
+      const clean = Array.from(x).slice(0, TASK_RUN_CHECKPOINT_TEXT_MAX).join('')
+      if (!clean.trim()) continue
+      pending.push(clean)
+      if (pending.length >= TASK_RUN_CHECKPOINT_MAX) break
+    }
+  }
+  if (!pending.length) return undefined
+  return { round: Math.min(TASK_RUN_ROUNDS_MAX, Math.floor(round)), pending, at: Math.floor(at) }
+}
+
 function cleanRun(v: unknown): TaskRun | null {
   if (!isRec(v)) return null
   const startedAt = num(v.startedAt)
@@ -604,6 +645,7 @@ function cleanRun(v: unknown): TaskRun | null {
     if (name && name.length <= TOOL_TRACE_NAME_MAX && ACCEPT_NAME_RE.test(name)) okTools.push(name)
   }
   const okUnique = [...new Set(okTools)].slice(-TASK_RUN_OK_TOOLS_MAX)
+  const checkpoint = cleanRunCheckpoint(v.checkpoint)
   return {
     conversationId: conv,
     startedAt,
@@ -618,6 +660,7 @@ function cleanRun(v: unknown): TaskRun | null {
       : {}),
     ...(executedCalls.length ? { executedCalls: executedCalls.slice(-TASK_RUN_EXECUTED_MAX) } : {}),
     ...(label ? { label } : {}),
+    ...(checkpoint ? { checkpoint } : {}),
   }
 }
 
@@ -1105,9 +1148,13 @@ export function settleTask(
 ): Task[] {
   return tasks.map((t) => {
     if (t.id !== id || t.status !== 'running') return t
-    const runs = t.runs.map((r, i) =>
-      i === t.runs.length - 1 && r.status === 'running' ? { ...r, status, endedAt: at } : r,
-    )
+    const runs = t.runs.map((r, i) => {
+      if (i !== t.runs.length - 1 || r.status !== 'running') return r
+      // 终态不保留「还有工具结果待回灌」的中间态
+      const copy: TaskRun = { ...r, status, endedAt: at }
+      delete copy.checkpoint
+      return copy
+    })
     return { ...t, status, runs, updatedAt: at }
   })
 }
@@ -1284,6 +1331,40 @@ export function labelLastRun(tasks: readonly Task[], id: string, label: string, 
   if (task.runs[runIdx]!.label === clean) return tasks
   const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, label: clean } : r))
   return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
+}
+
+/**
+ * Loop v2 checkpoint（2026-12-21）：把「工具续轮前」的中间态写到最近一次 run 上。
+ * 找不到任务 / 没有 run ⇒ 原引用；写的是调用方给的 checkpoint（已截断）。
+ */
+export function setRunCheckpoint(
+  tasks: readonly Task[],
+  id: string,
+  checkpoint: TaskRunCheckpoint,
+): readonly Task[] {
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = task.runs.length - 1
+  if (runIdx < 0) return tasks
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, checkpoint } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: checkpoint.at } : t))
+}
+
+/** 清除最近一次 run 的 checkpoint（续跑请求被受理 / 任务结算时）；没有 ⇒ 原引用。 */
+export function clearRunCheckpoint(tasks: readonly Task[], id: string): readonly Task[] {
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = task.runs.length - 1
+  if (runIdx < 0 || !task.runs[runIdx]!.checkpoint) return tasks
+  const runs = task.runs.map((r, i) => {
+    if (i !== runIdx) return r
+    const copy: TaskRun = { ...r }
+    delete copy.checkpoint
+    return copy
+  })
+  return tasks.map((t, i) => (i === idx ? { ...t, runs } : t))
 }
 
 /**

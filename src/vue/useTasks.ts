@@ -24,6 +24,8 @@ import {
   recordRunRound,
   markToolCallExecuted,
   labelLastRun,
+  setRunCheckpoint,
+  clearRunCheckpoint,
   serializeTasks,
   setTaskPlan,
   settleStaleTask,
@@ -34,6 +36,7 @@ import {
   markSelfCorrected,
   updatePlan,
   type Task,
+  type TaskRunCheckpoint,
   type TaskAcceptance,
   type TaskEndStatus,
   type TaskStepStatus,
@@ -80,6 +83,10 @@ export interface TasksApi {
   markToolCall(taskId: string, round: number, callId: string): void
   /** 调度统一（2026-12-21）：给最近一次 run 贴标签（workflow「第 N 步 · …」；只展示用） */
   labelRun(taskId: string, label: string): void
+  /** Loop v2 checkpoint：记下工具续轮前的中间态（待回灌工具结果）；找不到任务跳过 */
+  saveCheckpoint(taskId: string, checkpoint: TaskRunCheckpoint): void
+  /** Loop v2 checkpoint：清除最近一次 run 的 checkpoint（请求受理 / 任务结算） */
+  clearCheckpoint(taskId: string): void
   /** C5：用一份新计划替换任务计划（空计划 / 任务不存在时静默跳过） */
   setPlan(taskId: string, steps: readonly { title: string; status?: TaskStepStatus }[]): void
   /**
@@ -195,6 +202,14 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     labelRun(taskId, label) {
       const next = labelLastRun(tasks.value, taskId, label, stamp())
+      if (next !== tasks.value) commit([...next])
+    },
+    saveCheckpoint(taskId, checkpoint) {
+      const next = setRunCheckpoint(tasks.value, taskId, checkpoint)
+      if (next !== tasks.value) commit([...next])
+    },
+    clearCheckpoint(taskId) {
+      const next = clearRunCheckpoint(tasks.value, taskId)
       if (next !== tasks.value) commit([...next])
     },
     setPlan(taskId, steps) {

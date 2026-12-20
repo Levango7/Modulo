@@ -11,6 +11,19 @@
 
 ## 未发布
 
+### Loop v2 第 14 刀：完整 checkpoint（一）—— 工具续轮前的中间态落账（2026-12-21）
+
+- `TaskRun.checkpoint?: { round, pending, at }`：工具已执行、结果没回灌的中间态（pending 是
+  `toolResultLine` 行文，≤20 条 × ≤8000 码点）；读档清洗；旧档没有 = 无。
+- `setRunCheckpoint` / `clearRunCheckpoint` + `TasksApi.saveCheckpoint` / `clearCheckpoint`。
+- `agentTurn`：runToolPhase 在续轮 `streamTurn` 前 save；请求受理后 clear；`settleTask` 结算时也清
+  （`settleStaleTask` 不清 → 崩溃后仍留 checkpoint）。
+- `resumePrompt` 追加「上次停在工具循环第 N 轮，有 M 条工具结果没回灌」；TaskPanel 显示
+  `data-run-checkpoint` 一行。
+- **没有自动恢复执行**：不把 pending 回灌到新 run，仅提示；旧 checkpoint 无过期清理；E2E 未跑。
+- 测试：tasks +3、useTasks +1、agentTurn +1 → 单测 3352 → **3357 通过**（3359 条 / 181 文件）；
+  tasks 100% 覆盖；typecheck / build 绿。
+
 ### Loop v2 第 13 刀：标准工具消息协议（`assistant.tool_calls` + `role:"tool"`）（2026-12-21）
 
 - `OutgoingMsg` 加 `role:'tool'`、`tool_calls?`、`tool_call_id?`；`applyNativeToolProtocol(messages, turns)`

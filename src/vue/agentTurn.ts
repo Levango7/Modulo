@@ -53,7 +53,7 @@ import { toolElapsedMs, type ToolAsk } from './toolExec'
 import { historyCharsOf } from './historyPolicy'
 import type { TraceDecision } from './toolTrace'
 import { estimateTokens, fitMessagesToWindow } from './tokenBudget'
-import { toolCallKey } from './tasks'
+import { toolCallKey, TASK_RUN_CHECKPOINT_MAX } from './tasks'
 
 /** 一轮对话。比 `ChatTurn` 多的是纯内存派生量（不落盘、不进历史）。 */
 export type Turn = ChatTurn & {
@@ -453,6 +453,8 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
         run,
         onStreamEvents,
       )
+      // Loop v2 checkpoint：这一轮请求已把待回灌工具结果交给模型 —— 中间态消费掉。
+      if (turnTaskId) deps.tasks?.clearCheckpoint?.(turnTaskId)
       if (!run.isCurrent(token)) {
         // 迟到响应只跳过 UI 回写，但任务账本仍要挂上这次会话（C3 的「查看会话」）
         deps.attachTaskConversation(turnTaskId, r.conversationId)
@@ -649,6 +651,15 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       notice.value = `工具轮次已用到上限（${MAX_TOOL_ROUNDS} 轮），正在让模型收尾总结…`
       await streamTurn(WRAP_UP_PROMPT, usedChips, [], round + 1, 'auto', pinnedTaskId ?? turnTaskId, true)
       return
+    }
+    // Loop v2 checkpoint（2026-12-21）：上一轮的 tool 已执行、结果还没回灌 —— 把「下一轮 round +
+    // 待回灌的工具结果行」落账；请求受理 / 结算后清除。
+    if (turnTaskId) {
+      deps.tasks?.saveCheckpoint?.(turnTaskId, {
+        round: round + 1,
+        pending: results.map(toolResultLine).slice(0, TASK_RUN_CHECKPOINT_MAX),
+        at: Date.now(),
+      })
     }
     await streamTurn(
       toolResultText(results.map(toolResultLine)),

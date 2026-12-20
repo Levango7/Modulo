@@ -971,4 +971,31 @@ describe('C11.3 agentTurn：运行循环', () => {
       vi.useRealTimers()
     }
   })
+
+  it('Loop v2 checkpoint：工具续轮前落账「下一轮 + 待回灌结果」，请求受理 / 完成后清除', async () => {
+    let mid: { round: number; pending: string[] } | null = null
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      script: (n) => {
+        if (n === 1) {
+          const run = h.tasks!.tasks.value[0]!.runs[0]!
+          mid = run.checkpoint ? { round: run.checkpoint.round, pending: run.checkpoint.pending } : null
+        }
+        return n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '看完了' }, { t: 'done', reason: 'stop' }]
+      },
+    })
+    await h.api.runTurn('看一眼', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    expect(mid).not.toBeNull()
+    expect(mid!.round).toBe(2)
+    expect(mid!.pending).toHaveLength(1)
+    expect(mid!.pending[0]).toContain('看一眼卡片')
+    expect(h.tasks!.tasks.value[0]!.runs[0]!.checkpoint).toBeUndefined()
+  })
 })

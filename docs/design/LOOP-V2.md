@@ -462,3 +462,38 @@
   `tool_call_id === 'x1'`、前一条 assistant 有 `tool_calls`；并给假 deps 补
   `toolSource = () => 'mcp'`（原来固定 null，生产由 toolSourceOf 标）。
 - 单测 3347 → **3352 通过**（3354 条 / 181 文件）；aiChat 分支覆盖保持 100%；typecheck / build 绿。
+
+---
+
+## Loop v2 · 第 14 刀：完整 checkpoint（一）—— 工具续轮前的中间态落账（2026-12-21）
+
+> Loop v2 最后一项。这一刀先把「上一轮工具已执行、结果还没回灌给模型」的中间态写到
+> `TaskRun.checkpoint`（round / pending / at）；**真正的「从 checkpoint 恢复执行」还没做**。
+
+- `TaskRun.checkpoint?: { round: number; pending: string[]; at: number }`：
+  `round` = 下一步要发的请求 round（1 起）；`pending` = `toolResultLine` 行文
+  （≤ `TASK_RUN_CHECKPOINT_MAX=20` 条，每条 ≤ `TASK_RUN_CHECKPOINT_TEXT_MAX=8000` 码点）；
+  读档清洗 `cleanRunCheckpoint`（坏形状 / 坏 round / 空 pending ⇒ 丢字段不丢 run）。
+- `setRunCheckpoint` / `clearRunCheckpoint` 纯函数 + `TasksApi.saveCheckpoint` / `clearCheckpoint`。
+- `agentTurn`：`runToolPhase` 在 `streamTurn(toolResultText(...))` 前
+  `deps.tasks?.saveCheckpoint?.(turnTaskId, { round: round + 1, pending: results.map(toolResultLine),
+  at: Date.now() })`；`agentStream.run` 受理后 `clearCheckpoint`；`settleTask` 结算 running run 时
+  也删 checkpoint（终态不留中间态）。`settleStaleTask` **不清** —— 崩溃后 stale cancelled 的任务
+  仍留 checkpoint。
+- `resumePrompt`：有 checkpoint 时追加「；上次停在工具循环第 N 轮，有 M 条工具结果没回灌」。
+- TaskPanel：run 行下显示「上次停在工具循环第 N 轮 · M 条工具结果没回灌」
+  （`data-run-checkpoint`）。
+
+### 边界（未做 = 还没自动接回）
+
+- **不会自动从 checkpoint 继续**：新 run（继续任务）不会把 pending 结果带回去，只是
+  `resumePrompt` / 任务页告诉用户 / 模型「上次停在…」。真正「恢复执行」仍未实现。
+- checkpoint 只在 TaskRun 上（会话 turns 不进盘）；`pending` 只存行文，不存原始 ToolResult。
+- 崩溃后的旧 checkpoint 没有过期清理；E2E 未跑。
+
+### 测试
+
+- `tasks.test.ts` +3：set / clear 各分支、settle 清、resumePrompt 带提示、读档清洗（截断 / 钳制）。
+- `useTasks.test.ts` +1：save / clear 落盘重开；`agentTurn.test.ts` +1：请求 2 时 checkpoint
+  （round 2 / pending 1 条）在，完成后 undefined。
+- 单测 3352 → **3357 通过**（3359 条 / 181 文件）；tasks 覆盖保持 100%；typecheck / build 绿。

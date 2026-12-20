@@ -509,3 +509,25 @@ describe('Loop v2：markToolCall 幂等键落盘', () => {
     expect(storage.get(TASKS_DOC_KEY)).toBe(before)
   })
 })
+
+describe('Loop v2 checkpoint 落盘', () => {
+  it('saveCheckpoint / clearCheckpoint 落盘重开读得回；重复 / 找不到任务不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('整理')
+    a.saveCheckpoint(t.id, { round: 2, pending: ['调用「x」：ok'], at: 50 })
+    expect(a.tasks.value[0]!.runs[0]!.checkpoint!.round).toBe(2)
+    expect(createTasks(storage, at(200)).tasks.value[0]!.runs[0]!.checkpoint!.pending).toEqual([
+      '调用「x」：ok',
+    ])
+    const before = storage.get(TASKS_DOC_KEY)
+    a.saveCheckpoint('missing', { round: 2, pending: ['x'], at: 50 })
+    a.clearCheckpoint('missing')
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+    a.clearCheckpoint(t.id)
+    expect(a.tasks.value[0]!.runs[0]!.checkpoint).toBeUndefined()
+    const cleared = storage.get(TASKS_DOC_KEY)
+    a.clearCheckpoint(t.id)
+    expect(storage.get(TASKS_DOC_KEY)).toBe(cleared)
+  })
+})

@@ -29,6 +29,8 @@ import {
   runListLabel,
   recordRunRound,
   labelLastRun,
+  setRunCheckpoint,
+  clearRunCheckpoint,
   serializeTasks,
   setTaskPlan,
   markSelfCorrected,
@@ -46,6 +48,8 @@ import {
   TASK_RESUME_MAX,
   TASK_RUN_ROUNDS_MAX,
   TASK_RUN_LABEL_MAX,
+  TASK_RUN_CHECKPOINT_MAX,
+  TASK_RUN_CHECKPOINT_TEXT_MAX,
   TASK_RUNS_MAX,
   TASK_RUN_TOOLS_MAX,
   TASKS_MAX,
@@ -2214,5 +2218,90 @@ describe('调度统一：run 标签（workflow 第 N 步）', () => {
     expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.label).toBeUndefined()
     doc.tasks[0].runs[0].label = 'b'.repeat(TASK_RUN_LABEL_MAX + 5)
     expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.label).toBe('b'.repeat(TASK_RUN_LABEL_MAX))
+  })
+})
+
+describe('Loop v2 checkpoint：工具续轮前的中间态（待回灌工具结果）', () => {
+  const cp = (over: Record<string, unknown> = {}) => ({
+    round: 2,
+    pending: ['调用「x」：ok'],
+    at: 10,
+    ...over,
+  })
+
+  it('set / clear：只写最近一次 run；找不到任务 / 无 run / 没有 checkpoint → 原引用', () => {
+    const list = [newTask('x', 't1', 1), newTask('y', 't2', 1)]
+    const l = setRunCheckpoint(list, 't1', cp())
+    expect(l[1]).toBe(list[1])
+    expect(l[0]!.runs[0]!.checkpoint).toEqual(cp())
+    expect(l[0]!.updatedAt).toBe(10)
+    expect(setRunCheckpoint(l, 'nope', cp())).toBe(l)
+    const noRuns: Task = { ...T(), runs: [] }
+    const nr = [noRuns]
+    expect(setRunCheckpoint(nr, 't1', cp())).toBe(nr)
+    expect(clearRunCheckpoint(l, 'nope')).toBe(l)
+    expect(clearRunCheckpoint(nr, 't1')).toBe(nr)
+    const cleared = clearRunCheckpoint(l, 't1')
+    expect(cleared[0]!.runs[0]!.checkpoint).toBeUndefined()
+    expect('checkpoint' in cleared[0]!.runs[0]!).toBe(false)
+    expect(clearRunCheckpoint(cleared, 't1')).toBe(cleared)
+    const two = startRun(l, 't1', 5)
+    const after = clearRunCheckpoint(two, 't1')
+    expect(after[0]!.runs[0]!.checkpoint).toEqual(cp())
+    expect(after[0]!.runs[1]!.checkpoint).toBeUndefined()
+    const twoCleared = clearRunCheckpoint(setRunCheckpoint(two, 't1', cp()), 't1')
+    expect(twoCleared[0]!.runs[0]!.checkpoint).toEqual(cp())
+    expect(twoCleared[0]!.runs[1]!.checkpoint).toBeUndefined()
+  })
+
+  it('settleTask 结算时清掉 checkpoint；resumePrompt 带「第 N 轮 / M 条工具结果没回灌」', () => {
+    const l = setRunCheckpoint([newTask('x', 't1', 1)], 't1', cp())
+    const s = settleTask(l, 't1', 'failed', 20)
+    expect(s[0]!.runs[0]!.checkpoint).toBeUndefined()
+    expect(s[0]!.status).toBe('failed')
+    const p = setRunCheckpoint([newTask('整理文档', 't1', 1)], 't1', cp({ round: 3, pending: ['a', 'b'] }))
+    expect(resumePrompt(p[0]!)).toContain('第 3 轮')
+    expect(resumePrompt(p[0]!)).toContain('2 条工具结果没回灌')
+    expect(resumePrompt(newTask('整理文档', 't1', 1))).not.toContain('工具循环')
+    // 旧档案没有 checkpoint（undefined）也不该炸
+    expect(resumePrompt({ ...newTask('整理文档', 't1', 1), runs: [] })).not.toContain('工具循环')
+  })
+
+  it('读档清洗：坏 checkpoint 丢字段不丢 run；pending 截条数 / 每条截码点；round 钳上限', () => {
+    const base = newTask('x', 't1', 1)
+    const doc = JSON.parse(serializeTasks([base]))
+    const run = doc.tasks[0].runs[0]
+    run.checkpoint = { round: 2, pending: ['  ', 3, '调用「x」：ok'], at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint).toEqual({
+      round: 2,
+      pending: ['调用「x」：ok'],
+      at: 5,
+    })
+    run.checkpoint = 'nope'
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint).toBeUndefined()
+    run.checkpoint = { round: 0, pending: ['x'], at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint).toBeUndefined()
+    run.checkpoint = { round: 2, pending: ['x'] }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint).toBeUndefined()
+    run.checkpoint = { pending: ['x'], at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint).toBeUndefined()
+    run.checkpoint = { round: 2, pending: 'x', at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint).toBeUndefined()
+    run.checkpoint = { round: 2, pending: ['  ', 'x'], at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint!.pending).toEqual(['x'])
+    run.checkpoint = { round: 2, pending: ['a'.repeat(TASK_RUN_CHECKPOINT_TEXT_MAX + 5)], at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint!.pending[0]!.length).toBe(
+      TASK_RUN_CHECKPOINT_TEXT_MAX,
+    )
+    run.checkpoint = {
+      round: 2,
+      pending: Array.from({ length: TASK_RUN_CHECKPOINT_MAX + 5 }, (_, i) => `p${i}`),
+      at: 5,
+    }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint!.pending).toHaveLength(
+      TASK_RUN_CHECKPOINT_MAX,
+    )
+    run.checkpoint = { round: 2_000_000, pending: ['x'], at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint!.round).toBe(TASK_RUN_ROUNDS_MAX)
   })
 })

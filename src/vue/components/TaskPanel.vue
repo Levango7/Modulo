@@ -554,6 +554,13 @@ async function resume(t: Task): Promise<void> {
                 <span v-if="r.rounds" :data-run-rounds="t.id + ':' + i">最后请求：第 {{ r.rounds }} 轮</span>
               </div>
               <p class="tp-run-tools" :data-run-tools="t.id + ':' + i">{{ formatRunTools(r.tools) }}</p>
+              <p
+                v-if="r.checkpoint"
+                class="tp-run-checkpoint"
+                :data-run-checkpoint="t.id + ':' + i"
+              >
+                上次停在工具循环第 {{ r.checkpoint.round }} 轮 · {{ r.checkpoint.pending.length }} 条工具结果没回灌
+              </p>
               <p v-if="r.usage" class="tp-run-usage" :data-run-usage="t.id + ':' + i">用量：{{ usageText(r.usage) }}</p>
               <!-- F-16：这次运行的动作计划（采纳后逐条写回状态；与执行链同一次运行） -->
               <details v-if="runPlan(r).length" class="tp-run-plan" :data-run-plan="t.id + ':' + i">

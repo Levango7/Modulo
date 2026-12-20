@@ -665,3 +665,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-21**：Loop v2 第 13 刀 —— 标准工具消息协议：TS `applyNativeToolProtocol`
   → `assistant(tool_calls)` + `role:'tool'`；Rust `Msg` 可选 `tool_calls` / `tool_call_id`
   （skip 序列化）+ history_view 投影。只投最近一轮；Rust 未全量编译（mini-crate 验过 protocol/request）。
+- **2026-12-21**：Loop v2 第 14 刀 —— 完整 checkpoint（一）：`TaskRun.checkpoint` 存
+  `{ round, pending, at }`；runToolPhase 续轮前 save、请求受理 / settle 时 clear、
+  `settleStaleTask` 保留；resumePrompt / TaskPanel 显示。**尚未自动从 checkpoint 恢复执行**。
