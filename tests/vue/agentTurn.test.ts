@@ -998,4 +998,25 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(mid!.pending[0]).toContain('看一眼卡片')
     expect(h.tasks!.tasks.value[0]!.runs[0]!.checkpoint).toBeUndefined()
   })
+
+  it('Loop v2 checkpoint 恢复：上一 run 有 checkpoint ⇒ 新 run 首条 user 文本带「checkpoint 恢复」+ pending', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      onBeginTask: (tasks, id) => {
+        tasks.saveCheckpoint(id, { round: 2, pending: ['调用「看一眼卡片」：ok'], at: 1 })
+        tasks.reopen(id)
+      },
+      script: () => [{ t: 'text', delta: '接着做' }, { t: 'done', reason: 'stop' }],
+    })
+    await h.api.runTurn('继续做完', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    const first = h.requests[0]!.messages.at(-1)!
+    expect(first.role).toBe('user')
+    expect(first.content).toContain('checkpoint 恢复')
+    expect(first.content).toContain('调用「看一眼卡片」：ok')
+    expect(first.content).toContain('继续做完')
+    expect(h.tasks!.tasks.value[0]!.runs[0]!.checkpoint).toBeDefined()
+    expect(h.tasks!.tasks.value[0]!.runs[1]!.checkpoint).toBeUndefined()
+  })
 })

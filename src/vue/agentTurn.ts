@@ -53,7 +53,7 @@ import { toolElapsedMs, type ToolAsk } from './toolExec'
 import { historyCharsOf } from './historyPolicy'
 import type { TraceDecision } from './toolTrace'
 import { estimateTokens, fitMessagesToWindow } from './tokenBudget'
-import { toolCallKey, TASK_RUN_CHECKPOINT_MAX } from './tasks'
+import { toolCallKey, TASK_RUN_CHECKPOINT_MAX, checkpointRestoreText } from './tasks'
 
 /** 一轮对话。比 `ChatTurn` 多的是纯内存派生量（不落盘、不进历史）。 */
 export type Turn = ChatTurn & {
@@ -228,9 +228,14 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       (turnTaskId ? tasks?.tasks.value.find((t) => t.id === turnTaskId) : undefined) ??
       (streamConv.value && tasks ? tasks.findByConversation(streamConv.value) : undefined)
     const turnRunStartedAt = turnTask?.runs[turnTask.runs.length - 1]?.startedAt
+    // Loop v2 checkpoint 恢复（2026-12-21）：续任务的新 run 开头把上一 run 还没回灌的工具结果
+    // 带进首条 user 文本（只有 round 1 / 用户输入 / 上一 run 有 checkpoint 时）。
+    const prevCheckpoint =
+      round === 1 && origin === 'user' ? turnTask?.runs[turnTask.runs.length - 2]?.checkpoint : undefined
+    const firstText = prevCheckpoint ? `${text}\n\n${checkpointRestoreText(prevCheckpoint)}` : text
     turns.value = [
       ...turns.value,
-      { role: 'user', content: text, status: 'done', error: null },
+      { role: 'user', content: firstText, status: 'done', error: null },
       {
         role: 'assistant',
         content: '',

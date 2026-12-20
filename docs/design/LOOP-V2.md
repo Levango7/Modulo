@@ -497,3 +497,36 @@
 - `useTasks.test.ts` +1：save / clear 落盘重开；`agentTurn.test.ts` +1：请求 2 时 checkpoint
   （round 2 / pending 1 条）在，完成后 undefined。
 - 单测 3352 → **3357 通过**（3359 条 / 181 文件）；tasks 覆盖保持 100%；typecheck / build 绿。
+
+---
+
+## Loop v2 · 第 15 刀：完整 checkpoint（二）—— 续任务时把待回灌结果带进新 run（2026-12-21）
+
+- `checkpointRestoreText(cp)`（tasks.ts）：一段 user 文本 ——
+  「（checkpoint 恢复）上次工具循环停在第 N 轮前，下面 M 条工具结果已经执行但还没回灌给你：\n
+  - …\n请基于这些结果接着做；已经执行过的操作不要重复做。」
+  按码点截 `TASK_RUN_CHECKPOINT_RESTORE_MAX = 12000`，超长加「…（已截断）」。
+- `agentTurn.streamTurn`：当 `round === 1 && origin === 'user'` 且
+  `turnTask.runs[turnTask.runs.length - 2]?.checkpoint` 存在 → 首条 user 文本变成
+  `text + '\n\n' + checkpointRestoreText(prevCheckpoint)`；其余轮逐字不变。
+  看 `runs[-2]` 是因为 `beginTask` 的 `reopen` 把新 run 追加到了最后一条 —— checkpoint 在**前一条**。
+- 所以「继续任务」的草稿（`resumePrompt` 已带「上次停在…」）+ 新输入发出去后，新 run 一开头
+  就收到完整的 pending 工具结果，而不是一个空转的「继续完成」。
+- 旧 run 的 checkpoint 不清（留在历史）；新 run 正常结束 / 结算后 latest 没有 checkpoint，
+  `resumePrompt` 也不再提示。
+
+### 边界 / 仍缺
+
+- 是「接回提示文本」（pending 是 `toolResultLine` 行文），不是重新回放 `tool_calls` 结构。
+- **跨 run 幂等没有做**：新 run 的 `executedCalls` 是空的 —— 模型如果重调同一工具，会再执行。
+  （旧 run 的幂等键不继承；提示里说了「不要重复做」。）
+- 只在首条 user 注入（同一会话在上一 run 有 checkpoint 时发任意一句都会带）；不自动发起 run，
+  仍要用户点「继续任务」并发送。
+- 旧 checkpoint 不过期；E2E 未跑。
+
+### 测试
+
+- `tasks.test.ts` +1：`checkpointRestoreText` 文案（轮次 / 条数 / 行 / 「不要重复做」）+ 超长截断。
+- `agentTurn.test.ts` +1：`onBeginTask` 里 `saveCheckpoint` + `reopen` 模拟「继续任务」→
+  首条 user content 含「checkpoint 恢复」/ pending 行 / 原输入；旧 run checkpoint 仍在、新 run 无。
+- 单测 3357 → **3359 通过**（3361 条 / 181 文件）；tasks 100% 覆盖；typecheck / build 绿。

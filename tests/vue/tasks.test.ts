@@ -31,6 +31,7 @@ import {
   labelLastRun,
   setRunCheckpoint,
   clearRunCheckpoint,
+  checkpointRestoreText,
   serializeTasks,
   setTaskPlan,
   markSelfCorrected,
@@ -50,6 +51,7 @@ import {
   TASK_RUN_LABEL_MAX,
   TASK_RUN_CHECKPOINT_MAX,
   TASK_RUN_CHECKPOINT_TEXT_MAX,
+  TASK_RUN_CHECKPOINT_RESTORE_MAX,
   TASK_RUNS_MAX,
   TASK_RUN_TOOLS_MAX,
   TASKS_MAX,
@@ -2303,5 +2305,16 @@ describe('Loop v2 checkpoint：工具续轮前的中间态（待回灌工具结�
     )
     run.checkpoint = { round: 2_000_000, pending: ['x'], at: 5 }
     expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint!.round).toBe(TASK_RUN_ROUNDS_MAX)
+  })
+
+  it('checkpointRestoreText：带 round / 条数 / 每个 pending；超长截断', () => {
+    const text = checkpointRestoreText(cp({ round: 3, pending: ['调用「x」：a', '调用「y」：b'] }))
+    expect(text).toContain('第 3 轮')
+    expect(text).toContain('下面 2 条')
+    expect(text).toContain('- 调用「x」：a')
+    expect(text).toContain('不要重复做')
+    const long = checkpointRestoreText(cp({ pending: ['a'.repeat(TASK_RUN_CHECKPOINT_RESTORE_MAX + 100)] }))
+    expect(long).toContain('已截断')
+    expect(Array.from(long).length).toBeLessThan(13000)
   })
 })

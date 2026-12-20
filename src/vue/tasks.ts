@@ -70,6 +70,8 @@ export const TASK_RUN_LABEL_MAX = 80
 /** Loop v2 checkpoint（2026-12-21）：待回灌工具结果最多留多少条 / 每条最多多少码点 */
 export const TASK_RUN_CHECKPOINT_MAX = 20
 export const TASK_RUN_CHECKPOINT_TEXT_MAX = 8000
+/** Loop v2 checkpoint 恢复文本的码点上限（恢复不是把所有上下文再灌一遍） */
+export const TASK_RUN_CHECKPOINT_RESTORE_MAX = 12000
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'cancelled'
 /** 终态（结算只认这三个） */
@@ -1365,6 +1367,19 @@ export function clearRunCheckpoint(tasks: readonly Task[], id: string): readonly
     return copy
   })
   return tasks.map((t, i) => (i === idx ? { ...t, runs } : t))
+}
+
+/**
+ * Loop v2 checkpoint 恢复（2026-12-21）：把上一 run 的待回灌工具结果折成一段 user 文本
+ * （接在「继续任务」的新输入后面）。超长按码点截断。
+ */
+export function checkpointRestoreText(cp: TaskRunCheckpoint): string {
+  const head = `（checkpoint 恢复）上次工具循环停在第 ${cp.round} 轮前，下面 ${cp.pending.length} 条工具结果已经执行但还没回灌给你：`
+  const all = cp.pending.map((s) => `- ${s}`).join('\n')
+  const chars = Array.from(all)
+  const body = chars.slice(0, TASK_RUN_CHECKPOINT_RESTORE_MAX).join('')
+  const cut = chars.length > TASK_RUN_CHECKPOINT_RESTORE_MAX ? '…（已截断）' : ''
+  return `${head}\n${body}${cut}\n请基于这些结果接着做；已经执行过的操作不要重复做。`
 }
 
 /**

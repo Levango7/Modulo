@@ -668,3 +668,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-21**：Loop v2 第 14 刀 —— 完整 checkpoint（一）：`TaskRun.checkpoint` 存
   `{ round, pending, at }`；runToolPhase 续轮前 save、请求受理 / settle 时 clear、
   `settleStaleTask` 保留；resumePrompt / TaskPanel 显示。**尚未自动从 checkpoint 恢复执行**。
+- **2026-12-21**：Loop v2 第 15 刀 —— 续任务恢复：`checkpointRestoreText` + streamTurn 在
+  round 1 / user 时把 `runs[-2].checkpoint.pending` 串进首条 user 文本；仍是提示文本不是
+  tool_calls 回放；跨 run 幂等未做。

@@ -11,6 +11,18 @@
 
 ## 未发布
 
+### Loop v2 第 15 刀：完整 checkpoint（二）—— 续任务时把待回灌结果带进新 run（2026-12-21）
+
+- 新增 `checkpointRestoreText(cp)`：一段「（checkpoint 恢复）…」user 文本，列出 pending 工具结果，
+  码点截 `TASK_RUN_CHECKPOINT_RESTORE_MAX = 12000`，超长标「…（已截断）」。
+- `agentTurn.streamTurn`：round 1 / origin user / `turnTask.runs[-2].checkpoint` 存在 →
+  首条 user 文本 = 原输入 + 恢复文本；其余轮不变。看 runs[-2] 因为 beginTask 的 reopen 追加了
+  最后一条 run（checkpoint 在前一条）。
+- 「继续任务」（resumePrompt 已带提示）发出去后，新 run 开头就能看到完整的 pending 工具结果。
+- 边界：不是回放 tool_calls 结构；**跨 run 幂等未做**（新 run executedCalls 为空，模型重调同一
+  工具会再执行）；只在首条 user 注入，仍要用户点继续并发；旧 checkpoint 不过期；E2E 未跑。
+- 测试：tasks +1、agentTurn +1 → 单测 3357 → **3359 通过**（3361 条 / 181 文件）；tasks 100% 覆盖。
+
 ### Loop v2 第 14 刀：完整 checkpoint（一）—— 工具续轮前的中间态落账（2026-12-21）
 
 - `TaskRun.checkpoint?: { round, pending, at }`：工具已执行、结果没回灌的中间态（pending 是
