@@ -11,6 +11,17 @@
 
 ## 未发布
 
+### Loop v2 第 18 刀：标准工具消息协议补齐全部工具轮（2026-12-21）
+
+- 重写 `applyNativeToolProtocol`：kept 是 done turns 的后缀 → 用 `doneIdx` 映射回 turns 下标；
+  每条合成 `（工具结果）` user 消息都向前找最近的带 `tools.steps` 的 assistant，投成
+  `assistant(tool_calls)` + `role:"tool"`（不只最近一轮）；找不到的保留原样；一条没改返回原引用。
+- 依赖 kept 顺序与 turns 的映射（`offset = doneIdx.length - kept.length`，`<0` 原样返回）；
+  去掉旧的「只看末条」判据。
+- 边界：只在内存 turns 带 tools 时生效（刷新历史回填的没有 tools，仍是合成 user 文本）；
+  历史落盘仍无 tool_calls；E2E 未跑。
+- 测试：aiChat +2 → 单测 3366 → **3368 通过**（3370 条 / 181 文件）；aiChat 覆盖 100%。
+
 ### Loop v2 第 17 刀：语义级幂等（同名同参数）—— 只对恢复继承来的 sig 键生效（2026-12-21）
 
 - `toolCallSigKey(name, args)`：canonical JSON（对象键排序）+ FNV-1a 32 位 base36 →

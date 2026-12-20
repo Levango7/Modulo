@@ -677,3 +677,7 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-21**：Loop v2 第 17 刀 —— 语义级幂等：`toolCallSigKey`（同名同参数 canonical hash）
   + `markToolSignature`；只在恢复继承来的 `inheritedSigs` 里判定（同 run 重复调用照常执行，
   否则 eval round-limit 红）。只对上一 run。
+- **2026-12-21**：Loop v2 第 18 刀 —— 标准工具消息协议补齐全部工具轮：`applyNativeToolProtocol`
+  改用 kept ↔ done turns 下标对齐，把 kept 里每条合成 `（工具结果）` user 都投成
+  assistant(tool_calls) + `role:"tool"`；找不到对应轮原样保留。刷新回填的 turns 无 tools，
+  仍是老形状。

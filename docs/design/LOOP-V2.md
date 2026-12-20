@@ -593,3 +593,37 @@
 - `useTasks.test.ts` +1：markToolSignature 落盘；`agentTurn.test.ts` +1：恢复后新 id 同名同参 →
   跳过 runStep（`executedCalls` 里带 sig 键）。
 - 单测 3362 → **3366 通过**（3368 条 / 181 文件）；tasks 覆盖 100%；typecheck / build 绿。
+
+---
+
+## Loop v2 · 第 18 刀：标准工具消息协议补齐全部工具轮（2026-12-21）
+
+> 第 13 刀只投「最近一轮」的合成工具结果，更早的工具轮还是合成 user 文本。这一刀把 kept
+> 历史里**每一轮**都投成 `assistant(tool_calls)` → `role:"tool"`。
+
+- 重写 `applyNativeToolProtocol(messages, turns)`（aiChat.ts）：
+  - `compactHistory` 的 kept 是 done turns 的后缀 → 用 `doneIdx`（`status==='done'` 且正文非空）
+    把每条 kept 消息映射回 turns 下标；`offset = doneIdx.length - kept.length`，`<0` ⇒ 原样返回；
+  - 每条 kept 消息：若 `role==='user' && isActionResult(content)`，从对应 turn 往前找最近的
+    带 `tools.steps` 的 assistant；找到 ⇒ 前一条 assistant 文本并进带 `tool_calls` 的 assistant
+    （若在 out 里），补 `role:"tool"` 消息；找不到 ⇒ 该条原样保留；
+  - 一条都没改 ⇒ 返回**原数组引用**（旧行为 / 无工具 turns / 未对齐时逐字不变）。
+  - 去掉了「只看末条消息」的旧判据 —— 中间、更早的合成 user 也会被投。
+- 对齐依据是 buildMessages 的 kept 顺序（done turns 的后缀），与 token 预算二分（buildFor 反复调用）
+  自动一致。
+
+### 边界 / 仍缺
+
+- 只对**内存里 turns 还带 `tools.steps`** 的轮次生效：刷新 / 历史回填（`turnsFromHistory`）的
+  done turn 没有 tools → 只留下合成 user 文本（`（工具结果）…`），不会变成标准形状。
+- 配对是「向前找最近一条带 tools 的 assistant」，不是严格相邻校验（正常 turn 序列相邻）。
+- 历史落盘（Rust HistoryMsg）仍无 tool_calls（第 13 刀的单向投影不变）。
+- E2E 未跑。
+
+### 测试
+
+- `aiChat.test.ts` +2：两轮工具（先加 / 再看）→ 角色序列
+  `system,user,assistant,tool,assistant,tool`；kept 首条就是合成 user（前一条 assistant 文本被
+  预算裁掉）→ 仍补 `assistant(tool_calls)` + tool。
+- 原有 5 条 `applyNativeToolProtocol` 用例全过；单测 3366 → **3368 通过**（3370 条 / 181 文件）；
+  aiChat 覆盖 100%；typecheck / build 绿。

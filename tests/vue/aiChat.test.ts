@@ -1290,4 +1290,43 @@ describe('标准工具消息协议 applyNativeToolProtocol（2026-12-21）', () 
     }>
     expect(out[1]!.tool_calls![0]!.function.arguments).toBe('{}')
   })
+
+  it('全部工具轮都投成标准形状（不只最近一轮）', () => {
+    const syn1 = { ...syn, content: toolResultText(['第一轮']) }
+    const syn2 = { ...syn, content: toolResultText(['第二轮']) }
+    const turns = [
+      { role: 'user', content: '目标', status: 'done', error: null },
+      asst('先加', [step({ id: 'a1', name: 'todo_add', args: { text: 'A' } })]),
+      syn1,
+      asst('再看', [step({ id: 'b1', name: 'context_read', result: '清单', args: {} })]),
+      syn2,
+      { role: 'assistant', content: '', status: 'streaming', error: null },
+    ]
+    const messages = [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: '目标' },
+      { role: 'assistant', content: '先加' },
+      { role: 'user', content: syn1.content },
+      { role: 'assistant', content: '再看' },
+      { role: 'user', content: syn2.content },
+    ]
+    const out = proj(messages, turns) as unknown as Array<Record<string, any>>
+    expect(out.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'assistant', 'tool'])
+    expect(out[2]!.content).toBe('先加')
+    expect(out[2]!.tool_calls[0]).toMatchObject({ id: 'a1', type: 'function', function: { name: 'todo_add' } })
+    expect(out[3]).toMatchObject({ role: 'tool', tool_call_id: 'a1' })
+    expect(out[4]!.content).toBe('再看')
+    expect(out[4]!.tool_calls[0]).toMatchObject({ id: 'b1' })
+    expect(out[5]).toMatchObject({ role: 'tool', tool_call_id: 'b1' })
+    expect(out[5]!.content).toContain('清单')
+  })
+
+  it('前一条 assistant 文本被预算裁掉 / kept 首条就是合成 user → 仍补 assistant(tool_calls)', () => {
+    const turns = [asst('被裁掉', [step()]), syn, { role: 'assistant', content: '', status: 'streaming', error: null }]
+    const out = proj([{ role: 'user', content: syn.content }], turns) as unknown as Array<Record<string, any>>
+    expect(out).toHaveLength(2)
+    expect(out[0]).toMatchObject({ role: 'assistant', content: '被裁掉' })
+    expect(out[0]!.tool_calls[0]).toMatchObject({ id: 'call_1' })
+    expect(out[1]).toMatchObject({ role: 'tool', tool_call_id: 'call_1' })
+  })
 })
