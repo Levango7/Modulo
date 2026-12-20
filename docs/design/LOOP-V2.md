@@ -168,3 +168,52 @@
 - `useCron.test.ts` +2：tick 建任务 + usage → run.usage + done → settle done + attachRun；
   找不到 provider → failed；错误帧 → failed。单测 3326 → **3328 通过**（3330 条 / 180 文件）。
 - 覆盖率：`useCron.ts` 分支 78.65%（旧地板 75）。
+
+---
+
+## Loop v2 · 第 5 刀：调度统一第 2 小步 —— 后台 agent 宿主 + 串行队列（2026-12-21）
+
+> 正本另见 [SCHEDULED-AGENT.md](SCHEDULED-AGENT.md)。这一刀把 cron / workflow 从直连
+> `ai_chat` 切到**同一个 agentTurn 循环**：后台宿主（独立 turns / run / busy / providerId /
+> 会话）+ `createScheduledRunner` 的**串行队列**（后台并发度 1，FIFO）。前台聊天不受影响。
+
+### 新增 / 改动
+
+- `src/vue/scheduledAgent.ts`：`createScheduledRunner(host)` + `ScheduledRunAgent`。
+  `run(prompt, providerId)` 入队；`runOne` 每次 `host.reset()` → 设 `providerId` →
+  `await host.runTurn(prompt, [], [], 'user')` → 等 `busy` 回 false（工具续轮 / 收尾总结）→
+  读最后一条 assistant：`status==='error'` → `{ error }`；空 turns → `notice` 或兜底；
+  否则 `{ text, conversationId }`。`runTurn` 抛错转 error 结果，队列不卡。`pending` / `running` 计数。
+- `useCron`：`CronOptions.runAgent`。给了 → `execute` 直接 `await runAgent(task.prompt, provider)`，
+  按结果 `record(ok/error …)` 后返回，**不直连 ai_chat、不自己建 task**（后台 host 的
+  beginTask/recordUsage/settle 全自动）。没给 → 旧直连路径（测试 / 老调用方 fallback）。
+  `!pick.ok` 仍然记一条 failed（tasks.start + settle）—— 那次触发发生过。
+- `useWorkflow`：`WorkflowOptions.runAgent`；`runStep()` 开头有则走 runner（替代
+  invoke ai_chat 的流式路径），首败即停与记录照旧。
+- `App.vue`：
+  - 在 cron / workflow 创建前放 `runScheduled` 占位（宿主未就绪时返回 error 文案）；
+  - `agentForeground` 之后创建**后台宿主**：`sessions: createAiSessions()`、`taskQueue: null`、
+    `overlayOpen: null`、`taskResume: null`，其余 deps 同前台（tasks / usageLedger /
+    actionExec / mcp / memoryEntries / excerptOf / autoCorrect）；
+  - **后台暂不放工具**：给宿主的 providers 把 `supportsTools` 置 false（写工具审批还没有
+    路由到后台 —— 不能让后台触发无人能点的审批）；`scheduledRun = scheduledRunner.run`。
+
+### 边界（仍缺，别当成已完成）
+
+- 后台宿主是第二个 `createAgentForeground` 实例：同一份 tasks / actionExec / mcpExecution，
+  但**没有**前台的会话 UI（后台对话不会出现在用户会话栏的当前会话里；ai_chat 仍会写历史）。
+- 工具关闭：后台 = 只用文字答复 / 无 @@act 原生调用的 agent 循环（轮次 / usage / 任务账本 /
+  auto-correct 都在）；真正的工具与审批路由是下一刀。
+- 未 E2E：后台 host + 真 IPC 的路径只有单测（假宿主）与 typecheck/build。
+- 并发：后台队列内部串行；它与前台 run 不互斥（共用 Rust 侧 chat 信号量决定真实并发度）。
+- workflow 的每一步是一次独立后台运行 / 独立 task（不是整个 workflow 一个 task）。
+- workflow 的 `runAgent` 抛错 / 失败会走首败即停（已有），无额外重试。
+
+### 测试
+
+- `scheduledAgent.test.ts` +4：FIFO / 并发度 1 / pending·running / reset·providerId；
+  抛错不卡队列；busy 仍 true 时等它回 false 再读结果；空 turns 的 notice / 兜底 / error turn。
+- `useCron.test.ts` +2：runAgent 注入后 invoke 不调用、结果/会话记 ok；error / 抛错记 error。
+- `useWorkflow.test.ts` +2：两步依次走 runner、invoke 不调用；error 首败即停。
+- 单测：3328 → **3336 通过**（3338 条 / 181 文件，含环境相关 probe 1 失败 1 跳过）；
+  排除 probe：3334 通过 / 1 跳过（180 文件）。覆盖率门禁绿（useCron 分支 79.79%）。

@@ -11,6 +11,22 @@
 
 ## 未发布
 
+### Loop v2 第 5 刀：调度统一第 2 小步 —— 后台 agent 宿主 + 串行队列（2026-12-21）
+
+- 新增 `src/vue/scheduledAgent.ts`：`createScheduledRunner(host)`（FIFO，后台并发度 1），
+  每次 `reset()` → 设 `providerId` → `host.runTurn(prompt, [], [], 'user')` → 等 busy 回 false →
+  读最后 assistant → `{ text, error?, conversationId }`；抛错转 error、队列不卡；`pending`/`running`。
+- `useCron` / `useWorkflow` 新增 `runAgent` 注入：给了就走后台 agent 循环（不再直连 ai_chat；
+  cron 的建任务 / usage / settle 交给后台宿主，避免双记）；不给 = 旧路径 fallback。
+- `App.vue`：在 agentForeground 之后建**第二个 createAgentForeground 后台宿主**（独立
+  `createAiSessions()`、`taskQueue: null`，共用 tasks / usageLedger / actionExec / mcp 等），
+  接到 `createScheduledRunner`；cron / workflow 的 `runScheduled` 占位在宿主就绪后回填。
+- **后台暂不放工具**（providers 的 `supportsTools` 置 false）：写工具审批还没路由到后台。
+- 测试：scheduledAgent +4、useCron +2、useWorkflow +2 → 单测 3328 → **3336 通过**
+  （3338 条 / 181 文件；含环境相关 probe 1 失败 1 跳过）；typecheck / build / 覆盖率绿。
+- 未 E2E；workflow 每步是一次独立后台运行（独立 task）；与前台 run 不互斥。
+  设计：`docs/design/SCHEDULED-AGENT.md`、`LOOP-V2.md` 第 5 刀。
+
 ### Loop v2 第 4 刀：调度统一第一小步 —— 定时执行落任务账本（2026-12-21）
 
 - `CronOptions.tasks?: TasksApi`（App 传同一份 App 级 tasks；不传 = 老行为零副作用）。

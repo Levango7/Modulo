@@ -639,3 +639,7 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   （`CronOptions.tasks`；start / usage / attachRun / settle；无 provider 也记 failed）。
   仍走直连 ai_chat（无工具循环、不进队列）；workflow 未并入。
   见 [LOOP-V2.md](../design/LOOP-V2.md) 第 4 刀。
+- **2026-12-21**：Loop v2 第 5 刀 —— 调度统一第 2 小步：cron / workflow 注入 `runAgent` 后走
+  **后台 agentForeground 宿主**（独立 turns / busy / providerId / 会话）+ `createScheduledRunner`
+  串行队列（FIFO，后台并发度 1）；不再直连 ai_chat。**后台暂不放工具**（审批未路由）；
+  未 E2E。见 [SCHEDULED-AGENT.md](../design/SCHEDULED-AGENT.md)。

@@ -23,6 +23,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke, Channel: FakeChannel }))
 import { createWorkflow, STEP_TIMEOUT_MS } from '../../src/vue/useWorkflow'
 import { WORKFLOW_DOC_KEY } from '../../src/vue/workflow'
 import { memoryStorage } from '../../src/vue/store'
+import type { ScheduledRunAgent } from '../../src/vue/scheduledAgent'
 
 const NINE = new Date(2026, 10, 8, 9, 0, 0, 0)
 let fake = new Date(NINE.getTime())
@@ -31,6 +32,8 @@ interface MakeOpts {
   /** 建组件前写进 WORKFLOW_DOC_KEY 的种子（flows/runs） */
   seed?: { flows?: unknown[]; runs?: unknown[] }
   providers?: () => { id: string }[]
+  /** 调度统一第 2 小步：注入后台 agent runner */
+  runAgent?: ScheduledRunAgent
 }
 
 function makeWorkflow(opts: MakeOpts = {}) {
@@ -45,6 +48,7 @@ function makeWorkflow(opts: MakeOpts = {}) {
     storage,
     now: () => new Date(fake.getTime()),
     providers: opts.providers ?? (() => [{ id: 'p1' }]),
+    ...(opts.runAgent ? { runAgent: opts.runAgent } : {}),
   })
   return { workflow, storage }
 }
@@ -247,5 +251,32 @@ describe('useWorkflow：增删改与落盘', () => {
     const onDisk = JSON.parse(storage.get(WORKFLOW_DOC_KEY) ?? '{}')
     expect(onDisk.runs).toHaveLength(1)
     expect(onDisk.runs[0].status).toBe('ok')
+  })
+})
+
+describe('调度统一第 2 小步：runAgent 走后台宿主（不直连 ai_chat）', () => {
+  it('注入后两步依次交给 runner，invoke 不调用，最终记 ok', async () => {
+    const calls: string[] = []
+    const runner = vi.fn(async (prompt: string) => {
+      calls.push(prompt)
+      return { text: `答:${prompt}` }
+    })
+    const { workflow } = makeWorkflow({ seed: seedFlow(), runAgent: runner })
+    expect(workflow.run('w1')).toBe(true)
+    await vi.waitFor(() => expect(workflow.runs.value).toHaveLength(1))
+    expect(invoke).not.toHaveBeenCalled()
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).toContain('搜一搜')
+    expect(workflow.runs.value[0]!.status).toBe('ok')
+  })
+
+  it('runAgent 返回 error → 首败即停并记 error', async () => {
+    const runner = vi.fn(async () => ({ text: '半截', error: '后台失败' }))
+    const { workflow } = makeWorkflow({ seed: seedFlow(), runAgent: runner })
+    workflow.run('w1')
+    await vi.waitFor(() => expect(workflow.runs.value).toHaveLength(1))
+    expect(runner).toHaveBeenCalledTimes(1)
+    expect(workflow.runs.value[0]!.status).toBe('error')
+    expect(workflow.runs.value[0]!.error ?? '').toContain('后台失败')
   })
 })

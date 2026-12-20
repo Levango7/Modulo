@@ -72,6 +72,7 @@ import { createMemory } from './vue/useMemory'
 import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
 import { createUsageLedger } from './vue/useUsageLedger'
+import { createScheduledRunner, type ScheduledRunAgent } from './vue/scheduledAgent'
 import { createTaskQueue } from './vue/useTaskQueue'
 import { createAgentRuntime } from './vue/agentRuntime'
 import type { ReadToolSpec } from './vue/agentLane'
@@ -774,6 +775,16 @@ const aiBrief = (): string =>
  * `providers` 读启动时 hydrate 的 ai-settings 镜像（与坞同一份，零 IO）；
  * `canRun` 门着网页版 —— ai_chat 是 Tauri IPC，网页没有这条通道（与坞同一条边界）。
  */
+/**
+ * 调度统一第 2 小步（2026-12-21）：cron / workflow 的 agent runner 占位 ——
+ * 真正的后台宿主在下方 agentForeground 的依赖齐全后创建并回填；在那之前被调用就如实报未就绪。
+ */
+let scheduledRun: ScheduledRunAgent | null = null
+const runScheduled: ScheduledRunAgent = (prompt, providerId) =>
+  scheduledRun
+    ? scheduledRun(prompt, providerId)
+    : Promise.resolve({ text: '', error: '后台调度器尚未就绪', conversationId: null })
+
 const cron = createCron({
   storage,
   providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
@@ -781,6 +792,8 @@ const cron = createCron({
   brief: aiBrief,
   // 调度统一第一刀（2026-12-21）：定时任务的每次执行也在任务账本落一条（同一条 tasks）
   tasks,
+  // 调度统一第 2 小步：走后台 agent 宿主（agentTurn runTurn），不再直连 ai_chat
+  runAgent: runScheduled,
 })
 provide('cron', cron)
 /**
@@ -791,6 +804,8 @@ provide('cron', cron)
 const workflow = createWorkflow({
   storage,
   providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
+  // 调度统一第 2 小步：每一步也走后台 agent 宿主（工具暂关，见下方 host 的 providers）
+  runAgent: runScheduled,
 })
 provide('workflow', workflow)
 /**
@@ -1221,6 +1236,40 @@ const agentForeground = createAgentForeground({
   taskResume,
 })
 provide('agentForeground', agentForeground)
+/**
+ * 调度统一第 2 小步：**后台 agent 宿主** —— 同一个 createAgentForeground 工厂、独立的
+ * turns / run / busy / providerId / 会话，共用 App 的 tasks / usageLedger / actionExec / mcp。
+ * taskQueue 为 null（后台队列由 createScheduledRunner 串行管，不混前台队列）；
+ * 工具暂关（把 provider 视图的 supportsTools 置 false）—— 写工具审批还没路由到后台。
+ */
+const scheduledSessions = createAiSessions()
+const scheduledHost = createAgentForeground({
+  sessions: scheduledSessions,
+  tasks,
+  usageLedger,
+  taskQueue: null,
+  overlayOpen: null,
+  providers: () => {
+    void aiSettingsVersion.value
+    return parseAiDoc(storage.get(AI_DOC_KEY)).map((p) => ({ ...p, supportsTools: false }))
+  },
+  autoCorrect: () => {
+    void aiSettingsVersion.value
+    return parseAiAutoCorrect(storage.get(AI_DOC_KEY))
+  },
+  memoryEntries: memory.entries,
+  excerptOf: (c) =>
+    excerptWithSkills(
+      skills.skills.value,
+      excerptWithDocs(knowledge.docs.value, (x) => excerptFor(x, cardDataApi.state)),
+    )(c),
+  actionExec,
+  mcp,
+  mcpExec: mcpExecution,
+  taskResume: null,
+})
+const scheduledRunner = createScheduledRunner(scheduledHost)
+scheduledRun = (prompt, providerId) => scheduledRunner.run(prompt, providerId)
 /**
  * B2b：任务页「查看会话」只需要知道「这是不是正在跑的同一条」，不需要整个宿主 API
  * （宿主控件面仍只给 ChatDock）。给一个只读窄口，避免 TaskPanel 拿到 runTurn/审批面。

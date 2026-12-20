@@ -1,0 +1,186 @@
+import { ref } from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+import { createScheduledRunner, type ScheduledHost } from '../../src/vue/scheduledAgent'
+
+/**
+ * 调度统一第 2 小步：后台 agent 宿主的串行队列（2026-12-21）。
+ * 用假宿主钉：FIFO / 并发度 1 / 等 busy 回 false 才读结果 / 出错不卡队列 / 每次 reset。
+ */
+
+const assistant = (content: string, status: 'done' | 'streaming' | 'error' = 'done', error: string | null = null) => ({
+  role: 'assistant' as const,
+  content,
+  status,
+  error,
+})
+
+describe('createScheduledRunner：后台队列', () => {
+  it('串行 FIFO：a 结束前 b 不开始；running / pending 计数；每次 run 前 reset、设 providerId', async () => {
+    const turns = ref<unknown[]>([])
+    const busy = ref(false)
+    const providerId = ref('')
+    const notice = ref<string | null>(null)
+    const calls: string[] = []
+    const releases: Array<() => void> = []
+    const reset = vi.fn(() => {
+      turns.value = []
+      notice.value = null
+    })
+    const host = {
+      turns,
+      busy,
+      providerId,
+      notice,
+      reset,
+      runTurn: vi.fn((prompt: string) => {
+        calls.push(prompt)
+        busy.value = true
+        turns.value = [
+          { role: 'user', content: prompt, status: 'done', error: null },
+          assistant(`答复:${prompt}`, 'streaming'),
+        ]
+        return new Promise<void>((resolve) => {
+          releases.push(() => {
+            turns.value = (turns.value as Array<Record<string, unknown>>).map((t) =>
+              t.role === 'assistant' ? { ...t, status: 'done' } : t,
+            )
+            busy.value = false
+            resolve()
+          })
+        })
+      }),
+      currentConversationId: () => 'conv-x',
+    } as unknown as ScheduledHost
+
+    const runner = createScheduledRunner(host)
+    const pa = runner.run('a', 'p1')
+    const pb = runner.run('b', 'p2')
+    expect(calls).toEqual(['a'])
+    expect(runner.running.value).toBe(true)
+    expect(runner.pending.value).toBe(1)
+    expect(providerId.value).toBe('p1')
+
+    releases.shift()!()
+    await vi.waitFor(() => expect(calls).toEqual(['a', 'b']))
+    expect(runner.running.value).toBe(true)
+    expect(runner.pending.value).toBe(0)
+    expect(providerId.value).toBe('p2')
+
+    releases.shift()!()
+    expect(await pa).toEqual({ text: '答复:a', conversationId: 'conv-x' })
+    expect(await pb).toEqual({ text: '答复:b', conversationId: 'conv-x' })
+    expect(runner.running.value).toBe(false)
+    expect(runner.pending.value).toBe(0)
+    expect(reset).toHaveBeenCalledTimes(2)
+  })
+
+  it('runTurn 抛错 → { error } 结果，队列不卡；后续 job 照常', async () => {
+    const turns = ref<unknown[]>([])
+    const busy = ref(false)
+    const providerId = ref('')
+    const notice = ref<string | null>(null)
+    const host = {
+      turns,
+      busy,
+      providerId,
+      notice,
+      reset: () => {
+        turns.value = []
+      },
+      runTurn: vi.fn(async (prompt: string) => {
+        if (prompt === 'bad') throw new Error('炸了')
+        busy.value = true
+        turns.value = [assistant('好了')]
+        busy.value = false
+      }),
+      currentConversationId: () => null,
+    } as unknown as ScheduledHost
+    const runner = createScheduledRunner(host)
+    const r1 = await runner.run('bad', 'p1')
+    expect(r1.text).toBe('')
+    expect(r1.error).toContain('炸了')
+    const r2 = await runner.run('ok', 'p1')
+    expect(r2).toEqual({ text: '好了', conversationId: null })
+    expect(runner.running.value).toBe(false)
+  })
+
+  it('runTurn resolve 后 busy 仍 true ⇒ 等 busy 回 false 才读结果', async () => {
+    const turns = ref<unknown[]>([])
+    const busy = ref(false)
+    const providerId = ref('')
+    const notice = ref<string | null>(null)
+    let finish!: () => void
+    const host = {
+      turns,
+      busy,
+      providerId,
+      notice,
+      reset: () => {
+        turns.value = []
+      },
+      runTurn: vi.fn(async () => {
+        busy.value = true
+        turns.value = [assistant('先写一半', 'streaming')]
+        finish = () => {
+          turns.value = [assistant('最终', 'done')]
+          busy.value = false
+        }
+      }),
+      currentConversationId: () => 'conv-y',
+    } as unknown as ScheduledHost
+    const runner = createScheduledRunner(host)
+    const p = runner.run('x', 'p1')
+    let settled = false
+    void p.then(() => {
+      settled = true
+    })
+    await vi.waitFor(() => expect(busy.value).toBe(true))
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    finish()
+    expect(await p).toEqual({ text: '最终', conversationId: 'conv-y' })
+  })
+
+  it('没跑起来（空 turns）→ notice 当 error / 无 notice 给兜底文案；错误 turn 的 error 透出', async () => {
+    const build = (runTurn: () => Promise<void>, noticeValue: string | null) => {
+      const turns = ref<unknown[]>([])
+      const busy = ref(false)
+      const providerId = ref('')
+      const notice = ref<string | null>(noticeValue)
+      return {
+        turns,
+        busy,
+        providerId,
+        notice,
+        reset: () => {
+          turns.value = []
+          notice.value = null
+        },
+        runTurn: vi.fn(runTurn),
+        currentConversationId: () => null,
+      } as unknown as ScheduledHost
+    }
+    // 1) runTurn 没起来 → notice 原因
+    const h1 = build(async () => {
+      ;(h1 as unknown as { notice: { value: string | null } }).notice.value = '还没配置模型服务'
+    }, null)
+    const r1 = await createScheduledRunner(h1).run('x', 'p1')
+    expect(r1.error).toBe('还没配置模型服务')
+    // 2) 空 turns 且 notice 空 → 兜底
+    const h2 = build(async () => {}, null)
+    const r2 = await createScheduledRunner(h2).run('x', 'p1')
+    expect(r2.error).toBe('后台运行未启动（模型服务不可用或宿主忙碌）')
+    // 3) 最后 assistant 是 error 状态 → 透出 error；无 error 字段给默认
+    const h3 = build(async () => {
+      ;(h3 as unknown as { turns: { value: unknown[] } }).turns.value = [assistant('', 'error', '限流了')]
+    }, null)
+    const r3 = await createScheduledRunner(h3).run('x', 'p1')
+    expect(r3.error).toBe('限流了')
+
+    const h4 = build(async () => {
+      ;(h4 as unknown as { turns: { value: unknown[] } }).turns.value = [assistant('', 'error', null)]
+    }, null)
+    const r4 = await createScheduledRunner(h4).run('x', 'p1')
+    expect(r4.error).toBe('模型调用失败')
+  })
+})

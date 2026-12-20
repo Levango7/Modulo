@@ -1,0 +1,130 @@
+/**
+ * 调度统一第 2 小步（2026-12-21）：后台 agent 宿主的**串行队列**。
+ *
+ * 设计见 `docs/design/SCHEDULED-AGENT.md`：cron / workflow 不能直接把任务塞进前台
+ * `agentForeground.runTurn`（那会写进用户当前对话、用用户的 provider、并撞上审批面）。
+ * 所以为调度建一个**独立的后台宿主**（同一个 createAgentForeground 工厂、独立的
+ * turns/busy/run/providerId），由这里的 runner 串行喂任务：并发度 1、FIFO、互不打断。
+ *
+ * 这一层只做队列与「等宿主真正闲下来再读结果」；不碰 IPC / 不做 UI。宿主接口裁剪成
+ * 本文件用到的 7 个成员（Pick<AgentForegroundApi,...>），测试用假宿主即可。
+ */
+import { ref, watch, type Ref } from 'vue'
+import type { AgentForegroundApi } from './agentForeground'
+
+/** runner 用到的宿主面（真正的 agentForeground 结构上满足） */
+export type ScheduledHost = Pick<
+  AgentForegroundApi,
+  'turns' | 'busy' | 'providerId' | 'notice' | 'reset' | 'runTurn' | 'currentConversationId'
+>
+
+export interface ScheduledRunOutcome {
+  /** 最后一条 assistant 的正文（没有就是空串） */
+  text: string
+  /** 失败原因；成功时没有这个键 */
+  error?: string
+  conversationId: string | null
+}
+
+export interface ScheduledRunnerApi {
+  /** 入队一次后台运行；返回的 Promise 一定 resolve（错误在 outcome.error 里） */
+  run(prompt: string, providerId: string): Promise<ScheduledRunOutcome>
+  /** 尚未开始的排队数（不含正在跑的那一个） */
+  pending: Ref<number>
+  /** 是否有后台任务在跑 */
+  running: Ref<boolean>
+}
+
+/** cron / workflow 注入的统一「跑一次」入口（替代它们自己 invoke ai_chat） */
+export type ScheduledRunAgent = (
+  prompt: string,
+  providerId: string,
+) => Promise<{ text: string; error?: string; conversationId?: string | null }>
+
+interface Job {
+  prompt: string
+  providerId: string
+  resolve: (outcome: ScheduledRunOutcome) => void
+}
+
+/** 等宿主 busy 回 false（工具续轮 / 收尾总结都在 busy=true 之内） */
+function waitIdle(host: ScheduledHost): Promise<void> {
+  if (!host.busy.value) return Promise.resolve()
+  return new Promise((resolve) => {
+    const stop = watch(host.busy, (busy) => {
+      if (!busy) {
+        stop()
+        resolve()
+      }
+    })
+  })
+}
+
+async function runOne(host: ScheduledHost, job: Job): Promise<ScheduledRunOutcome> {
+  // 每个后台任务从空白对话开始：不接上一个任务的 turns（也要清掉上一个的会话指针）。
+  host.reset()
+  host.providerId.value = job.providerId
+  try {
+    await host.runTurn(job.prompt, [], [], 'user')
+    await waitIdle(host)
+  } catch (err) {
+    return { text: '', error: String(err), conversationId: host.currentConversationId() }
+  }
+  const turns = host.turns.value
+  const last = [...turns].reverse().find((t) => t.role === 'assistant')
+  const conversationId = host.currentConversationId()
+  if (!last) {
+    // runTurn 没起来（缺 provider / busy 拒绝等）：宿主把原因写在 notice 里
+    const why = (host.notice.value ?? '').trim()
+    return {
+      text: '',
+      error: why || '后台运行未启动（模型服务不可用或宿主忙碌）',
+      conversationId,
+    }
+  }
+  const text = last.content
+  if (last.status === 'error') {
+    return { text, error: last.error ?? '模型调用失败', conversationId }
+  }
+  return { text, conversationId }
+}
+
+/**
+ * 给一个后台宿主套上串行队列：`run()` 入队并返回该次结果；同一时刻只跑一个，
+ * 上一个跑完（busy 回 false）才轮到下一个。不同任务互不影响（每个都 reset）。
+ */
+export function createScheduledRunner(host: ScheduledHost): ScheduledRunnerApi {
+  const pending = ref(0)
+  const running = ref(false)
+  const queue: Job[] = []
+  let draining = false
+
+  async function drain(): Promise<void> {
+    if (draining) return
+    draining = true
+    try {
+      while (queue.length) {
+        const job = queue.shift()!
+        pending.value = queue.length
+        running.value = true
+        job.resolve(await runOne(host, job))
+      }
+    } finally {
+      draining = false
+      running.value = false
+      pending.value = queue.length
+    }
+  }
+
+  return {
+    pending,
+    running,
+    run(prompt, providerId) {
+      return new Promise<ScheduledRunOutcome>((resolve) => {
+        queue.push({ prompt, providerId, resolve })
+        pending.value = queue.length
+        void drain()
+      })
+    },
+  }
+}

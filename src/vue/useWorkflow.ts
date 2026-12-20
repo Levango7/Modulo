@@ -15,6 +15,7 @@ import { ref, type Ref } from 'vue'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type { StorageAdapter } from './store'
 import { normalizeEvent } from './aiChat'
+import type { ScheduledRunAgent } from './scheduledAgent'
 import { chooseProvider, clipRunError } from './cron'
 import {
   appendRun,
@@ -40,6 +41,11 @@ export interface WorkflowOptions {
   now?: () => Date
   /** 执行时解析模型服务（读启动时 hydrate 的 ai-settings 镜像，零 IO） */
   providers?: () => { id: string }[]
+  /**
+   * 调度统一第 2 小步：一步 = 一次后台 agent 运行（agentTurn runTurn）。给了就不直连 ai_chat。
+   * 不给 = 旧直连路径（测试 / 老调用方）。
+   */
+  runAgent?: ScheduledRunAgent
 }
 
 /** Rust `ConversationRef`（camelCase） */
@@ -100,6 +106,12 @@ export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
    * Rust 那边 spawn 后立刻返回，await 只代表"受理了"。
    */
   function runStep(provider: string, prompt: string): Promise<{ text: string; error?: string }> {
+    if (opts.runAgent) {
+      return opts.runAgent(prompt, provider).then(
+        (r) => ({ text: r.text, ...(r.error !== undefined ? { error: r.error } : {}) }),
+        (e: unknown) => ({ text: '', error: String(e) }),
+      )
+    }
     return new Promise((resolve) => {
       let full = ''
       let failed: string | null = null
