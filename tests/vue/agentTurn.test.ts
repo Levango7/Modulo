@@ -1019,4 +1019,28 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(h.tasks!.tasks.value[0]!.runs[0]!.checkpoint).toBeDefined()
     expect(h.tasks!.tasks.value[0]!.runs[1]!.checkpoint).toBeUndefined()
   })
+
+  it('Loop v2 跨 run 幂等：恢复时继承上一 run 的 executedCalls → 同 (round,id) 重放不再 runStep', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      onBeginTask: (tasks, id) => {
+        tasks.saveCheckpoint(id, { round: 2, pending: ['调用「看一眼卡片」：ok'], at: 1 })
+        tasks.markToolCall(id, 1, 'x1')
+        tasks.reopen(id)
+      },
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '跳过了' }, { t: 'done', reason: 'stop' }],
+    })
+    await h.api.runTurn('继续', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    expect(h.runStep).not.toHaveBeenCalled()
+    expect(h.calls).toHaveLength(2)
+    expect(h.tasks!.tasks.value[0]!.runs[1]!.executedCalls).toEqual(['1:x1'])
+  })
 })

@@ -1383,6 +1383,26 @@ export function checkpointRestoreText(cp: TaskRunCheckpoint): string {
 }
 
 /**
+ * Loop v2 跨 run 幂等（2026-12-21）：续任务恢复时，把**上一 run** 已成功执行过的幂等键
+ * 并进最近一次 run（并集 + 环形保留）。只挡同 `round:id` 的重放 —— 模型新起的调用（新 id）
+ * 不在内。找不到任务 / 不足两条 run / 上一 run 没有键 / 没新增 ⇒ 原引用。
+ */
+export function inheritExecutedCalls(tasks: readonly Task[], id: string): readonly Task[] {
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  if (task.runs.length < 2) return tasks
+  const runIdx = task.runs.length - 1
+  const prev = task.runs[runIdx - 1]!.executedCalls
+  if (!prev?.length) return tasks
+  const cur = task.runs[runIdx]!.executedCalls ?? []
+  const merged = [...new Set([...cur, ...prev])].slice(-TASK_RUN_EXECUTED_MAX)
+  if (merged.length === cur.length) return tasks
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, executedCalls: merged } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs } : t))
+}
+
+/**
  * Loop v2 工具幂等键：`round:id`。id 是模型给的 call id（trim、最长 80 码点）；
  * 空 id 或空 round 无效 ⇒ 返回空串（调用方据此跳过幂等判定）。
  */

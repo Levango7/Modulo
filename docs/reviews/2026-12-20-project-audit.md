@@ -671,3 +671,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-21**：Loop v2 第 15 刀 —— 续任务恢复：`checkpointRestoreText` + streamTurn 在
   round 1 / user 时把 `runs[-2].checkpoint.pending` 串进首条 user 文本；仍是提示文本不是
   tool_calls 回放；跨 run 幂等未做。
+- **2026-12-21**：Loop v2 第 16 刀 —— 跨 run 幂等继承：`inheritExecutedCalls` +
+  `inheritExecuted`，恢复时把上一 run 的 executedCalls 并进新 run；只挡同 (round,id) 重放，
+  语义级去重仍未做。

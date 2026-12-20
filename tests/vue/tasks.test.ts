@@ -32,6 +32,7 @@ import {
   setRunCheckpoint,
   clearRunCheckpoint,
   checkpointRestoreText,
+  inheritExecutedCalls,
   serializeTasks,
   setTaskPlan,
   markSelfCorrected,
@@ -2316,5 +2317,24 @@ describe('Loop v2 checkpoint：工具续轮前的中间态（待回灌工具结�
     const long = checkpointRestoreText(cp({ pending: ['a'.repeat(TASK_RUN_CHECKPOINT_RESTORE_MAX + 100)] }))
     expect(long).toContain('已截断')
     expect(Array.from(long).length).toBeLessThan(13000)
+  })
+
+  it('inheritExecutedCalls：上一 run 的幂等键并进最近一次 run（并集 / 去重）；不足两条 / 上一 run 没键 / 无新增 → 原引用', () => {
+    const one = markToolCallExecuted([newTask('x', 't1', 1)], 't1', 1, 'x1', 2)
+    expect(inheritExecutedCalls(one, 't1')).toBe(one)
+    expect(inheritExecutedCalls(one, 'nope')).toBe(one)
+    const two = startRun(one, 't1', 5)
+    const after = inheritExecutedCalls(two, 't1')
+    expect(after[0]!.runs[1]!.executedCalls).toEqual(['1:x1'])
+    expect(inheritExecutedCalls(after, 't1')).toBe(after)
+    const other = newTask('y', 't2', 1)
+    const withOther = inheritExecutedCalls([...two, other], 't1')
+    expect(withOther[1]).toBe(other)
+    expect(withOther[0]!.runs[1]!.executedCalls).toEqual(['1:x1'])
+    const withCur = markToolCallExecuted(two, 't1', 2, 'y2', 3)
+    const merged = inheritExecutedCalls(withCur, 't1')
+    expect(merged[0]!.runs[1]!.executedCalls).toEqual(['2:y2', '1:x1'])
+    const plain = startRun([newTask('x', 't1', 1)], 't1', 5)
+    expect(inheritExecutedCalls(plain, 't1')).toBe(plain)
   })
 })

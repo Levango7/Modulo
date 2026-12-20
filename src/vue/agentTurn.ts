@@ -232,6 +232,9 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     // 带进首条 user 文本（只有 round 1 / 用户输入 / 上一 run 有 checkpoint 时）。
     const prevCheckpoint =
       round === 1 && origin === 'user' ? turnTask?.runs[turnTask.runs.length - 2]?.checkpoint : undefined
+    // Loop v2 跨 run 幂等（2026-12-21）：恢复时把上一 run 的成功幂等键并进新 run —— 同一
+    // (round, id) 的重放不再执行第二次（只挡同 id；新 id 的语义级去重仍没做）。
+    if (prevCheckpoint && turnTaskId) deps.tasks?.inheritExecuted?.(turnTaskId)
     const firstText = prevCheckpoint ? `${text}\n\n${checkpointRestoreText(prevCheckpoint)}` : text
     turns.value = [
       ...turns.value,

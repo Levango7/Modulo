@@ -531,3 +531,20 @@ describe('Loop v2 checkpoint 落盘', () => {
     expect(storage.get(TASKS_DOC_KEY)).toBe(cleared)
   })
 })
+
+describe('Loop v2 跨 run 幂等继承落盘', () => {
+  it('inheritExecuted 把上一 run 的键并进最新 run 并落盘；重复 / 找不到不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('整理')
+    a.markToolCall(t.id, 1, 'x1')
+    a.reopen(t.id)
+    a.inheritExecuted(t.id)
+    expect(a.tasks.value[0]!.runs[1]!.executedCalls).toEqual(['1:x1'])
+    expect(createTasks(storage, at(200)).tasks.value[0]!.runs[1]!.executedCalls).toEqual(['1:x1'])
+    const before = storage.get(TASKS_DOC_KEY)
+    a.inheritExecuted(t.id)
+    a.inheritExecuted('missing')
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})

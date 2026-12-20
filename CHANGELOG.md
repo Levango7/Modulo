@@ -11,6 +11,17 @@
 
 ## 未发布
 
+### Loop v2 第 16 刀：跨 run 幂等继承（2026-12-21）
+
+- `inheritExecutedCalls(tasks, id)` + `TasksApi.inheritExecuted(taskId)`：恢复时把上一 run 的
+  `executedCalls` 并进最近一次 run（Set 去重 + 环形上限）；无上一 run / 无键 / 没新增 ⇒ 原引用。
+- `agentTurn.streamTurn`：`prevCheckpoint` 存在 → `deps.tasks?.inheritExecuted?.(turnTaskId)`。
+  之后 `runToolPhase` 的 `doneKeys` 命中继承键 → 同一 `round:id` 重放不再 runStep（走既有跳过）。
+- 边界：**只挡同 id 重放**（模型新起的 call id 不命中 → 语义级去重仍未做）；只继承紧邻上一 run；
+  旧 run 的 executedCalls / checkpoint 仍保留；E2E 未跑。
+- 测试：tasks +1、useTasks +1、agentTurn +1 → 单测 3359 → **3362 通过**（3364 条 / 181 文件）；
+  tasks 覆盖 100%；typecheck / build 绿。
+
 ### Loop v2 第 15 刀：完整 checkpoint（二）—— 续任务时把待回灌结果带进新 run（2026-12-21）
 
 - 新增 `checkpointRestoreText(cp)`：一段「（checkpoint 恢复）…」user 文本，列出 pending 工具结果，

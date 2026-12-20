@@ -26,6 +26,7 @@ import {
   labelLastRun,
   setRunCheckpoint,
   clearRunCheckpoint,
+  inheritExecutedCalls,
   serializeTasks,
   setTaskPlan,
   settleStaleTask,
@@ -87,6 +88,8 @@ export interface TasksApi {
   saveCheckpoint(taskId: string, checkpoint: TaskRunCheckpoint): void
   /** Loop v2 checkpoint：清除最近一次 run 的 checkpoint（请求受理 / 任务结算） */
   clearCheckpoint(taskId: string): void
+  /** Loop v2 跨 run 幂等：把上一 run 的 executedCalls 并进最近一次 run（续任务恢复时用） */
+  inheritExecuted(taskId: string): void
   /** C5：用一份新计划替换任务计划（空计划 / 任务不存在时静默跳过） */
   setPlan(taskId: string, steps: readonly { title: string; status?: TaskStepStatus }[]): void
   /**
@@ -210,6 +213,10 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     clearCheckpoint(taskId) {
       const next = clearRunCheckpoint(tasks.value, taskId)
+      if (next !== tasks.value) commit([...next])
+    },
+    inheritExecuted(taskId) {
+      const next = inheritExecutedCalls(tasks.value, taskId)
       if (next !== tasks.value) commit([...next])
     },
     setPlan(taskId, steps) {

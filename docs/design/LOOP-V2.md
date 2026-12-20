@@ -530,3 +530,35 @@
 - `agentTurn.test.ts` +1：`onBeginTask` 里 `saveCheckpoint` + `reopen` 模拟「继续任务」→
   首条 user content 含「checkpoint 恢复」/ pending 行 / 原输入；旧 run checkpoint 仍在、新 run 无。
 - 单测 3357 → **3359 通过**（3361 条 / 181 文件）；tasks 100% 覆盖；typecheck / build 绿。
+
+---
+
+## Loop v2 · 第 16 刀：跨 run 幂等继承（2026-12-21）
+
+> 第 15 刀恢复时新 run 的 executedCalls 是空的 —— 模型重调同一 (round, id) 会再执行。
+> 这一刀在恢复时把**上一 run** 的成功幂等键并进新 run。
+
+- `inheritExecutedCalls(tasks, id)`：上一 run 的 `executedCalls` 并进最近一次 run
+  （`Set` 去重 + 环形 `TASK_RUN_EXECUTED_MAX`）；找不到任务 / 不足两条 run / 上一 run 没键 /
+  没新增 ⇒ 原引用。`TasksApi.inheritExecuted(taskId)` 落盘。
+- `agentTurn.streamTurn`：当 `prevCheckpoint`（第 15 刀的恢复判据）存在时 →
+  `deps.tasks?.inheritExecuted?.(turnTaskId)`，在首条 user 文本拼好之前。
+- 之后 `runToolPhase` 的 `doneKeys` 取自新 run 的 executedCalls（已继承）→ 同一个
+  `round:id` 的重放命中既有跳过路径，不再 `runStep`。
+
+### 边界
+
+- **只挡同 id 重放**：模型在新 run 里新起的调用是新 id（通常是新的 call_abc…），不会命中这条
+  幂等键；真正的「语义级去重」（同名同参数）仍没做 —— 提示文本里只能口头说「不要重复做」。
+- 只继承**紧邻的上一 run** 的键；更早 run 的不带。
+- 旧 run 的 executedCalls / checkpoint 仍保留（历史）；新 run 正常结束时 settleTask 清 checkpoint
+  （不动 executedCalls）。
+- E2E 未跑。
+
+### 测试
+
+- `tasks.test.ts` +1：并集 / 去重 / 无新增 / 不足两条 run / 上一 run 没键 / 多任务只改目标。
+- `useTasks.test.ts` +1：inheritExecuted 落盘重开，重复 / 找不到不写盘。
+- `agentTurn.test.ts` +1：恢复时继承 → 首轮 toolStart(id=x1) 的 `(1,x1)` 已在上 run 成功过 →
+  `runStep` 不被调用，直接回灌「幂等跳过」并续到第 2 轮。
+- 单测 3359 → **3362 通过**（3364 条 / 181 文件）；tasks 覆盖 100%。
