@@ -288,3 +288,16 @@
 - `scheduledAgent.test.ts`：删掉 auto-deny 用例，改为 `pendingScheduledApprovals` 用例
   （只收 pending、带 name/argsHint/round、空数组）。测试条数不变（该文件 5 条）。
 - 全量：3337 通过 / 2 跳过（3339 条 / 181 文件）。typecheck / build 待跑。
+
+---
+
+## Loop v2 · 第 8 刀：后台待审批也进侧栏 / 悬停角标（2026-12-21）
+
+> 第 7 刀把后台审批放到任务页，但侧栏的 badge 仍只数前台 `agentForeground.run.approvalCount`，
+> 用户不知道后台有人等他点头。
+
+- `App.vue`：`approvalBadgeCount = computed(() => agentForeground.run.approvalCount.value +
+  scheduledApprovals.value.length)`；AppSidebar / AppDock 的两个 `:task-badge` 都改用它。
+- 两处 badge 的 title 改为「对话里的去对话坞，后台（定时 / 工作流）的去任务页」。
+- 不新增按钮 / 不跳转，仍只有任务页能点允许 / 拒绝；Chrome 的 badge 只数个数。
+- 没跑 E2E；没有单测改动（只是 App 装配）。

@@ -11,6 +11,13 @@
 
 ## 未发布
 
+### Loop v2 第 8 刀：后台待审批也进侧栏 / 悬停角标（2026-12-21）
+
+- `App.vue`：`approvalBadgeCount = computed(() => agentForeground.run.approvalCount.value +
+  scheduledApprovals.value.length)`；AppSidebar / AppDock 的 `:task-badge` 都改用它。
+- 两处 badge 的 title 改为「对话里的去对话坞，后台（定时 / 工作流）的去任务页」。
+- 仍只能在任务页点允许 / 拒绝；没有单测改动（App 装配）；E2E 未跑。
+
 ### Loop v2 第 7 刀：调度统一第 4 小步 —— 后台审批推给任务页（2026-12-21）
 
 - 删掉 `denyBackgroundApprovals`（第 6 刀的自动拒绝只是过渡）：后台写工具等用户真正点头。

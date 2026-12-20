@@ -652,3 +652,5 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-21**：Loop v2 第 7 刀 —— 后台审批推给 UI：`pendingScheduledApprovals` +
   App `provide('scheduledApprovals')` + 任务页「后台运行等你同意」（允许 / 拒绝 →
   `scheduledHost.resolveApproval`）；删掉 auto-deny。仍只有任务页可见、无 badge、无超时。
+- **2026-12-21**：Loop v2 第 8 刀 —— 侧栏 / 侧坞的审批角标把后台待审批也算进去
+  （`approvalBadgeCount = 前台 approvalCount + scheduledApprovals.length`）；title 指明去任务页。

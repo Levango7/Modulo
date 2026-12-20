@@ -1282,6 +1282,13 @@ provide('scheduledApprovals', {
   resolve: (id: string, ok: boolean) => scheduledHost.resolveApproval(id, ok),
 })
 /**
+ * 审批角标：前台对话里的挂起 + 后台（定时 / 工作流）的挂起 —— 两者都算「有工具等你点头」；
+ * 后台的待审批在任务页「后台运行等你同意」里处理。
+ */
+const approvalBadgeCount = computed(
+  () => agentForeground.run.approvalCount.value + scheduledApprovals.value.length,
+)
+/**
  * B2b：任务页「查看会话」只需要知道「这是不是正在跑的同一条」，不需要整个宿主 API
  * （宿主控件面仍只给 ChatDock）。给一个只读窄口，避免 TaskPanel 拿到 runTurn/审批面。
  */
@@ -1324,7 +1331,7 @@ const onGlobalKey = useGlobalKeys({
       :page="activePage"
       :folded="sidebarCollapsed"
       :fold-toggleable="sidebarFoldToggleable"
-      :task-badge="agentForeground.run.approvalCount.value"
+      :task-badge="approvalBadgeCount"
       @select="onSelectPage"
       @toggle-fold="onToggleSidebarFold"
     />
@@ -1462,7 +1469,7 @@ const onGlobalKey = useGlobalKeys({
     <AppDock
       v-if="dockShown"
       :page="activePage"
-      :task-badge="isNarrow ? agentForeground.run.approvalCount.value : 0"
+      :task-badge="isNarrow ? approvalBadgeCount : 0"
       @select="onSelectPage"
       @more="moreOpen = true"
     />
