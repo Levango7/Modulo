@@ -353,4 +353,36 @@ describe.skipIf(skip)('F-12 AI 模型服务（桌面形态）', () => {
     )
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
+
+  it('F-33 usage 统计开关：默认开；取消后落盘 usageStream:false 且列表标「关」，再编辑回显未勾选', async () => {
+    const errs: string[] = []
+    const page = await openLab(errs)
+    await click(page, '[data-ai-add]')
+    await page.waitForSelector('[data-ai-form]', { timeout: 10000 })
+    expect(
+      await page.$eval('[data-ai-usage-stream]', (el) => (el as HTMLInputElement).checked),
+      '默认请求 usage 统计',
+    ).toBe(true)
+    await setValue(page, '[data-ai-url]', 'https://api.example.com/v1')
+    await setValue(page, '[data-ai-model]', 'gpt-4o-mini')
+    await click(page, '[data-ai-usage-stream]')
+    await click(page, '[data-ai-save]')
+    await page.waitForSelector('[data-provider]', { timeout: 10000 })
+    await page.waitForFunction(() => !!localStorage.getItem('modulo.__stubdoc.ai-settings.v1'), {
+      timeout: 10000,
+    })
+    const doc = JSON.parse((await savedDoc(page)) ?? '{}') as {
+      providers?: { usageStream?: boolean }[]
+    }
+    expect(doc.providers?.[0]?.usageStream).toBe(false)
+    expect(await text(page, '[data-ai-usage-stream-off]')).toContain('关')
+
+    await click(page, '[data-ai-edit]')
+    await page.waitForSelector('[data-ai-form]', { timeout: 10000 })
+    expect(
+      await page.$eval('[data-ai-usage-stream]', (el) => (el as HTMLInputElement).checked),
+      '再编辑回显未勾选',
+    ).toBe(false)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
 })

@@ -59,6 +59,8 @@ interface FormState {
   historyChars: string
   /** F-32：单会话 token 上限；空串 = 不限 */
   tokenBudget: string
+  /** F-33：是否请求流式 usage 统计（缺省 true） */
+  usageStream: boolean
   error: string | null
 }
 
@@ -122,7 +124,7 @@ function setAutoCorrect(e: Event): void {
 }
 
 function openAdd(): void {
-  form.value = { id: null, kind: 'openai-compatible', baseUrl: '', model: '', key: '', supportsTools: false, historyChars: '', tokenBudget: '', error: null }
+  form.value = { id: null, kind: 'openai-compatible', baseUrl: '', model: '', key: '', supportsTools: false, historyChars: '', tokenBudget: '', usageStream: true, error: null }
   notice.value = null
 }
 
@@ -136,6 +138,7 @@ function openEdit(p: AiProvider): void {
     supportsTools: p.supportsTools,
     historyChars: p.historyChars === undefined ? '' : String(p.historyChars),
     tokenBudget: p.tokenBudget === undefined ? '' : String(p.tokenBudget),
+    usageStream: p.usageStream !== false,
     error: null,
   }
   notice.value = null
@@ -157,6 +160,7 @@ async function saveForm(): Promise<void> {
     baseUrl: f.baseUrl,
     model: f.model,
     supportsTools: f.supportsTools,
+    usageStream: f.usageStream,
     ...(historyChars !== undefined ? { historyChars } : {}),
     ...(tokenBudget !== undefined ? { tokenBudget } : {}),
   }
@@ -304,6 +308,8 @@ const keyLines = computed(() =>
           <code>{{ p.baseUrl }}</code> · <code>{{ p.model }}</code> ·
           <span data-ai-history-budget>历史预算：{{ p.historyChars ?? HISTORY_CHARS_DEFAULT }} 字符</span> ·
           <span data-ai-token-budget>token 上限：{{ p.tokenBudget ?? '不限' }}</span> ·
+          <span v-if="p.usageStream === false" data-ai-usage-stream-off>usage 统计：关</span>
+          <template v-if="p.usageStream === false"> ·</template>
           <span data-key-state>密钥：{{ keyLines[p.id] }}</span>
           <button class="link" data-ai-key-open @click="keyOpen = keyOpen === p.id ? null : p.id">
             {{ keyOpen === p.id ? '收起' : '设置密钥' }}
@@ -359,6 +365,13 @@ const keyLines = computed(() =>
           <span>工具调用（function calling）</span>
           <input type="checkbox" v-model="form.supportsTools" data-ai-supports-tools />
           <em>仅当这个模型服务支持时才开；动作提议仍要你在对话里点「照做」才落地</em>
+        </label>
+      </div>
+      <div class="row">
+        <label class="field">
+          <span>流式 usage 统计（stream_options.include_usage）</span>
+          <input type="checkbox" v-model="form.usageStream" data-ai-usage-stream />
+          <em>默认开：流式请求向服务端要 token 用量，用于用量显示与单会话上限；若服务商不认这个字段（可能 400），关掉它 —— 代价是该服务用量记未知、上限不能按已知用量核验。</em>
         </label>
       </div>
       <div class="row">

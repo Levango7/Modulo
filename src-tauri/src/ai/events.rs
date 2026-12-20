@@ -39,9 +39,9 @@ pub struct ToolSpec {
     pub parameters: serde_json::Value,
 }
 
-/// F-32：一轮请求的 token 用量（来自服务端返回的 `usage`；字段缺失记 `null`）。
-/// 前端只展示与累计服务端真正报出来的数，不做估算。
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+/// F-32/F-33：一轮请求的 token 用量（来自服务端返回的 `usage`；字段缺失记 `null`）。
+/// 前端只展示与累计服务端真正报出来的数，不做估算。F-33 起随历史消息落盘（camelCase）。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
     pub prompt_tokens: Option<u64>,

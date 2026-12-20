@@ -24,6 +24,14 @@ pub(crate) struct ProviderCfg {
     /// P1b（契约 §2.3）：这位为真时前端才在 `ai_chat` 里带 `tools`；缺省 false（老条目零改动）
     #[serde(default)]
     pub supports_tools: bool,
+    /// F-33：流式请求是否带 `stream_options.include_usage`。缺省 true（老条目零改动）；
+    /// 前端可关掉以兼容不认该字段的服务商 —— 关掉后用量会记未知。
+    #[serde(default = "default_true")]
+    pub usage_stream: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Deserialize, Default)]
@@ -62,4 +70,23 @@ pub(crate) fn load_provider(app: &AppHandle, provider_id: &str) -> Result<Provid
         .into_iter()
         .find(|p| p.id == provider_id)
         .ok_or_else(|| "找不到这个模型配置：去「设置 → 实验室」检查".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_usage_stream缺省true_关闭false() {
+        let old: ProviderCfg = serde_json::from_str(
+            r#"{"id":"p","kind":"openai-compatible","baseUrl":"https://x","model":"m"}"#,
+        )
+        .expect("旧配置应当能解析");
+        assert!(old.usage_stream, "缺键按 true（保持 F-32 行为）");
+        let off: ProviderCfg = serde_json::from_str(
+            r#"{"id":"p","kind":"openai-compatible","baseUrl":"https://x","model":"m","usageStream":false}"#,
+        )
+        .expect("关闭 usage 的配置应当能解析");
+        assert!(!off.usage_stream);
+    }
 }
