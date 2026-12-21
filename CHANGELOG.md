@@ -11,6 +11,16 @@
 
 ## 未发布
 
+### 审计 P2-6（四）：Rust 依赖升级（21→4 个包有公告）+ cargo audit 门禁接入（2026-12-22）
+
+- `cargo update`（cargo 1.98，255 个包，Cargo.lock 665→636 crates）：OSV 复扫 21 → **4 个包 / 9 条公告**。
+- 剩 9 条进 `src-tauri/.cargo/audit.toml` 的 ignore：zip 2.6.1 的 6 条（只来自 sherpa-onnx-sys
+  的构建期解压，修在 zip 9.x）、zbus_names / zvariant / zvariant_derive 的 3 条 unmaintained 警告。
+- 本机 cargo-audit 0.23 跑 `cd src-tauri && cargo audit`：带 ignore exit 0。
+- CI 新增 `audit` job（ubuntu，安装 cargo-audit 并跑 cargo audit）；CI job 4 → 5（ARCH facts 同步）。
+  SBOM 重新生成 812 → 784 组件（npm 148 / cargo 636）。
+- 仍缺：zip 9 / zbus 上游升级；本机未跑 cargo test/build（需 CI Windows）；E2E 本机未跑。
+
 ### 审计 P2-6（三）：SBOM 生成 + cargo audit 现状（21 个 Rust 依赖包有公告，未修）（2026-12-22）
 
 - 新增 `scripts/sbom.mjs` + `npm run sbom`：从 npm lock + Cargo.lock 生成 CycloneDX 1.5

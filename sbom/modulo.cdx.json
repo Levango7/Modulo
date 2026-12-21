@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:8e6bbe8a-7e39-f3ed-516e-4ee0e20fe3f2",
+  "serialNumber": "urn:uuid:cba10d59-8982-a882-e322-85926787628e",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-21T16:31:30.274Z",
+    "timestamp": "2026-12-21T19:01:20.172Z",
     "tools": [
       {
         "vendor": "Modulo",
@@ -34,8 +34,8 @@
     {
       "type": "library",
       "name": "aes",
-      "version": "0.9.3",
-      "purl": "pkg:cargo/aes@0.9.3"
+      "version": "0.9.4",
+      "purl": "pkg:cargo/aes@0.9.4"
     },
     {
       "type": "library",
@@ -70,8 +70,8 @@
     {
       "type": "library",
       "name": "android_system_properties",
-      "version": "0.1.6",
-      "purl": "pkg:cargo/android_system_properties@0.1.6"
+      "version": "0.1.7",
+      "purl": "pkg:cargo/android_system_properties@0.1.7"
     },
     {
       "type": "library",
@@ -82,26 +82,32 @@
     {
       "type": "library",
       "name": "anstyle",
-      "version": "1.0.14",
-      "purl": "pkg:cargo/anstyle@1.0.14"
+      "version": "1.0.15",
+      "purl": "pkg:cargo/anstyle@1.0.15"
     },
     {
       "type": "library",
       "name": "anyhow",
-      "version": "1.0.104",
-      "purl": "pkg:cargo/anyhow@1.0.104"
+      "version": "1.0.105",
+      "purl": "pkg:cargo/anyhow@1.0.105"
     },
     {
       "type": "library",
       "name": "apple-native-keyring-store",
-      "version": "1.0.2",
-      "purl": "pkg:cargo/apple-native-keyring-store@1.0.2"
+      "version": "1.0.3",
+      "purl": "pkg:cargo/apple-native-keyring-store@1.0.3"
     },
     {
       "type": "library",
       "name": "arbitrary",
-      "version": "1.4.2",
-      "purl": "pkg:cargo/arbitrary@1.4.2"
+      "version": "1.5.0",
+      "purl": "pkg:cargo/arbitrary@1.5.0"
+    },
+    {
+      "type": "library",
+      "name": "ashpd",
+      "version": "0.14.3",
+      "purl": "pkg:cargo/ashpd@0.14.3"
     },
     {
       "type": "library",
@@ -118,26 +124,26 @@
     {
       "type": "library",
       "name": "async-executor",
-      "version": "1.14.0",
-      "purl": "pkg:cargo/async-executor@1.14.0"
+      "version": "1.14.1",
+      "purl": "pkg:cargo/async-executor@1.14.1"
     },
     {
       "type": "library",
       "name": "async-io",
-      "version": "2.6.0",
-      "purl": "pkg:cargo/async-io@2.6.0"
+      "version": "2.7.0",
+      "purl": "pkg:cargo/async-io@2.7.0"
     },
     {
       "type": "library",
       "name": "async-lock",
-      "version": "3.4.2",
-      "purl": "pkg:cargo/async-lock@3.4.2"
+      "version": "3.5.0",
+      "purl": "pkg:cargo/async-lock@3.5.0"
     },
     {
       "type": "library",
       "name": "async-process",
-      "version": "2.5.0",
-      "purl": "pkg:cargo/async-process@2.5.0"
+      "version": "2.6.0",
+      "purl": "pkg:cargo/async-process@2.6.0"
     },
     {
       "type": "library",
@@ -148,14 +154,14 @@
     {
       "type": "library",
       "name": "async-signal",
-      "version": "0.2.14",
-      "purl": "pkg:cargo/async-signal@0.2.14"
+      "version": "0.2.15",
+      "purl": "pkg:cargo/async-signal@0.2.15"
     },
     {
       "type": "library",
       "name": "async-task",
-      "version": "4.7.1",
-      "purl": "pkg:cargo/async-task@4.7.1"
+      "version": "4.8.0",
+      "purl": "pkg:cargo/async-task@4.8.0"
     },
     {
       "type": "library",
@@ -166,14 +172,14 @@
     {
       "type": "library",
       "name": "atk-sys",
-      "version": "0.18.2",
-      "purl": "pkg:cargo/atk-sys@0.18.2"
+      "version": "0.19.0",
+      "purl": "pkg:cargo/atk-sys@0.19.0"
     },
     {
       "type": "library",
       "name": "atk",
-      "version": "0.18.2",
-      "purl": "pkg:cargo/atk@0.18.2"
+      "version": "0.19.0",
+      "purl": "pkg:cargo/atk@0.19.0"
     },
     {
       "type": "library",
@@ -184,20 +190,20 @@
     {
       "type": "library",
       "name": "autocfg",
-      "version": "1.5.1",
-      "purl": "pkg:cargo/autocfg@1.5.1"
+      "version": "1.5.2",
+      "purl": "pkg:cargo/autocfg@1.5.2"
     },
     {
       "type": "library",
       "name": "aws-lc-rs",
-      "version": "1.18.1",
-      "purl": "pkg:cargo/aws-lc-rs@1.18.1"
+      "version": "1.20.0",
+      "purl": "pkg:cargo/aws-lc-rs@1.20.0"
     },
     {
       "type": "library",
       "name": "aws-lc-sys",
-      "version": "0.45.0",
-      "purl": "pkg:cargo/aws-lc-sys@0.45.0"
+      "version": "0.48.0",
+      "purl": "pkg:cargo/aws-lc-sys@0.48.0"
     },
     {
       "type": "library",
@@ -226,20 +232,14 @@
     {
       "type": "library",
       "name": "bit-set",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/bit-set@0.8.0"
+      "version": "0.11.1",
+      "purl": "pkg:cargo/bit-set@0.11.1"
     },
     {
       "type": "library",
       "name": "bit-vec",
-      "version": "0.8.0",
-      "purl": "pkg:cargo/bit-vec@0.8.0"
-    },
-    {
-      "type": "library",
-      "name": "bitflags",
-      "version": "1.3.2",
-      "purl": "pkg:cargo/bitflags@1.3.2"
+      "version": "0.10.2",
+      "purl": "pkg:cargo/bit-vec@0.10.2"
     },
     {
       "type": "library",
@@ -256,8 +256,8 @@
     {
       "type": "library",
       "name": "block-buffer",
-      "version": "0.12.1",
-      "purl": "pkg:cargo/block-buffer@0.12.1"
+      "version": "0.12.3",
+      "purl": "pkg:cargo/block-buffer@0.12.3"
     },
     {
       "type": "library",
@@ -280,26 +280,20 @@
     {
       "type": "library",
       "name": "brotli-decompressor",
-      "version": "6.0.1",
-      "purl": "pkg:cargo/brotli-decompressor@6.0.1"
+      "version": "6.4.2",
+      "purl": "pkg:cargo/brotli-decompressor@6.4.2"
     },
     {
       "type": "library",
       "name": "brotli",
-      "version": "9.0.0",
-      "purl": "pkg:cargo/brotli@9.0.0"
-    },
-    {
-      "type": "library",
-      "name": "bs58",
-      "version": "0.5.1",
-      "purl": "pkg:cargo/bs58@0.5.1"
+      "version": "9.1.6",
+      "purl": "pkg:cargo/brotli@9.1.6"
     },
     {
       "type": "library",
       "name": "bumpalo",
-      "version": "3.20.3",
-      "purl": "pkg:cargo/bumpalo@3.20.3"
+      "version": "3.20.4",
+      "purl": "pkg:cargo/bumpalo@3.20.4"
     },
     {
       "type": "library",
@@ -322,14 +316,14 @@
     {
       "type": "library",
       "name": "byteorder",
-      "version": "1.5.0",
-      "purl": "pkg:cargo/byteorder@1.5.0"
+      "version": "1.5.1",
+      "purl": "pkg:cargo/byteorder@1.5.1"
     },
     {
       "type": "library",
       "name": "bytes",
-      "version": "1.12.1",
-      "purl": "pkg:cargo/bytes@1.12.1"
+      "version": "1.12.2",
+      "purl": "pkg:cargo/bytes@1.12.2"
     },
     {
       "type": "library",
@@ -358,14 +352,14 @@
     {
       "type": "library",
       "name": "cairo-rs",
-      "version": "0.18.5",
-      "purl": "pkg:cargo/cairo-rs@0.18.5"
+      "version": "0.22.11",
+      "purl": "pkg:cargo/cairo-rs@0.22.11"
     },
     {
       "type": "library",
       "name": "cairo-sys-rs",
-      "version": "0.18.2",
-      "purl": "pkg:cargo/cairo-sys-rs@0.18.2"
+      "version": "0.22.9",
+      "purl": "pkg:cargo/cairo-sys-rs@0.22.9"
     },
     {
       "type": "library",
@@ -376,8 +370,8 @@
     {
       "type": "library",
       "name": "cargo_metadata",
-      "version": "0.19.2",
-      "purl": "pkg:cargo/cargo_metadata@0.19.2"
+      "version": "0.23.1",
+      "purl": "pkg:cargo/cargo_metadata@0.23.1"
     },
     {
       "type": "library",
@@ -388,8 +382,8 @@
     {
       "type": "library",
       "name": "cargo-platform",
-      "version": "0.1.9",
-      "purl": "pkg:cargo/cargo-platform@0.1.9"
+      "version": "0.3.3",
+      "purl": "pkg:cargo/cargo-platform@0.3.3"
     },
     {
       "type": "library",
@@ -400,8 +394,8 @@
     {
       "type": "library",
       "name": "cc",
-      "version": "1.5.1",
-      "purl": "pkg:cargo/cc@1.5.1"
+      "version": "1.15.0",
+      "purl": "pkg:cargo/cc@1.15.0"
     },
     {
       "type": "library",
@@ -423,15 +417,15 @@
     },
     {
       "type": "library",
-      "name": "cfg-expr",
-      "version": "0.15.8",
-      "purl": "pkg:cargo/cfg-expr@0.15.8"
+      "name": "cfg_aliases",
+      "version": "0.2.2",
+      "purl": "pkg:cargo/cfg_aliases@0.2.2"
     },
     {
       "type": "library",
       "name": "cfg-expr",
-      "version": "0.20.10",
-      "purl": "pkg:cargo/cfg-expr@0.20.10"
+      "version": "0.20.11",
+      "purl": "pkg:cargo/cfg-expr@0.20.11"
     },
     {
       "type": "library",
@@ -447,12 +441,6 @@
     },
     {
       "type": "library",
-      "name": "chrono",
-      "version": "0.4.45",
-      "purl": "pkg:cargo/chrono@0.4.45"
-    },
-    {
-      "type": "library",
       "name": "cipher",
       "version": "0.4.4",
       "purl": "pkg:cargo/cipher@0.4.4"
@@ -460,8 +448,8 @@
     {
       "type": "library",
       "name": "cipher",
-      "version": "0.5.2",
-      "purl": "pkg:cargo/cipher@0.5.2"
+      "version": "0.5.3",
+      "purl": "pkg:cargo/cipher@0.5.3"
     },
     {
       "type": "library",
@@ -484,8 +472,8 @@
     {
       "type": "library",
       "name": "combine",
-      "version": "4.6.8",
-      "purl": "pkg:cargo/combine@4.6.8"
+      "version": "4.6.10",
+      "purl": "pkg:cargo/combine@4.6.10"
     },
     {
       "type": "library",
@@ -496,14 +484,20 @@
     {
       "type": "library",
       "name": "const-oid",
-      "version": "0.10.2",
-      "purl": "pkg:cargo/const-oid@0.10.2"
+      "version": "0.10.3",
+      "purl": "pkg:cargo/const-oid@0.10.3"
     },
     {
       "type": "library",
       "name": "constant_time_eq",
       "version": "0.3.1",
       "purl": "pkg:cargo/constant_time_eq@0.3.1"
+    },
+    {
+      "type": "library",
+      "name": "constant_time_eq",
+      "version": "0.6.2",
+      "purl": "pkg:cargo/constant_time_eq@0.6.2"
     },
     {
       "type": "library",
@@ -514,8 +508,8 @@
     {
       "type": "library",
       "name": "cookie",
-      "version": "0.18.2",
-      "purl": "pkg:cargo/cookie@0.18.2"
+      "version": "0.18.4",
+      "purl": "pkg:cargo/cookie@0.18.4"
     },
     {
       "type": "library",
@@ -534,12 +528,6 @@
       "name": "core-foundation",
       "version": "0.10.1",
       "purl": "pkg:cargo/core-foundation@0.10.1"
-    },
-    {
-      "type": "library",
-      "name": "core-foundation",
-      "version": "0.9.4",
-      "purl": "pkg:cargo/core-foundation@0.9.4"
     },
     {
       "type": "library",
@@ -580,8 +568,8 @@
     {
       "type": "library",
       "name": "cpufeatures",
-      "version": "0.3.1",
-      "purl": "pkg:cargo/cpufeatures@0.3.1"
+      "version": "0.3.2",
+      "purl": "pkg:cargo/cpufeatures@0.3.2"
     },
     {
       "type": "library",
@@ -598,8 +586,8 @@
     {
       "type": "library",
       "name": "crc32fast",
-      "version": "1.5.2",
-      "purl": "pkg:cargo/crc32fast@1.5.2"
+      "version": "1.5.6",
+      "purl": "pkg:cargo/crc32fast@1.5.6"
     },
     {
       "type": "library",
@@ -646,20 +634,20 @@
     {
       "type": "library",
       "name": "cssparser",
-      "version": "0.37.0",
-      "purl": "pkg:cargo/cssparser@0.37.0"
+      "version": "0.38.0",
+      "purl": "pkg:cargo/cssparser@0.38.0"
     },
     {
       "type": "library",
       "name": "ctor",
-      "version": "1.0.13",
-      "purl": "pkg:cargo/ctor@1.0.13"
+      "version": "1.0.15",
+      "purl": "pkg:cargo/ctor@1.0.15"
     },
     {
       "type": "library",
       "name": "ctutils",
-      "version": "0.4.3",
-      "purl": "pkg:cargo/ctutils@0.4.3"
+      "version": "0.4.9",
+      "purl": "pkg:cargo/ctutils@0.4.9"
     },
     {
       "type": "library",
@@ -699,33 +687,15 @@
     },
     {
       "type": "library",
-      "name": "defmt-macros",
-      "version": "1.1.1",
-      "purl": "pkg:cargo/defmt-macros@1.1.1"
-    },
-    {
-      "type": "library",
-      "name": "defmt-parser",
-      "version": "1.0.0",
-      "purl": "pkg:cargo/defmt-parser@1.0.0"
-    },
-    {
-      "type": "library",
-      "name": "defmt",
-      "version": "1.1.1",
-      "purl": "pkg:cargo/defmt@1.1.1"
-    },
-    {
-      "type": "library",
       "name": "deranged",
-      "version": "0.5.8",
-      "purl": "pkg:cargo/deranged@0.5.8"
+      "version": "0.5.9",
+      "purl": "pkg:cargo/deranged@0.5.9"
     },
     {
       "type": "library",
       "name": "derive_arbitrary",
-      "version": "1.4.2",
-      "purl": "pkg:cargo/derive_arbitrary@1.4.2"
+      "version": "1.5.0",
+      "purl": "pkg:cargo/derive_arbitrary@1.5.0"
     },
     {
       "type": "library",
@@ -796,8 +766,8 @@
     {
       "type": "library",
       "name": "dom_query",
-      "version": "0.28.0",
-      "purl": "pkg:cargo/dom_query@0.28.0"
+      "version": "0.30.1",
+      "purl": "pkg:cargo/dom_query@0.30.1"
     },
     {
       "type": "library",
@@ -880,14 +850,14 @@
     {
       "type": "library",
       "name": "embed-resource",
-      "version": "3.0.11",
-      "purl": "pkg:cargo/embed-resource@3.0.11"
+      "version": "3.0.12",
+      "purl": "pkg:cargo/embed-resource@3.0.12"
     },
     {
       "type": "library",
       "name": "encoding_rs",
-      "version": "0.8.42",
-      "purl": "pkg:cargo/encoding_rs@0.8.42"
+      "version": "0.8.44",
+      "purl": "pkg:cargo/encoding_rs@0.8.44"
     },
     {
       "type": "library",
@@ -910,20 +880,20 @@
     {
       "type": "library",
       "name": "equivalent",
-      "version": "1.0.2",
-      "purl": "pkg:cargo/equivalent@1.0.2"
+      "version": "1.0.3",
+      "purl": "pkg:cargo/equivalent@1.0.3"
     },
     {
       "type": "library",
       "name": "erased-serde",
-      "version": "0.4.10",
-      "purl": "pkg:cargo/erased-serde@0.4.10"
+      "version": "0.4.12",
+      "purl": "pkg:cargo/erased-serde@0.4.12"
     },
     {
       "type": "library",
       "name": "errno",
-      "version": "0.3.14",
-      "purl": "pkg:cargo/errno@0.3.14"
+      "version": "0.3.15",
+      "purl": "pkg:cargo/errno@0.3.15"
     },
     {
       "type": "library",
@@ -952,26 +922,26 @@
     {
       "type": "library",
       "name": "field-offset",
-      "version": "0.3.6",
-      "purl": "pkg:cargo/field-offset@0.3.6"
+      "version": "0.3.7",
+      "purl": "pkg:cargo/field-offset@0.3.7"
     },
     {
       "type": "library",
       "name": "filetime",
-      "version": "0.2.29",
-      "purl": "pkg:cargo/filetime@0.2.29"
+      "version": "0.2.30",
+      "purl": "pkg:cargo/filetime@0.2.30"
     },
     {
       "type": "library",
       "name": "find-msvc-tools",
-      "version": "0.1.14",
-      "purl": "pkg:cargo/find-msvc-tools@0.1.14"
+      "version": "0.1.18",
+      "purl": "pkg:cargo/find-msvc-tools@0.1.18"
     },
     {
       "type": "library",
       "name": "flate2",
-      "version": "1.1.10",
-      "purl": "pkg:cargo/flate2@1.1.10"
+      "version": "1.1.11",
+      "purl": "pkg:cargo/flate2@1.1.11"
     },
     {
       "type": "library",
@@ -1006,14 +976,8 @@
     {
       "type": "library",
       "name": "form_urlencoded",
-      "version": "1.2.2",
-      "purl": "pkg:cargo/form_urlencoded@1.2.2"
-    },
-    {
-      "type": "library",
-      "name": "fs_extra",
-      "version": "1.3.0",
-      "purl": "pkg:cargo/fs_extra@1.3.0"
+      "version": "1.2.3",
+      "purl": "pkg:cargo/form_urlencoded@1.2.3"
     },
     {
       "type": "library",
@@ -1042,8 +1006,8 @@
     {
       "type": "library",
       "name": "futures-lite",
-      "version": "2.6.1",
-      "purl": "pkg:cargo/futures-lite@2.6.1"
+      "version": "2.7.0",
+      "purl": "pkg:cargo/futures-lite@2.7.0"
     },
     {
       "type": "library",
@@ -1084,44 +1048,44 @@
     {
       "type": "library",
       "name": "gdk-pixbuf-sys",
-      "version": "0.18.0",
-      "purl": "pkg:cargo/gdk-pixbuf-sys@0.18.0"
+      "version": "0.22.9",
+      "purl": "pkg:cargo/gdk-pixbuf-sys@0.22.9"
     },
     {
       "type": "library",
       "name": "gdk-pixbuf",
-      "version": "0.18.5",
-      "purl": "pkg:cargo/gdk-pixbuf@0.18.5"
+      "version": "0.22.11",
+      "purl": "pkg:cargo/gdk-pixbuf@0.22.11"
     },
     {
       "type": "library",
       "name": "gdk-sys",
-      "version": "0.18.2",
-      "purl": "pkg:cargo/gdk-sys@0.18.2"
+      "version": "0.19.0",
+      "purl": "pkg:cargo/gdk-sys@0.19.0"
     },
     {
       "type": "library",
       "name": "gdk",
-      "version": "0.18.2",
-      "purl": "pkg:cargo/gdk@0.18.2"
+      "version": "0.19.0",
+      "purl": "pkg:cargo/gdk@0.19.0"
     },
     {
       "type": "library",
       "name": "gdkwayland-sys",
-      "version": "0.18.2",
-      "purl": "pkg:cargo/gdkwayland-sys@0.18.2"
+      "version": "0.19.0",
+      "purl": "pkg:cargo/gdkwayland-sys@0.19.0"
     },
     {
       "type": "library",
       "name": "gdkx11-sys",
-      "version": "0.18.2",
-      "purl": "pkg:cargo/gdkx11-sys@0.18.2"
+      "version": "0.19.0",
+      "purl": "pkg:cargo/gdkx11-sys@0.19.0"
     },
     {
       "type": "library",
       "name": "gdkx11",
-      "version": "0.18.2",
-      "purl": "pkg:cargo/gdkx11@0.18.2"
+      "version": "0.19.0",
+      "purl": "pkg:cargo/gdkx11@0.19.0"
     },
     {
       "type": "library",
@@ -1150,20 +1114,20 @@
     {
       "type": "library",
       "name": "getrandom",
-      "version": "0.4.3",
-      "purl": "pkg:cargo/getrandom@0.4.3"
+      "version": "0.4.4",
+      "purl": "pkg:cargo/getrandom@0.4.4"
     },
     {
       "type": "library",
       "name": "gio-sys",
-      "version": "0.18.1",
-      "purl": "pkg:cargo/gio-sys@0.18.1"
+      "version": "0.22.11",
+      "purl": "pkg:cargo/gio-sys@0.22.11"
     },
     {
       "type": "library",
       "name": "gio",
-      "version": "0.18.4",
-      "purl": "pkg:cargo/gio@0.18.4"
+      "version": "0.22.11",
+      "purl": "pkg:cargo/gio@0.22.11"
     },
     {
       "type": "library",
@@ -1180,20 +1144,20 @@
     {
       "type": "library",
       "name": "glib-macros",
-      "version": "0.18.5",
-      "purl": "pkg:cargo/glib-macros@0.18.5"
+      "version": "0.22.11",
+      "purl": "pkg:cargo/glib-macros@0.22.11"
     },
     {
       "type": "library",
       "name": "glib-sys",
-      "version": "0.18.1",
-      "purl": "pkg:cargo/glib-sys@0.18.1"
+      "version": "0.22.11",
+      "purl": "pkg:cargo/glib-sys@0.22.11"
     },
     {
       "type": "library",
       "name": "glib",
-      "version": "0.18.5",
-      "purl": "pkg:cargo/glib@0.18.5"
+      "version": "0.22.11",
+      "purl": "pkg:cargo/glib@0.22.11"
     },
     {
       "type": "library",
@@ -1210,26 +1174,26 @@
     {
       "type": "library",
       "name": "gobject-sys",
-      "version": "0.18.0",
-      "purl": "pkg:cargo/gobject-sys@0.18.0"
+      "version": "0.22.9",
+      "purl": "pkg:cargo/gobject-sys@0.22.9"
     },
     {
       "type": "library",
       "name": "gtk-sys",
-      "version": "0.18.2",
-      "purl": "pkg:cargo/gtk-sys@0.18.2"
+      "version": "0.19.0",
+      "purl": "pkg:cargo/gtk-sys@0.19.0"
     },
     {
       "type": "library",
       "name": "gtk",
-      "version": "0.18.2",
-      "purl": "pkg:cargo/gtk@0.18.2"
+      "version": "0.19.0",
+      "purl": "pkg:cargo/gtk@0.19.0"
     },
     {
       "type": "library",
       "name": "gtk3-macros",
-      "version": "0.18.2",
-      "purl": "pkg:cargo/gtk3-macros@0.18.2"
+      "version": "0.19.0",
+      "purl": "pkg:cargo/gtk3-macros@0.19.0"
     },
     {
       "type": "library",
@@ -1240,14 +1204,8 @@
     {
       "type": "library",
       "name": "hashbrown",
-      "version": "0.17.1",
-      "purl": "pkg:cargo/hashbrown@0.17.1"
-    },
-    {
-      "type": "library",
-      "name": "heck",
-      "version": "0.4.1",
-      "purl": "pkg:cargo/heck@0.4.1"
+      "version": "0.17.2",
+      "purl": "pkg:cargo/hashbrown@0.17.2"
     },
     {
       "type": "library",
@@ -1288,8 +1246,8 @@
     {
       "type": "library",
       "name": "html5ever",
-      "version": "0.39.0",
-      "purl": "pkg:cargo/html5ever@0.39.0"
+      "version": "0.40.1",
+      "purl": "pkg:cargo/html5ever@0.40.1"
     },
     {
       "type": "library",
@@ -1306,14 +1264,14 @@
     {
       "type": "library",
       "name": "http-range",
-      "version": "0.1.5",
-      "purl": "pkg:cargo/http-range@0.1.5"
+      "version": "0.1.7",
+      "purl": "pkg:cargo/http-range@0.1.7"
     },
     {
       "type": "library",
       "name": "http",
-      "version": "1.5.0",
-      "purl": "pkg:cargo/http@1.5.0"
+      "version": "1.6.0",
+      "purl": "pkg:cargo/http@1.6.0"
     },
     {
       "type": "library",
@@ -1324,86 +1282,74 @@
     {
       "type": "library",
       "name": "hybrid-array",
-      "version": "0.4.15",
-      "purl": "pkg:cargo/hybrid-array@0.4.15"
+      "version": "0.4.16",
+      "purl": "pkg:cargo/hybrid-array@0.4.16"
     },
     {
       "type": "library",
       "name": "hyper-rustls",
-      "version": "0.27.10",
-      "purl": "pkg:cargo/hyper-rustls@0.27.10"
+      "version": "0.27.11",
+      "purl": "pkg:cargo/hyper-rustls@0.27.11"
     },
     {
       "type": "library",
       "name": "hyper-util",
-      "version": "0.1.21",
-      "purl": "pkg:cargo/hyper-util@0.1.21"
+      "version": "0.1.22",
+      "purl": "pkg:cargo/hyper-util@0.1.22"
     },
     {
       "type": "library",
       "name": "hyper",
-      "version": "1.11.1",
-      "purl": "pkg:cargo/hyper@1.11.1"
-    },
-    {
-      "type": "library",
-      "name": "iana-time-zone-haiku",
-      "version": "0.1.2",
-      "purl": "pkg:cargo/iana-time-zone-haiku@0.1.2"
-    },
-    {
-      "type": "library",
-      "name": "iana-time-zone",
-      "version": "0.1.65",
-      "purl": "pkg:cargo/iana-time-zone@0.1.65"
+      "version": "1.13.1",
+      "purl": "pkg:cargo/hyper@1.13.1"
     },
     {
       "type": "library",
       "name": "ico",
-      "version": "0.5.0",
-      "purl": "pkg:cargo/ico@0.5.0"
+      "version": "0.6.0",
+      "purl": "pkg:cargo/ico@0.6.0"
     },
     {
       "type": "library",
       "name": "icu_collections",
-      "version": "2.3.0",
-      "purl": "pkg:cargo/icu_collections@2.3.0"
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_collections@2.4.0"
     },
     {
       "type": "library",
       "name": "icu_locale_core",
-      "version": "2.3.0",
-      "purl": "pkg:cargo/icu_locale_core@2.3.0"
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_locale_core@2.4.0"
     },
     {
       "type": "library",
       "name": "icu_normalizer_data",
-      "version": "2.3.0",
-      "purl": "pkg:cargo/icu_normalizer_data@2.3.0"
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_normalizer_data@2.4.0"
     },
     {
       "type": "library",
       "name": "icu_normalizer",
-      "version": "2.3.0",
-      "purl": "pkg:cargo/icu_normalizer@2.3.0"
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_normalizer@2.4.0"
     },
     {
       "type": "library",
       "name": "icu_properties_data",
-      "version": "2.3.0",
-      "purl": "pkg:cargo/icu_properties_data@2.3.0"
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_properties_data@2.4.0"
     },
     {
       "type": "library",
       "name": "icu_properties",
-      "version": "2.3.0",
-      "purl": "pkg:cargo/icu_properties@2.3.0"
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_properties@2.4.0"
     },
     {
       "type": "library",
       "name": "icu_provider",
-      "version": "2.3.1",
-      "purl": "pkg:cargo/icu_provider@2.3.1"
+      "version": "2.4.0",
+      "purl": "pkg:cargo/icu_provider@2.4.0"
     },
     {
       "type": "library",
@@ -1438,8 +1384,8 @@
     {
       "type": "library",
       "name": "indexmap",
-      "version": "2.14.2",
-      "purl": "pkg:cargo/indexmap@2.14.2"
+      "version": "2.15.0",
+      "purl": "pkg:cargo/indexmap@2.15.0"
     },
     {
       "type": "library",
@@ -1456,14 +1402,14 @@
     {
       "type": "library",
       "name": "inout",
-      "version": "0.2.3",
-      "purl": "pkg:cargo/inout@0.2.3"
+      "version": "0.2.6",
+      "purl": "pkg:cargo/inout@0.2.6"
     },
     {
       "type": "library",
       "name": "ipnet",
-      "version": "2.12.2",
-      "purl": "pkg:cargo/ipnet@2.12.2"
+      "version": "2.12.3",
+      "purl": "pkg:cargo/ipnet@2.12.3"
     },
     {
       "type": "library",
@@ -1474,56 +1420,26 @@
     {
       "type": "library",
       "name": "itoa",
-      "version": "1.0.18",
-      "purl": "pkg:cargo/itoa@1.0.18"
+      "version": "1.0.19",
+      "purl": "pkg:cargo/itoa@1.0.19"
     },
     {
       "type": "library",
       "name": "javascriptcore-rs-sys",
-      "version": "1.1.1",
-      "purl": "pkg:cargo/javascriptcore-rs-sys@1.1.1"
+      "version": "2.1.0",
+      "purl": "pkg:cargo/javascriptcore-rs-sys@2.1.0"
     },
     {
       "type": "library",
       "name": "javascriptcore-rs",
-      "version": "1.1.2",
-      "purl": "pkg:cargo/javascriptcore-rs@1.1.2"
-    },
-    {
-      "type": "library",
-      "name": "jiff-core",
-      "version": "0.1.1",
-      "purl": "pkg:cargo/jiff-core@0.1.1"
-    },
-    {
-      "type": "library",
-      "name": "jiff-static",
-      "version": "0.2.37",
-      "purl": "pkg:cargo/jiff-static@0.2.37"
-    },
-    {
-      "type": "library",
-      "name": "jiff-tzdb-platform",
-      "version": "0.1.3",
-      "purl": "pkg:cargo/jiff-tzdb-platform@0.1.3"
-    },
-    {
-      "type": "library",
-      "name": "jiff-tzdb",
-      "version": "0.1.8",
-      "purl": "pkg:cargo/jiff-tzdb@0.1.8"
-    },
-    {
-      "type": "library",
-      "name": "jiff",
-      "version": "0.2.37",
-      "purl": "pkg:cargo/jiff@0.2.37"
+      "version": "2.1.0",
+      "purl": "pkg:cargo/javascriptcore-rs@2.1.0"
     },
     {
       "type": "library",
       "name": "jni-macros",
-      "version": "0.22.4",
-      "purl": "pkg:cargo/jni-macros@0.22.4"
+      "version": "0.22.5",
+      "purl": "pkg:cargo/jni-macros@0.22.5"
     },
     {
       "type": "library",
@@ -1552,32 +1468,32 @@
     {
       "type": "library",
       "name": "jni",
-      "version": "0.22.4",
-      "purl": "pkg:cargo/jni@0.22.4"
+      "version": "0.22.5",
+      "purl": "pkg:cargo/jni@0.22.5"
     },
     {
       "type": "library",
       "name": "jobserver",
-      "version": "0.1.35",
-      "purl": "pkg:cargo/jobserver@0.1.35"
+      "version": "0.1.36",
+      "purl": "pkg:cargo/jobserver@0.1.36"
     },
     {
       "type": "library",
       "name": "js-sys",
-      "version": "0.3.106",
-      "purl": "pkg:cargo/js-sys@0.3.106"
+      "version": "0.3.107",
+      "purl": "pkg:cargo/js-sys@0.3.107"
     },
     {
       "type": "library",
       "name": "json-patch",
-      "version": "4.2.0",
-      "purl": "pkg:cargo/json-patch@4.2.0"
+      "version": "5.0.0",
+      "purl": "pkg:cargo/json-patch@5.0.0"
     },
     {
       "type": "library",
       "name": "jsonptr",
-      "version": "0.7.1",
-      "purl": "pkg:cargo/jsonptr@0.7.1"
+      "version": "0.8.2",
+      "purl": "pkg:cargo/jsonptr@0.8.2"
     },
     {
       "type": "library",
@@ -1594,8 +1510,8 @@
     {
       "type": "library",
       "name": "keyring-core",
-      "version": "1.0.1",
-      "purl": "pkg:cargo/keyring-core@1.0.1"
+      "version": "1.1.0",
+      "purl": "pkg:cargo/keyring-core@1.1.0"
     },
     {
       "type": "library",
@@ -1618,26 +1534,26 @@
     {
       "type": "library",
       "name": "libappindicator-sys",
-      "version": "0.9.0",
-      "purl": "pkg:cargo/libappindicator-sys@0.9.0"
+      "version": "0.10.0",
+      "purl": "pkg:cargo/libappindicator-sys@0.10.0"
     },
     {
       "type": "library",
       "name": "libappindicator",
-      "version": "0.9.0",
-      "purl": "pkg:cargo/libappindicator@0.9.0"
+      "version": "0.10.0",
+      "purl": "pkg:cargo/libappindicator@0.10.0"
     },
     {
       "type": "library",
       "name": "libbz2-rs-sys",
-      "version": "0.2.5",
-      "purl": "pkg:cargo/libbz2-rs-sys@0.2.5"
+      "version": "0.2.8",
+      "purl": "pkg:cargo/libbz2-rs-sys@0.2.8"
     },
     {
       "type": "library",
       "name": "libc",
-      "version": "0.2.189",
-      "purl": "pkg:cargo/libc@0.2.189"
+      "version": "0.2.192",
+      "purl": "pkg:cargo/libc@0.2.192"
     },
     {
       "type": "library",
@@ -1648,14 +1564,14 @@
     {
       "type": "library",
       "name": "libloading",
-      "version": "0.7.4",
-      "purl": "pkg:cargo/libloading@0.7.4"
+      "version": "0.8.9",
+      "purl": "pkg:cargo/libloading@0.8.9"
     },
     {
       "type": "library",
       "name": "libloading",
-      "version": "0.8.9",
-      "purl": "pkg:cargo/libloading@0.8.9"
+      "version": "0.9.1",
+      "purl": "pkg:cargo/libloading@0.9.1"
     },
     {
       "type": "library",
@@ -1680,6 +1596,12 @@
       "name": "libwayshot-xcap",
       "version": "0.3.3",
       "purl": "pkg:cargo/libwayshot-xcap@0.3.3"
+    },
+    {
+      "type": "library",
+      "name": "link-section",
+      "version": "0.19.5",
+      "purl": "pkg:cargo/link-section@0.19.5"
     },
     {
       "type": "library",
@@ -1714,8 +1636,8 @@
     {
       "type": "library",
       "name": "log",
-      "version": "0.4.34",
-      "purl": "pkg:cargo/log@0.4.34"
+      "version": "0.4.35",
+      "purl": "pkg:cargo/log@0.4.35"
     },
     {
       "type": "library",
@@ -1732,8 +1654,8 @@
     {
       "type": "library",
       "name": "mac-notification-sys",
-      "version": "0.6.15",
-      "purl": "pkg:cargo/mac-notification-sys@0.6.15"
+      "version": "0.6.16",
+      "purl": "pkg:cargo/mac-notification-sys@0.6.16"
     },
     {
       "type": "library",
@@ -1744,20 +1666,20 @@
     {
       "type": "library",
       "name": "markup5ever",
-      "version": "0.39.0",
-      "purl": "pkg:cargo/markup5ever@0.39.0"
+      "version": "0.40.0",
+      "purl": "pkg:cargo/markup5ever@0.40.0"
     },
     {
       "type": "library",
       "name": "memchr",
-      "version": "2.8.3",
-      "purl": "pkg:cargo/memchr@2.8.3"
+      "version": "2.8.4",
+      "purl": "pkg:cargo/memchr@2.8.4"
     },
     {
       "type": "library",
       "name": "memmap2",
-      "version": "0.9.11",
-      "purl": "pkg:cargo/memmap2@0.9.11"
+      "version": "0.9.12",
+      "purl": "pkg:cargo/memmap2@0.9.12"
     },
     {
       "type": "library",
@@ -1768,8 +1690,8 @@
     {
       "type": "library",
       "name": "mime",
-      "version": "0.3.17",
-      "purl": "pkg:cargo/mime@0.3.17"
+      "version": "0.3.18",
+      "purl": "pkg:cargo/mime@0.3.18"
     },
     {
       "type": "library",
@@ -1782,6 +1704,12 @@
       "name": "minisign-verify",
       "version": "0.2.5",
       "purl": "pkg:cargo/minisign-verify@0.2.5"
+    },
+    {
+      "type": "library",
+      "name": "minisign-verify",
+      "version": "0.3.2",
+      "purl": "pkg:cargo/minisign-verify@0.3.2"
     },
     {
       "type": "library",
@@ -1798,20 +1726,20 @@
     {
       "type": "library",
       "name": "mio",
-      "version": "1.2.3",
-      "purl": "pkg:cargo/mio@1.2.3"
+      "version": "1.2.6",
+      "purl": "pkg:cargo/mio@1.2.6"
     },
     {
       "type": "library",
       "name": "moxcms",
-      "version": "0.8.1",
-      "purl": "pkg:cargo/moxcms@0.8.1"
+      "version": "0.8.2",
+      "purl": "pkg:cargo/moxcms@0.8.2"
     },
     {
       "type": "library",
       "name": "muda",
-      "version": "0.20.0",
-      "purl": "pkg:cargo/muda@0.20.0"
+      "version": "0.22.3",
+      "purl": "pkg:cargo/muda@0.22.3"
     },
     {
       "type": "library",
@@ -1845,6 +1773,12 @@
     },
     {
       "type": "library",
+      "name": "nix",
+      "version": "0.32.0",
+      "purl": "pkg:cargo/nix@0.32.0"
+    },
+    {
+      "type": "library",
       "name": "nom",
       "version": "7.1.3",
       "purl": "pkg:cargo/nom@7.1.3"
@@ -1858,8 +1792,8 @@
     {
       "type": "library",
       "name": "notify-rust",
-      "version": "4.18.2",
-      "purl": "pkg:cargo/notify-rust@4.18.2"
+      "version": "4.19.1",
+      "purl": "pkg:cargo/notify-rust@4.19.1"
     },
     {
       "type": "library",
@@ -1944,12 +1878,6 @@
       "name": "objc2-audio-toolbox",
       "version": "0.3.2",
       "purl": "pkg:cargo/objc2-audio-toolbox@0.3.2"
-    },
-    {
-      "type": "library",
-      "name": "objc2-av-foundation",
-      "version": "0.3.2",
-      "purl": "pkg:cargo/objc2-av-foundation@0.3.2"
     },
     {
       "type": "library",
@@ -2043,12 +1971,6 @@
     },
     {
       "type": "library",
-      "name": "objc2-image-io",
-      "version": "0.3.2",
-      "purl": "pkg:cargo/objc2-image-io@0.3.2"
-    },
-    {
-      "type": "library",
       "name": "objc2-io-kit",
       "version": "0.3.2",
       "purl": "pkg:cargo/objc2-io-kit@0.3.2"
@@ -2061,18 +1983,6 @@
     },
     {
       "type": "library",
-      "name": "objc2-media-toolbox",
-      "version": "0.3.2",
-      "purl": "pkg:cargo/objc2-media-toolbox@0.3.2"
-    },
-    {
-      "type": "library",
-      "name": "objc2-metal",
-      "version": "0.3.2",
-      "purl": "pkg:cargo/objc2-metal@0.3.2"
-    },
-    {
-      "type": "library",
       "name": "objc2-osa-kit",
       "version": "0.3.2",
       "purl": "pkg:cargo/objc2-osa-kit@0.3.2"
@@ -2082,6 +1992,12 @@
       "name": "objc2-quartz-core",
       "version": "0.3.2",
       "purl": "pkg:cargo/objc2-quartz-core@0.3.2"
+    },
+    {
+      "type": "library",
+      "name": "objc2-screen-capture-kit",
+      "version": "0.3.2",
+      "purl": "pkg:cargo/objc2-screen-capture-kit@0.3.2"
     },
     {
       "type": "library",
@@ -2104,8 +2020,8 @@
     {
       "type": "library",
       "name": "objc2",
-      "version": "0.6.4",
-      "purl": "pkg:cargo/objc2@0.6.4"
+      "version": "0.6.5",
+      "purl": "pkg:cargo/objc2@0.6.5"
     },
     {
       "type": "library",
@@ -2116,8 +2032,8 @@
     {
       "type": "library",
       "name": "openssl-probe",
-      "version": "0.2.1",
-      "purl": "pkg:cargo/openssl-probe@0.2.1"
+      "version": "0.2.2",
+      "purl": "pkg:cargo/openssl-probe@0.2.2"
     },
     {
       "type": "library",
@@ -2128,8 +2044,8 @@
     {
       "type": "library",
       "name": "ordered-stream",
-      "version": "0.2.0",
-      "purl": "pkg:cargo/ordered-stream@0.2.0"
+      "version": "0.2.1",
+      "purl": "pkg:cargo/ordered-stream@0.2.1"
     },
     {
       "type": "library",
@@ -2140,14 +2056,14 @@
     {
       "type": "library",
       "name": "pango-sys",
-      "version": "0.18.0",
-      "purl": "pkg:cargo/pango-sys@0.18.0"
+      "version": "0.22.11",
+      "purl": "pkg:cargo/pango-sys@0.22.11"
     },
     {
       "type": "library",
       "name": "pango",
-      "version": "0.18.3",
-      "purl": "pkg:cargo/pango@0.18.3"
+      "version": "0.22.9",
+      "purl": "pkg:cargo/pango@0.22.9"
     },
     {
       "type": "library",
@@ -2182,38 +2098,38 @@
     {
       "type": "library",
       "name": "phf_codegen",
-      "version": "0.13.1",
-      "purl": "pkg:cargo/phf_codegen@0.13.1"
+      "version": "0.14.0",
+      "purl": "pkg:cargo/phf_codegen@0.14.0"
     },
     {
       "type": "library",
       "name": "phf_generator",
-      "version": "0.13.1",
-      "purl": "pkg:cargo/phf_generator@0.13.1"
+      "version": "0.14.0",
+      "purl": "pkg:cargo/phf_generator@0.14.0"
     },
     {
       "type": "library",
       "name": "phf_macros",
-      "version": "0.13.1",
-      "purl": "pkg:cargo/phf_macros@0.13.1"
+      "version": "0.14.0",
+      "purl": "pkg:cargo/phf_macros@0.14.0"
     },
     {
       "type": "library",
       "name": "phf_shared",
-      "version": "0.13.1",
-      "purl": "pkg:cargo/phf_shared@0.13.1"
+      "version": "0.14.0",
+      "purl": "pkg:cargo/phf_shared@0.14.0"
     },
     {
       "type": "library",
       "name": "phf",
-      "version": "0.13.1",
-      "purl": "pkg:cargo/phf@0.13.1"
+      "version": "0.14.0",
+      "purl": "pkg:cargo/phf@0.14.0"
     },
     {
       "type": "library",
       "name": "pin-project-lite",
-      "version": "0.2.17",
-      "purl": "pkg:cargo/pin-project-lite@0.2.17"
+      "version": "0.2.19",
+      "purl": "pkg:cargo/pin-project-lite@0.2.19"
     },
     {
       "type": "library",
@@ -2242,14 +2158,8 @@
     {
       "type": "library",
       "name": "plist",
-      "version": "1.10.1",
-      "purl": "pkg:cargo/plist@1.10.1"
-    },
-    {
-      "type": "library",
-      "name": "png",
-      "version": "0.17.16",
-      "purl": "pkg:cargo/png@0.17.16"
+      "version": "1.11.0",
+      "purl": "pkg:cargo/plist@1.11.0"
     },
     {
       "type": "library",
@@ -2260,20 +2170,14 @@
     {
       "type": "library",
       "name": "polling",
-      "version": "3.11.0",
-      "purl": "pkg:cargo/polling@3.11.0"
+      "version": "3.12.0",
+      "purl": "pkg:cargo/polling@3.12.0"
     },
     {
       "type": "library",
-      "name": "portable-atomic-util",
-      "version": "0.2.8",
-      "purl": "pkg:cargo/portable-atomic-util@0.2.8"
-    },
-    {
-      "type": "library",
-      "name": "portable-atomic",
-      "version": "1.15.0",
-      "purl": "pkg:cargo/portable-atomic@1.15.0"
+      "name": "pollster",
+      "version": "1.0.3",
+      "purl": "pkg:cargo/pollster@1.0.3"
     },
     {
       "type": "library",
@@ -2284,14 +2188,8 @@
     {
       "type": "library",
       "name": "powerfmt",
-      "version": "0.2.0",
-      "purl": "pkg:cargo/powerfmt@0.2.0"
-    },
-    {
-      "type": "library",
-      "name": "ppv-lite86",
-      "version": "0.2.21",
-      "purl": "pkg:cargo/ppv-lite86@0.2.21"
+      "version": "0.2.1",
+      "purl": "pkg:cargo/powerfmt@0.2.1"
     },
     {
       "type": "library",
@@ -2302,32 +2200,8 @@
     {
       "type": "library",
       "name": "proc-macro-crate",
-      "version": "1.3.1",
-      "purl": "pkg:cargo/proc-macro-crate@1.3.1"
-    },
-    {
-      "type": "library",
-      "name": "proc-macro-crate",
-      "version": "2.0.2",
-      "purl": "pkg:cargo/proc-macro-crate@2.0.2"
-    },
-    {
-      "type": "library",
-      "name": "proc-macro-crate",
       "version": "3.5.0",
       "purl": "pkg:cargo/proc-macro-crate@3.5.0"
-    },
-    {
-      "type": "library",
-      "name": "proc-macro-error-attr",
-      "version": "1.0.4",
-      "purl": "pkg:cargo/proc-macro-error-attr@1.0.4"
-    },
-    {
-      "type": "library",
-      "name": "proc-macro-error",
-      "version": "1.0.4",
-      "purl": "pkg:cargo/proc-macro-error@1.0.4"
     },
     {
       "type": "library",
@@ -2338,8 +2212,8 @@
     {
       "type": "library",
       "name": "pxfm",
-      "version": "0.1.30",
-      "purl": "pkg:cargo/pxfm@0.1.30"
+      "version": "0.2.2",
+      "purl": "pkg:cargo/pxfm@0.2.2"
     },
     {
       "type": "library",
@@ -2368,14 +2242,8 @@
     {
       "type": "library",
       "name": "r-efi",
-      "version": "6.0.0",
-      "purl": "pkg:cargo/r-efi@6.0.0"
-    },
-    {
-      "type": "library",
-      "name": "rand_chacha",
-      "version": "0.9.0",
-      "purl": "pkg:cargo/rand_chacha@0.9.0"
+      "version": "7.2.0",
+      "purl": "pkg:cargo/r-efi@7.2.0"
     },
     {
       "type": "library",
@@ -2385,21 +2253,9 @@
     },
     {
       "type": "library",
-      "name": "rand_core",
-      "version": "0.9.5",
-      "purl": "pkg:cargo/rand_core@0.9.5"
-    },
-    {
-      "type": "library",
       "name": "rand",
-      "version": "0.10.3",
-      "purl": "pkg:cargo/rand@0.10.3"
-    },
-    {
-      "type": "library",
-      "name": "rand",
-      "version": "0.9.5",
-      "purl": "pkg:cargo/rand@0.9.5"
+      "version": "0.10.5",
+      "purl": "pkg:cargo/rand@0.10.5"
     },
     {
       "type": "library",
@@ -2433,33 +2289,21 @@
     },
     {
       "type": "library",
-      "name": "ref-cast-impl",
-      "version": "1.0.27",
-      "purl": "pkg:cargo/ref-cast-impl@1.0.27"
-    },
-    {
-      "type": "library",
-      "name": "ref-cast",
-      "version": "1.0.27",
-      "purl": "pkg:cargo/ref-cast@1.0.27"
-    },
-    {
-      "type": "library",
       "name": "regex-automata",
-      "version": "0.4.18",
-      "purl": "pkg:cargo/regex-automata@0.4.18"
+      "version": "0.4.19",
+      "purl": "pkg:cargo/regex-automata@0.4.19"
     },
     {
       "type": "library",
       "name": "regex-syntax",
-      "version": "0.8.11",
-      "purl": "pkg:cargo/regex-syntax@0.8.11"
+      "version": "0.8.12",
+      "purl": "pkg:cargo/regex-syntax@0.8.12"
     },
     {
       "type": "library",
       "name": "regex",
-      "version": "1.13.1",
-      "purl": "pkg:cargo/regex@1.13.1"
+      "version": "1.13.2",
+      "purl": "pkg:cargo/regex@1.13.2"
     },
     {
       "type": "library",
@@ -2482,8 +2326,8 @@
     {
       "type": "library",
       "name": "rustc-hash",
-      "version": "2.1.3",
-      "purl": "pkg:cargo/rustc-hash@2.1.3"
+      "version": "2.1.5",
+      "purl": "pkg:cargo/rustc-hash@2.1.5"
     },
     {
       "type": "library",
@@ -2494,20 +2338,20 @@
     {
       "type": "library",
       "name": "rustix",
-      "version": "1.1.5",
-      "purl": "pkg:cargo/rustix@1.1.5"
+      "version": "1.1.6",
+      "purl": "pkg:cargo/rustix@1.1.6"
     },
     {
       "type": "library",
       "name": "rustls-native-certs",
-      "version": "0.8.4",
-      "purl": "pkg:cargo/rustls-native-certs@0.8.4"
+      "version": "0.8.5",
+      "purl": "pkg:cargo/rustls-native-certs@0.8.5"
     },
     {
       "type": "library",
       "name": "rustls-pki-types",
-      "version": "1.15.1",
-      "purl": "pkg:cargo/rustls-pki-types@1.15.1"
+      "version": "1.16.0",
+      "purl": "pkg:cargo/rustls-pki-types@1.16.0"
     },
     {
       "type": "library",
@@ -2524,14 +2368,14 @@
     {
       "type": "library",
       "name": "rustls-webpki",
-      "version": "0.103.15",
-      "purl": "pkg:cargo/rustls-webpki@0.103.15"
+      "version": "0.103.17",
+      "purl": "pkg:cargo/rustls-webpki@0.103.17"
     },
     {
       "type": "library",
       "name": "rustls",
-      "version": "0.23.45",
-      "purl": "pkg:cargo/rustls@0.23.45"
+      "version": "0.23.49",
+      "purl": "pkg:cargo/rustls@0.23.49"
     },
     {
       "type": "library",
@@ -2548,8 +2392,8 @@
     {
       "type": "library",
       "name": "schannel",
-      "version": "0.1.29",
-      "purl": "pkg:cargo/schannel@0.1.29"
+      "version": "0.1.31",
+      "purl": "pkg:cargo/schannel@0.1.31"
     },
     {
       "type": "library",
@@ -2562,18 +2406,6 @@
       "name": "schemars",
       "version": "0.8.22",
       "purl": "pkg:cargo/schemars@0.8.22"
-    },
-    {
-      "type": "library",
-      "name": "schemars",
-      "version": "0.9.0",
-      "purl": "pkg:cargo/schemars@0.9.0"
-    },
-    {
-      "type": "library",
-      "name": "schemars",
-      "version": "1.2.2",
-      "purl": "pkg:cargo/schemars@1.2.2"
     },
     {
       "type": "library",
@@ -2608,8 +2440,8 @@
     {
       "type": "library",
       "name": "selectors",
-      "version": "0.38.0",
-      "purl": "pkg:cargo/selectors@0.38.0"
+      "version": "0.41.0",
+      "purl": "pkg:cargo/selectors@0.41.0"
     },
     {
       "type": "library",
@@ -2620,8 +2452,8 @@
     {
       "type": "library",
       "name": "serde_core",
-      "version": "1.0.229",
-      "purl": "pkg:cargo/serde_core@1.0.229"
+      "version": "1.0.230",
+      "purl": "pkg:cargo/serde_core@1.0.230"
     },
     {
       "type": "library",
@@ -2632,14 +2464,14 @@
     {
       "type": "library",
       "name": "serde_derive",
-      "version": "1.0.229",
-      "purl": "pkg:cargo/serde_derive@1.0.229"
+      "version": "1.0.230",
+      "purl": "pkg:cargo/serde_derive@1.0.230"
     },
     {
       "type": "library",
       "name": "serde_json",
-      "version": "1.0.151",
-      "purl": "pkg:cargo/serde_json@1.0.151"
+      "version": "1.0.157",
+      "purl": "pkg:cargo/serde_json@1.0.157"
     },
     {
       "type": "library",
@@ -2650,26 +2482,20 @@
     {
       "type": "library",
       "name": "serde_spanned",
-      "version": "0.6.9",
-      "purl": "pkg:cargo/serde_spanned@0.6.9"
-    },
-    {
-      "type": "library",
-      "name": "serde_spanned",
-      "version": "1.1.1",
-      "purl": "pkg:cargo/serde_spanned@1.1.1"
+      "version": "1.1.3",
+      "purl": "pkg:cargo/serde_spanned@1.1.3"
     },
     {
       "type": "library",
       "name": "serde_with_macros",
-      "version": "3.24.0",
-      "purl": "pkg:cargo/serde_with_macros@3.24.0"
+      "version": "3.25.0",
+      "purl": "pkg:cargo/serde_with_macros@3.25.0"
     },
     {
       "type": "library",
       "name": "serde_with",
-      "version": "3.24.0",
-      "purl": "pkg:cargo/serde_with@3.24.0"
+      "version": "3.25.0",
+      "purl": "pkg:cargo/serde_with@3.25.0"
     },
     {
       "type": "library",
@@ -2680,8 +2506,8 @@
     {
       "type": "library",
       "name": "serde",
-      "version": "1.0.229",
-      "purl": "pkg:cargo/serde@1.0.229"
+      "version": "1.0.230",
+      "purl": "pkg:cargo/serde@1.0.230"
     },
     {
       "type": "library",
@@ -2698,8 +2524,8 @@
     {
       "type": "library",
       "name": "servo_arc",
-      "version": "0.4.3",
-      "purl": "pkg:cargo/servo_arc@0.4.3"
+      "version": "0.5.0",
+      "purl": "pkg:cargo/servo_arc@0.5.0"
     },
     {
       "type": "library",
@@ -2710,14 +2536,8 @@
     {
       "type": "library",
       "name": "sha2",
-      "version": "0.10.9",
-      "purl": "pkg:cargo/sha2@0.10.9"
-    },
-    {
-      "type": "library",
-      "name": "sha2",
-      "version": "0.11.1",
-      "purl": "pkg:cargo/sha2@0.11.1"
+      "version": "0.11.3",
+      "purl": "pkg:cargo/sha2@0.11.3"
     },
     {
       "type": "library",
@@ -2746,14 +2566,14 @@
     {
       "type": "library",
       "name": "signal-hook-registry",
-      "version": "1.4.8",
-      "purl": "pkg:cargo/signal-hook-registry@1.4.8"
+      "version": "1.4.9",
+      "purl": "pkg:cargo/signal-hook-registry@1.4.9"
     },
     {
       "type": "library",
       "name": "simd_cesu8",
-      "version": "1.2.0",
-      "purl": "pkg:cargo/simd_cesu8@1.2.0"
+      "version": "1.2.1",
+      "purl": "pkg:cargo/simd_cesu8@1.2.1"
     },
     {
       "type": "library",
@@ -2770,8 +2590,8 @@
     {
       "type": "library",
       "name": "siphasher",
-      "version": "1.0.4",
-      "purl": "pkg:cargo/siphasher@1.0.4"
+      "version": "1.0.5",
+      "purl": "pkg:cargo/siphasher@1.0.5"
     },
     {
       "type": "library",
@@ -2782,32 +2602,26 @@
     {
       "type": "library",
       "name": "smallvec",
-      "version": "1.16.2",
-      "purl": "pkg:cargo/smallvec@1.16.2"
+      "version": "1.16.7",
+      "purl": "pkg:cargo/smallvec@1.16.7"
     },
     {
       "type": "library",
       "name": "socket2",
-      "version": "0.6.5",
-      "purl": "pkg:cargo/socket2@0.6.5"
-    },
-    {
-      "type": "library",
-      "name": "softbuffer",
-      "version": "0.4.8",
-      "purl": "pkg:cargo/softbuffer@0.4.8"
+      "version": "0.6.7",
+      "purl": "pkg:cargo/socket2@0.6.7"
     },
     {
       "type": "library",
       "name": "soup3-sys",
-      "version": "0.5.0",
-      "purl": "pkg:cargo/soup3-sys@0.5.0"
+      "version": "0.9.0",
+      "purl": "pkg:cargo/soup3-sys@0.9.0"
     },
     {
       "type": "library",
       "name": "soup3",
-      "version": "0.5.0",
-      "purl": "pkg:cargo/soup3@0.5.0"
+      "version": "0.9.0",
+      "purl": "pkg:cargo/soup3@0.9.0"
     },
     {
       "type": "library",
@@ -2817,15 +2631,21 @@
     },
     {
       "type": "library",
+      "name": "static_vcruntime",
+      "version": "3.0.0",
+      "purl": "pkg:cargo/static_vcruntime@3.0.0"
+    },
+    {
+      "type": "library",
       "name": "string_cache_codegen",
-      "version": "0.6.1",
-      "purl": "pkg:cargo/string_cache_codegen@0.6.1"
+      "version": "0.11.2",
+      "purl": "pkg:cargo/string_cache_codegen@0.11.2"
     },
     {
       "type": "library",
       "name": "string_cache",
-      "version": "0.9.0",
-      "purl": "pkg:cargo/string_cache@0.9.0"
+      "version": "0.11.0",
+      "purl": "pkg:cargo/string_cache@0.11.0"
     },
     {
       "type": "library",
@@ -2842,14 +2662,8 @@
     {
       "type": "library",
       "name": "swift-rs",
-      "version": "1.0.8",
-      "purl": "pkg:cargo/swift-rs@1.0.8"
-    },
-    {
-      "type": "library",
-      "name": "syn",
-      "version": "1.0.109",
-      "purl": "pkg:cargo/syn@1.0.109"
+      "version": "1.0.9",
+      "purl": "pkg:cargo/swift-rs@1.0.9"
     },
     {
       "type": "library",
@@ -2860,14 +2674,14 @@
     {
       "type": "library",
       "name": "syn",
-      "version": "3.0.6",
-      "purl": "pkg:cargo/syn@3.0.6"
+      "version": "3.0.10",
+      "purl": "pkg:cargo/syn@3.0.10"
     },
     {
       "type": "library",
       "name": "sync_wrapper",
-      "version": "1.0.2",
-      "purl": "pkg:cargo/sync_wrapper@1.0.2"
+      "version": "1.0.3",
+      "purl": "pkg:cargo/sync_wrapper@1.0.3"
     },
     {
       "type": "library",
@@ -2890,20 +2704,20 @@
     {
       "type": "library",
       "name": "system-configuration",
-      "version": "0.7.0",
-      "purl": "pkg:cargo/system-configuration@0.7.0"
-    },
-    {
-      "type": "library",
-      "name": "system-deps",
-      "version": "6.2.2",
-      "purl": "pkg:cargo/system-deps@6.2.2"
+      "version": "0.8.0",
+      "purl": "pkg:cargo/system-configuration@0.8.0"
     },
     {
       "type": "library",
       "name": "system-deps",
       "version": "7.0.8",
       "purl": "pkg:cargo/system-deps@7.0.8"
+    },
+    {
+      "type": "library",
+      "name": "system-deps",
+      "version": "9.0.1",
+      "purl": "pkg:cargo/system-deps@9.0.1"
     },
     {
       "type": "library",
@@ -2914,20 +2728,14 @@
     {
       "type": "library",
       "name": "tao",
-      "version": "0.37.1",
-      "purl": "pkg:cargo/tao@0.37.1"
+      "version": "0.38.0",
+      "purl": "pkg:cargo/tao@0.38.0"
     },
     {
       "type": "library",
       "name": "tar",
-      "version": "0.4.46",
-      "purl": "pkg:cargo/tar@0.4.46"
-    },
-    {
-      "type": "library",
-      "name": "target-lexicon",
-      "version": "0.12.16",
-      "purl": "pkg:cargo/target-lexicon@0.12.16"
+      "version": "0.4.47",
+      "purl": "pkg:cargo/tar@0.4.47"
     },
     {
       "type": "library",
@@ -2938,32 +2746,32 @@
     {
       "type": "library",
       "name": "tauri-build",
-      "version": "2.7.1",
-      "purl": "pkg:cargo/tauri-build@2.7.1"
+      "version": "2.8.1",
+      "purl": "pkg:cargo/tauri-build@2.8.1"
     },
     {
       "type": "library",
       "name": "tauri-codegen",
-      "version": "2.7.1",
-      "purl": "pkg:cargo/tauri-codegen@2.7.1"
+      "version": "2.8.1",
+      "purl": "pkg:cargo/tauri-codegen@2.8.1"
     },
     {
       "type": "library",
       "name": "tauri-macros",
-      "version": "2.7.1",
-      "purl": "pkg:cargo/tauri-macros@2.7.1"
+      "version": "2.8.1",
+      "purl": "pkg:cargo/tauri-macros@2.8.1"
     },
     {
       "type": "library",
       "name": "tauri-plugin-global-shortcut",
-      "version": "2.4.0",
-      "purl": "pkg:cargo/tauri-plugin-global-shortcut@2.4.0"
+      "version": "2.4.1",
+      "purl": "pkg:cargo/tauri-plugin-global-shortcut@2.4.1"
     },
     {
       "type": "library",
       "name": "tauri-plugin-notification",
-      "version": "2.7.0",
-      "purl": "pkg:cargo/tauri-plugin-notification@2.7.0"
+      "version": "2.8.1",
+      "purl": "pkg:cargo/tauri-plugin-notification@2.8.1"
     },
     {
       "type": "library",
@@ -2974,38 +2782,38 @@
     {
       "type": "library",
       "name": "tauri-plugin-updater",
-      "version": "2.13.1",
-      "purl": "pkg:cargo/tauri-plugin-updater@2.13.1"
+      "version": "2.14.1",
+      "purl": "pkg:cargo/tauri-plugin-updater@2.14.1"
     },
     {
       "type": "library",
       "name": "tauri-plugin",
-      "version": "2.7.1",
-      "purl": "pkg:cargo/tauri-plugin@2.7.1"
+      "version": "2.8.1",
+      "purl": "pkg:cargo/tauri-plugin@2.8.1"
     },
     {
       "type": "library",
       "name": "tauri-runtime-wry",
-      "version": "2.12.1",
-      "purl": "pkg:cargo/tauri-runtime-wry@2.12.1"
+      "version": "2.14.0",
+      "purl": "pkg:cargo/tauri-runtime-wry@2.14.0"
     },
     {
       "type": "library",
       "name": "tauri-runtime",
-      "version": "2.12.1",
-      "purl": "pkg:cargo/tauri-runtime@2.12.1"
+      "version": "2.13.1",
+      "purl": "pkg:cargo/tauri-runtime@2.13.1"
     },
     {
       "type": "library",
       "name": "tauri-utils",
-      "version": "2.10.1",
-      "purl": "pkg:cargo/tauri-utils@2.10.1"
+      "version": "2.11.1",
+      "purl": "pkg:cargo/tauri-utils@2.11.1"
     },
     {
       "type": "library",
       "name": "tauri-winres",
-      "version": "0.3.6",
-      "purl": "pkg:cargo/tauri-winres@0.3.6"
+      "version": "0.3.7",
+      "purl": "pkg:cargo/tauri-winres@0.3.7"
     },
     {
       "type": "library",
@@ -3016,8 +2824,8 @@
     {
       "type": "library",
       "name": "tauri",
-      "version": "2.12.1",
-      "purl": "pkg:cargo/tauri@2.12.1"
+      "version": "2.13.1",
+      "purl": "pkg:cargo/tauri@2.13.1"
     },
     {
       "type": "library",
@@ -3076,14 +2884,8 @@
     {
       "type": "library",
       "name": "tinystr",
-      "version": "0.8.4",
-      "purl": "pkg:cargo/tinystr@0.8.4"
-    },
-    {
-      "type": "library",
-      "name": "tinyvec",
-      "version": "1.13.3",
-      "purl": "pkg:cargo/tinyvec@1.13.3"
+      "version": "0.8.5",
+      "purl": "pkg:cargo/tinystr@0.8.5"
     },
     {
       "type": "library",
@@ -3100,68 +2902,44 @@
     {
       "type": "library",
       "name": "tokio-util",
-      "version": "0.7.19",
-      "purl": "pkg:cargo/tokio-util@0.7.19"
+      "version": "0.7.20",
+      "purl": "pkg:cargo/tokio-util@0.7.20"
     },
     {
       "type": "library",
       "name": "tokio",
-      "version": "1.53.1",
-      "purl": "pkg:cargo/tokio@1.53.1"
+      "version": "1.55.0",
+      "purl": "pkg:cargo/tokio@1.55.0"
     },
     {
       "type": "library",
       "name": "toml_datetime",
-      "version": "0.6.3",
-      "purl": "pkg:cargo/toml_datetime@0.6.3"
-    },
-    {
-      "type": "library",
-      "name": "toml_datetime",
-      "version": "1.1.1+spec-1.1.0",
-      "purl": "pkg:cargo/toml_datetime@1.1.1+spec-1.1.0"
+      "version": "1.1.3+spec-1.1.0",
+      "purl": "pkg:cargo/toml_datetime@1.1.3+spec-1.1.0"
     },
     {
       "type": "library",
       "name": "toml_edit",
-      "version": "0.19.15",
-      "purl": "pkg:cargo/toml_edit@0.19.15"
-    },
-    {
-      "type": "library",
-      "name": "toml_edit",
-      "version": "0.20.2",
-      "purl": "pkg:cargo/toml_edit@0.20.2"
-    },
-    {
-      "type": "library",
-      "name": "toml_edit",
-      "version": "0.25.15+spec-1.1.0",
-      "purl": "pkg:cargo/toml_edit@0.25.15+spec-1.1.0"
+      "version": "0.25.22+spec-1.1.0",
+      "purl": "pkg:cargo/toml_edit@0.25.22+spec-1.1.0"
     },
     {
       "type": "library",
       "name": "toml_parser",
-      "version": "1.1.3+spec-1.1.0",
-      "purl": "pkg:cargo/toml_parser@1.1.3+spec-1.1.0"
+      "version": "1.1.7+spec-1.1.0",
+      "purl": "pkg:cargo/toml_parser@1.1.7+spec-1.1.0"
     },
     {
       "type": "library",
       "name": "toml_writer",
-      "version": "1.1.2+spec-1.1.0",
-      "purl": "pkg:cargo/toml_writer@1.1.2+spec-1.1.0"
+      "version": "1.2.0+spec-1.1.0",
+      "purl": "pkg:cargo/toml_writer@1.2.0+spec-1.1.0"
     },
     {
       "type": "library",
       "name": "toml",
-      "version": "0.8.2",
-      "purl": "pkg:cargo/toml@0.8.2"
-    },
-    {
-      "type": "library",
-      "name": "toml",
-      "version": "1.1.6+spec-1.1.0",
-      "purl": "pkg:cargo/toml@1.1.6+spec-1.1.0"
+      "version": "1.2.3+spec-1.1.0",
+      "purl": "pkg:cargo/toml@1.2.3+spec-1.1.0"
     },
     {
       "type": "library",
@@ -3190,32 +2968,38 @@
     {
       "type": "library",
       "name": "tracing-attributes",
-      "version": "0.1.31",
-      "purl": "pkg:cargo/tracing-attributes@0.1.31"
+      "version": "0.1.32",
+      "purl": "pkg:cargo/tracing-attributes@0.1.32"
     },
     {
       "type": "library",
       "name": "tracing-core",
-      "version": "0.1.36",
-      "purl": "pkg:cargo/tracing-core@0.1.36"
+      "version": "0.1.37",
+      "purl": "pkg:cargo/tracing-core@0.1.37"
     },
     {
       "type": "library",
       "name": "tracing",
-      "version": "0.1.44",
-      "purl": "pkg:cargo/tracing@0.1.44"
+      "version": "0.1.45",
+      "purl": "pkg:cargo/tracing@0.1.45"
     },
     {
       "type": "library",
       "name": "tray-icon",
-      "version": "0.25.1",
-      "purl": "pkg:cargo/tray-icon@0.25.1"
+      "version": "0.27.0",
+      "purl": "pkg:cargo/tray-icon@0.27.0"
     },
     {
       "type": "library",
       "name": "try-lock",
       "version": "0.2.5",
       "purl": "pkg:cargo/try-lock@0.2.5"
+    },
+    {
+      "type": "library",
+      "name": "typed-path",
+      "version": "0.13.0",
+      "purl": "pkg:cargo/typed-path@0.13.0"
     },
     {
       "type": "library",
@@ -3238,20 +3022,20 @@
     {
       "type": "library",
       "name": "unicode-ident",
-      "version": "1.0.26",
-      "purl": "pkg:cargo/unicode-ident@1.0.26"
+      "version": "1.0.27",
+      "purl": "pkg:cargo/unicode-ident@1.0.27"
     },
     {
       "type": "library",
       "name": "unicode-segmentation",
-      "version": "1.13.3",
-      "purl": "pkg:cargo/unicode-segmentation@1.13.3"
+      "version": "1.14.0",
+      "purl": "pkg:cargo/unicode-segmentation@1.14.0"
     },
     {
       "type": "library",
       "name": "unicode-width",
-      "version": "0.2.2",
-      "purl": "pkg:cargo/unicode-width@0.2.2"
+      "version": "0.2.3",
+      "purl": "pkg:cargo/unicode-width@0.2.3"
     },
     {
       "type": "library",
@@ -3268,8 +3052,8 @@
     {
       "type": "library",
       "name": "url",
-      "version": "2.5.8",
-      "purl": "pkg:cargo/url@2.5.8"
+      "version": "2.5.9",
+      "purl": "pkg:cargo/url@2.5.9"
     },
     {
       "type": "library",
@@ -3279,15 +3063,21 @@
     },
     {
       "type": "library",
+      "name": "utf_types",
+      "version": "1.0.0",
+      "purl": "pkg:cargo/utf_types@1.0.0"
+    },
+    {
+      "type": "library",
       "name": "utf8_iter",
-      "version": "1.0.4",
-      "purl": "pkg:cargo/utf8_iter@1.0.4"
+      "version": "1.1.0",
+      "purl": "pkg:cargo/utf8_iter@1.1.0"
     },
     {
       "type": "library",
       "name": "uuid",
-      "version": "1.26.1",
-      "purl": "pkg:cargo/uuid@1.26.1"
+      "version": "1.29.3",
+      "purl": "pkg:cargo/uuid@1.29.3"
     },
     {
       "type": "library",
@@ -3298,8 +3088,8 @@
     {
       "type": "library",
       "name": "version-compare",
-      "version": "0.2.1",
-      "purl": "pkg:cargo/version-compare@0.2.1"
+      "version": "0.2.2",
+      "purl": "pkg:cargo/version-compare@0.2.2"
     },
     {
       "type": "library",
@@ -3316,14 +3106,14 @@
     {
       "type": "library",
       "name": "walkdir",
-      "version": "2.5.0",
-      "purl": "pkg:cargo/walkdir@2.5.0"
+      "version": "2.5.1",
+      "purl": "pkg:cargo/walkdir@2.5.1"
     },
     {
       "type": "library",
       "name": "want",
-      "version": "0.3.1",
-      "purl": "pkg:cargo/want@0.3.1"
+      "version": "0.3.2",
+      "purl": "pkg:cargo/want@0.3.2"
     },
     {
       "type": "library",
@@ -3340,32 +3130,32 @@
     {
       "type": "library",
       "name": "wasm-bindgen-futures",
-      "version": "0.4.79",
-      "purl": "pkg:cargo/wasm-bindgen-futures@0.4.79"
+      "version": "0.4.80",
+      "purl": "pkg:cargo/wasm-bindgen-futures@0.4.80"
     },
     {
       "type": "library",
       "name": "wasm-bindgen-macro-support",
-      "version": "0.2.129",
-      "purl": "pkg:cargo/wasm-bindgen-macro-support@0.2.129"
+      "version": "0.2.130",
+      "purl": "pkg:cargo/wasm-bindgen-macro-support@0.2.130"
     },
     {
       "type": "library",
       "name": "wasm-bindgen-macro",
-      "version": "0.2.129",
-      "purl": "pkg:cargo/wasm-bindgen-macro@0.2.129"
+      "version": "0.2.130",
+      "purl": "pkg:cargo/wasm-bindgen-macro@0.2.130"
     },
     {
       "type": "library",
       "name": "wasm-bindgen-shared",
-      "version": "0.2.129",
-      "purl": "pkg:cargo/wasm-bindgen-shared@0.2.129"
+      "version": "0.2.130",
+      "purl": "pkg:cargo/wasm-bindgen-shared@0.2.130"
     },
     {
       "type": "library",
       "name": "wasm-bindgen",
-      "version": "0.2.129",
-      "purl": "pkg:cargo/wasm-bindgen@0.2.129"
+      "version": "0.2.130",
+      "purl": "pkg:cargo/wasm-bindgen@0.2.130"
     },
     {
       "type": "library",
@@ -3418,14 +3208,14 @@
     {
       "type": "library",
       "name": "web_atoms",
-      "version": "0.2.6",
-      "purl": "pkg:cargo/web_atoms@0.2.6"
+      "version": "0.3.0",
+      "purl": "pkg:cargo/web_atoms@0.3.0"
     },
     {
       "type": "library",
       "name": "web-sys",
-      "version": "0.3.106",
-      "purl": "pkg:cargo/web-sys@0.3.106"
+      "version": "0.3.107",
+      "purl": "pkg:cargo/web-sys@0.3.107"
     },
     {
       "type": "library",
@@ -3436,20 +3226,20 @@
     {
       "type": "library",
       "name": "webkit2gtk-sys",
-      "version": "2.0.2",
-      "purl": "pkg:cargo/webkit2gtk-sys@2.0.2"
+      "version": "3.1.0",
+      "purl": "pkg:cargo/webkit2gtk-sys@3.1.0"
     },
     {
       "type": "library",
       "name": "webkit2gtk",
-      "version": "2.0.2",
-      "purl": "pkg:cargo/webkit2gtk@2.0.2"
+      "version": "3.1.0",
+      "purl": "pkg:cargo/webkit2gtk@3.1.0"
     },
     {
       "type": "library",
       "name": "webpki-root-certs",
-      "version": "1.0.9",
-      "purl": "pkg:cargo/webpki-root-certs@1.0.9"
+      "version": "1.0.12",
+      "purl": "pkg:cargo/webpki-root-certs@1.0.12"
     },
     {
       "type": "library",
@@ -3460,8 +3250,8 @@
     {
       "type": "library",
       "name": "webpki-roots",
-      "version": "1.0.9",
-      "purl": "pkg:cargo/webpki-roots@1.0.9"
+      "version": "1.0.12",
+      "purl": "pkg:cargo/webpki-roots@1.0.12"
     },
     {
       "type": "library",
@@ -3646,6 +3436,18 @@
     {
       "type": "library",
       "name": "windows-link",
+      "version": "0.100.0",
+      "purl": "pkg:cargo/windows-link@0.100.0"
+    },
+    {
+      "type": "library",
+      "name": "windows-link",
+      "version": "0.101.0",
+      "purl": "pkg:cargo/windows-link@0.101.0"
+    },
+    {
+      "type": "library",
+      "name": "windows-link",
       "version": "0.2.1",
       "purl": "pkg:cargo/windows-link@0.2.1"
     },
@@ -3664,8 +3466,14 @@
     {
       "type": "library",
       "name": "windows-registry",
-      "version": "0.6.1",
-      "purl": "pkg:cargo/windows-registry@0.6.1"
+      "version": "0.101.0",
+      "purl": "pkg:cargo/windows-registry@0.101.0"
+    },
+    {
+      "type": "library",
+      "name": "windows-result",
+      "version": "0.101.0",
+      "purl": "pkg:cargo/windows-result@0.101.0"
     },
     {
       "type": "library",
@@ -3676,8 +3484,20 @@
     {
       "type": "library",
       "name": "windows-strings",
+      "version": "0.101.0",
+      "purl": "pkg:cargo/windows-strings@0.101.0"
+    },
+    {
+      "type": "library",
+      "name": "windows-strings",
       "version": "0.5.1",
       "purl": "pkg:cargo/windows-strings@0.5.1"
+    },
+    {
+      "type": "library",
+      "name": "windows-sys",
+      "version": "0.101.0",
+      "purl": "pkg:cargo/windows-sys@0.101.0"
     },
     {
       "type": "library",
@@ -3736,20 +3556,14 @@
     {
       "type": "library",
       "name": "winnow",
-      "version": "0.5.40",
-      "purl": "pkg:cargo/winnow@0.5.40"
-    },
-    {
-      "type": "library",
-      "name": "winnow",
-      "version": "1.0.4",
-      "purl": "pkg:cargo/winnow@1.0.4"
+      "version": "1.0.5",
+      "purl": "pkg:cargo/winnow@1.0.5"
     },
     {
       "type": "library",
       "name": "winreg",
-      "version": "0.55.0",
-      "purl": "pkg:cargo/winreg@0.55.0"
+      "version": "0.56.0",
+      "purl": "pkg:cargo/winreg@0.56.0"
     },
     {
       "type": "library",
@@ -3766,8 +3580,8 @@
     {
       "type": "library",
       "name": "wry",
-      "version": "0.57.0",
-      "purl": "pkg:cargo/wry@0.57.0"
+      "version": "0.58.2",
+      "purl": "pkg:cargo/wry@0.58.2"
     },
     {
       "type": "library",
@@ -3796,14 +3610,14 @@
     {
       "type": "library",
       "name": "xattr",
-      "version": "1.6.1",
-      "purl": "pkg:cargo/xattr@1.6.1"
+      "version": "1.7.0",
+      "purl": "pkg:cargo/xattr@1.7.0"
     },
     {
       "type": "library",
       "name": "xcap",
-      "version": "0.9.8",
-      "purl": "pkg:cargo/xcap@0.9.8"
+      "version": "0.9.11",
+      "purl": "pkg:cargo/xcap@0.9.11"
     },
     {
       "type": "library",
@@ -3838,8 +3652,8 @@
     {
       "type": "library",
       "name": "yoke",
-      "version": "0.8.3",
-      "purl": "pkg:cargo/yoke@0.8.3"
+      "version": "0.8.4",
+      "purl": "pkg:cargo/yoke@0.8.4"
     },
     {
       "type": "library",
@@ -3849,9 +3663,21 @@
     },
     {
       "type": "library",
+      "name": "zbus_macros",
+      "version": "6.8.0",
+      "purl": "pkg:cargo/zbus_macros@6.8.0"
+    },
+    {
+      "type": "library",
       "name": "zbus_names",
-      "version": "4.3.4",
-      "purl": "pkg:cargo/zbus_names@4.3.4"
+      "version": "4.3.5",
+      "purl": "pkg:cargo/zbus_names@4.3.5"
+    },
+    {
+      "type": "library",
+      "name": "zbus_utils",
+      "version": "6.2.0",
+      "purl": "pkg:cargo/zbus_utils@6.2.0"
     },
     {
       "type": "library",
@@ -3867,21 +3693,15 @@
     },
     {
       "type": "library",
+      "name": "zbus",
+      "version": "6.8.0",
+      "purl": "pkg:cargo/zbus@6.8.0"
+    },
+    {
+      "type": "library",
       "name": "zcheapstr",
-      "version": "1.1.0",
-      "purl": "pkg:cargo/zcheapstr@1.1.0"
-    },
-    {
-      "type": "library",
-      "name": "zerocopy-derive",
-      "version": "0.8.63",
-      "purl": "pkg:cargo/zerocopy-derive@0.8.63"
-    },
-    {
-      "type": "library",
-      "name": "zerocopy",
-      "version": "0.8.63",
-      "purl": "pkg:cargo/zerocopy@0.8.63"
+      "version": "1.4.0",
+      "purl": "pkg:cargo/zcheapstr@1.4.0"
     },
     {
       "type": "library",
@@ -3904,8 +3724,8 @@
     {
       "type": "library",
       "name": "zeroize",
-      "version": "1.9.0",
-      "purl": "pkg:cargo/zeroize@1.9.0"
+      "version": "1.9.2",
+      "purl": "pkg:cargo/zeroize@1.9.2"
     },
     {
       "type": "library",
@@ -3916,32 +3736,32 @@
     {
       "type": "library",
       "name": "zerovec-derive",
-      "version": "0.11.6",
-      "purl": "pkg:cargo/zerovec-derive@0.11.6"
+      "version": "0.11.7",
+      "purl": "pkg:cargo/zerovec-derive@0.11.7"
     },
     {
       "type": "library",
       "name": "zerovec",
-      "version": "0.11.8",
-      "purl": "pkg:cargo/zerovec@0.11.8"
+      "version": "0.11.9",
+      "purl": "pkg:cargo/zerovec@0.11.9"
     },
     {
       "type": "library",
       "name": "zip",
-      "version": "2.4.2",
-      "purl": "pkg:cargo/zip@2.4.2"
+      "version": "2.6.1",
+      "purl": "pkg:cargo/zip@2.6.1"
     },
     {
       "type": "library",
       "name": "zip",
-      "version": "4.6.1",
-      "purl": "pkg:cargo/zip@4.6.1"
+      "version": "9.10.0",
+      "purl": "pkg:cargo/zip@9.10.0"
     },
     {
       "type": "library",
       "name": "zlib-rs",
-      "version": "0.6.8",
-      "purl": "pkg:cargo/zlib-rs@0.6.8"
+      "version": "0.6.10",
+      "purl": "pkg:cargo/zlib-rs@0.6.10"
     },
     {
       "type": "library",
@@ -3951,45 +3771,57 @@
     },
     {
       "type": "library",
+      "name": "zocket",
+      "version": "0.2.1",
+      "purl": "pkg:cargo/zocket@0.2.1"
+    },
+    {
+      "type": "library",
       "name": "zopfli",
       "version": "0.8.4",
       "purl": "pkg:cargo/zopfli@0.8.4"
     },
     {
       "type": "library",
+      "name": "zruntime",
+      "version": "0.2.5",
+      "purl": "pkg:cargo/zruntime@0.2.5"
+    },
+    {
+      "type": "library",
       "name": "zstd-safe",
-      "version": "7.3.0",
-      "purl": "pkg:cargo/zstd-safe@7.3.0"
+      "version": "7.4.2",
+      "purl": "pkg:cargo/zstd-safe@7.4.2"
     },
     {
       "type": "library",
       "name": "zstd-sys",
-      "version": "2.1.1+zstd.1.5.7",
-      "purl": "pkg:cargo/zstd-sys@2.1.1+zstd.1.5.7"
+      "version": "2.2.0+zstd.1.6.0",
+      "purl": "pkg:cargo/zstd-sys@2.2.0+zstd.1.6.0"
     },
     {
       "type": "library",
       "name": "zstd",
-      "version": "0.13.3",
-      "purl": "pkg:cargo/zstd@0.13.3"
+      "version": "0.13.6",
+      "purl": "pkg:cargo/zstd@0.13.6"
     },
     {
       "type": "library",
       "name": "zune-core",
-      "version": "0.5.3",
-      "purl": "pkg:cargo/zune-core@0.5.3"
+      "version": "0.5.5",
+      "purl": "pkg:cargo/zune-core@0.5.5"
     },
     {
       "type": "library",
       "name": "zune-jpeg",
-      "version": "0.5.15",
-      "purl": "pkg:cargo/zune-jpeg@0.5.15"
+      "version": "0.5.17",
+      "purl": "pkg:cargo/zune-jpeg@0.5.17"
     },
     {
       "type": "library",
       "name": "zvariant_derive",
-      "version": "5.15.0",
-      "purl": "pkg:cargo/zvariant_derive@5.15.0"
+      "version": "5.15.1",
+      "purl": "pkg:cargo/zvariant_derive@5.15.1"
     },
     {
       "type": "library",
@@ -4000,8 +3832,8 @@
     {
       "type": "library",
       "name": "zvariant",
-      "version": "5.15.0",
-      "purl": "pkg:cargo/zvariant@5.15.0"
+      "version": "5.15.1",
+      "purl": "pkg:cargo/zvariant@5.15.1"
     },
     {
       "type": "library",

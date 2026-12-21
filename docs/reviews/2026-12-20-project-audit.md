@@ -708,3 +708,7 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-22**：审计 P2-6（三）—— 新增 SBOM 生成（`scripts/sbom.mjs` → CycloneDX 1.5，812 组件，
   CI artifact）；OSV 扫 Cargo.lock 发现 **21 个 Rust 包有公告**、`cargo update` 无解 →
   **cargo audit 门禁暂未接**，需单独升 Tauri/gtk/rustls/zip 依赖链。
+- **2026-12-22**：审计 P2-6（四）—— `cargo update`（255 包，crates 665→636）后公告 21 → 4 个包
+  （9 条：zip 2.6.1 的 6 条 + zbus_names/zvariant* 3 条 unmaintained）；9 条进
+  `src-tauri/.cargo/audit.toml` ignore；本机 cargo-audit 0.23 带 ignore exit 0；CI 新增 audit job
+  （job 4→5），SBOM 784 组件。未跑 cargo test/build / E2E。

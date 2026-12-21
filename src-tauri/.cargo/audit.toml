@@ -1,0 +1,25 @@
+# P2-6（2026-12-22）：cargo audit 的已审阅忽略项。
+# `cargo audit` 在 src-tauri 下运行时会自动读 .cargo/audit.toml；CI 的 audit job 也走同一份。
+#
+# 2026-12-22 先做了一次全量 `cargo update`（Cargo.lock 从 665 → 636 个包）：
+# 21 个有公告的包 → 6 个 zip 漏洞（RUSTSEC）+ 3 个 unmaintained（zbus_names / zvariant /
+# zvariant_derive，本就不是漏洞）。这 9 条暂时无解，逐条说明后忽略；升级依赖链时再删。
+[advisories]
+ignore = [
+    # ---- zip 2.6.1：只来自 sherpa-onnx-sys 1.13.8 的 [build-dependencies] ----
+    # 构建时解我们自己在 CI 里下载并 sha256 钉死的 sherpa-onnx 预编译归档（可信输入），
+    # 不接收用户 zip。这些修复都在 zip 9.x（跨 major），而 sherpa-onnx-sys 仍要求 ^2；
+    # 等 sherpa-onnx 升级后重跑 cargo audit 再删这 6 条。
+    "RUSTSEC-2026-0367",
+    "RUSTSEC-2026-0368",
+    "RUSTSEC-2026-0369",
+    "RUSTSEC-2026-0429",
+    "RUSTSEC-2026-0545",
+    "RUSTSEC-2026-0548",
+    # ---- zbus_names / zvariant / zvariant_derive：unmaintained 警告（不是漏洞）----
+    # 由 tauri-plugin-notification / keyring(secret-service) 拉入的 zbus 5.19 依赖；
+    # 仅 Linux 桌面用，无已修复版本。上游迁走前忽略（cargo audit 本来也只算 warning）。
+    "RUSTSEC-2026-0370",
+    "RUSTSEC-2026-0371",
+    "RUSTSEC-2026-0372",
+]

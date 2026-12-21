@@ -182,6 +182,24 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/release-manifest.mjs
 
+  # P2-6（2026-12-22）：cargo audit 单独一个轻量 job（ubuntu，不打包）。
+  # 已审阅的忽略项在 src-tauri/.cargo/audit.toml：zip 2.x 是 sherpa-onnx-sys 的构建依赖
+  # （只解我们自己下载并 sha256 钉死的归档），zbus_names / zvariant* 是 unmaintained 警告。
+  audit:
+    name: 依赖安全审计（cargo audit）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 安装 cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: cargo audit（Rust 依赖安全门禁）
+        working-directory: src-tauri
+        run: cargo audit
+
   # 桌面壳单独一个 job：它要 Windows runner，跑挂了不该把前端那条链一起标红，反之亦然。
   # 用了两个第三方 action（rust-toolchain / rust-cache），都是事实标准；如果不接受这个依赖，
   # 去掉 rust-cache 只是变慢，去掉 rust-toolchain 则要确认 runner 预装的工具链带 clippy+rustfmt。

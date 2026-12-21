@@ -852,3 +852,32 @@
     semver 兼容范围内最新；要修得跨 major 升 Tauri / gtk / rustls / zip 链，是单独一刀。
   - 因此 **cargo audit 门禁暂未接**（接了 CI 会红）；P2-6 的 cargo audit 一项仍未闭环。
 - 验证：`npm run sbom` 本地跑通（812 组件）；`sbom/modulo.cdx.json` JSON 可解析。
+
+---
+
+## 审计 P2-6（四）：Rust 依赖升级 —— 21 个包公告降到 4 个（9 条）；cargo audit 门禁接入（2026-12-22）
+
+- 用 rustup 的 cargo 1.98 + 临时 `CARGO_HOME`（直连 crates.io）在 `src-tauri` 副本里跑
+  `cargo update`：**255 个包**升到 semver 兼容最新（crates 665 → 636），`Cargo.lock` 919+/1269-。
+  更新后 OSV 复扫：**21 个包 → 4 个包（9 条公告）**。修掉 17 个（rustls / tokio / serde_json /
+  chrono / url / rustix / cookie / zstd* / glib / zip 4.x 等）。
+- 剩余 9 条都记在 **`src-tauri/.cargo/audit.toml`** 的 ignore（逐条理由）：
+  - **zip 2.6.1 的 6 条 RUSTSEC**（2026-0367 / 0368 / 0369 / 0429 / 0545 / 0548）—— zip 只来自
+    `sherpa-onnx-sys 1.13.8` 的 `[build-dependencies]`：构建期解我们自己下载 + sha256 钉死的归档，
+    不接收用户 zip；修复在 zip **9.x**，而 sherpa-onnx-sys 仍要求 `^2` → 等它升级。
+  - **3 条 unmaintained 警告**（不是漏洞）：zbus_names / zvariant / zvariant_derive
+    （RUSTSEC-2026-0370 / 0371 / 0372），zbus 5.19 拉入（tauri-plugin-notification / keyring
+    secret-service，Linux 用），无修复版本。
+- 本机装到 cargo-audit 0.23（rustup cargo 1.98 + 临时 CARGO_HOME）：`cd src-tauri && cargo audit`
+  在 ignore 配置下 **exit 0**（无 vulnerabilities found）；不带 ignore 时是 `6 vulnerabilities + 3 warnings`。
+- CI 新增 **`audit` job**（ubuntu-latest，timeout 20）：checkout → rust stable →
+  `cargo install cargo-audit --locked` → `cargo audit`（working-directory: src-tauri，读
+  `.cargo/audit.toml`）。CI job 数 4 → **5**（ARCH facts 同步）；SBOM 重新生成 812 → **784 组件**
+  （npm 148 / cargo 636）。
+
+### 仍缺
+
+- zip 2.x 的升级（等 sherpa-onnx 换 zip 9）；zbus / zvariant unmaintained 的上游替换。
+- 本机无 Windows/cargo 全量构建：Cargo.lock 升级只过了 `cargo tree` / `cargo audit`，没有
+  `cargo test` / `cargo build` 验证 —— 需 CI desktop job 真跑。
+- E2E 未在本机跑（CI 有）。
