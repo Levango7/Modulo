@@ -810,3 +810,27 @@
 
 - 只标了过期，没有重写 PRODUCT §1.2 / AGENT-APP-PIVOT 的状态表（大工程，留给后续）。
 - 文档重复 / ARCH 8.9k 行拆分 / 其它历史数字残留未动；只是给了「先读 STATUS」的入口。
+
+---
+
+## 审计 P2-6（二）：全量 npm audit 归零 + 门禁扩到全量（2026-12-21）
+
+> 第 P2-6（一）刀时 devDependencies 还有 5 条已知漏洞（vite critical、puppeteer-core /
+> chromium-bidi / ws / zod high），当时只守了 `--omit=dev`。这一刀用 `npm audit fix` 把它们清掉了。
+
+- `npm audit fix`（`package.json` 未改，`package-lock.json` 19 个 change / 34 个 add）：
+  vite 8.3.1 → **8.4.5**、puppeteer-core 25.12.0 → **25.19.0**、
+  chromium-bidi 17.0.2 → **157.0.8090-0**、ws 8.22.0 → **8.23.4**、zod 3.25.76 → **4.6.7**
+  （另有 @puppeteer/browsers / rolldown / oxc / postcss 等同批小版本）。
+- `npm audit`：**0 vulnerabilities**（info/low/moderate/high/critical 全 0）。
+- `.github/workflows/ci.yml`：门禁从 `npm audit --omit=dev --audit-level=high` 扩到
+  **全量 `npm audit --audit-level=high`**（全量已 0，退回去即红）；注释同步。
+- 回退回归：`typecheck` ✅、`npx vitest run` **3368 通过 / 2 跳过**（3370 条 / 181 文件）、
+  `vite build` ✅（vite 8.4.5 / rolldown）；构建变快（~0.25s），JS 体积 843.12 → **835.20 kB**
+  → `docs-ARCHITECTURE` 两处 facts 数字同步更新，`node scripts/docs-check.mjs` 绿。
+
+### 仍缺
+
+- **E2E 未在本机跑**（puppeteer-core / chromium-bidi 换了版本，CI 的 verify job 会跑 E2E；
+  本机没有 Chrome 运行环境）。
+- `cargo audit` / SBOM 仍未做；desktop job 路径过滤未做。

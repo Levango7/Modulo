@@ -59,11 +59,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # P2-6（2026-12-21）：生产依赖零已知漏洞门禁。当前 npm audit --omit=dev 为 0；
-      # devDependencies 仍有 5 条（vite / puppeteer-core / chromium-bidi / ws / zod，
-      # 多为可修的版本升级）—— 升级完再扩到全量 audit，这里先守住运行时依赖。
-      - name: npm audit（生产依赖，high+ 即失败）
-        run: npm audit --omit=dev --audit-level=high
+      # P2-6（2026-12-21）：全量 npm audit 门禁（high+ 即失败）。同日已把 devDependencies 的
+      # 5 条（vite / puppeteer-core / chromium-bidi / ws / zod）升到无已知漏洞的版本，
+      # 所以从「只看生产依赖」扩到全量 —— 依赖一退回去这一步就红。
+      - name: npm audit（全量，high+ 即失败）
+        run: npm audit --audit-level=high
       # 协调板登记门禁。判据 2（动了产品面却没在板上登记）与判据 4（临时脚本被 git 跟踪）会失败。
       #
       # **2026-10-10 才真正接上**：`bbfa4ec`（#26）只加了 `scripts/coord-gate.mjs`，

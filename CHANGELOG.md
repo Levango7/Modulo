@@ -11,6 +11,14 @@
 
 ## 未发布
 
+### 审计 P2-6（二）：全量 npm audit 归零 + 门禁扩到全量（2026-12-21）
+
+- `npm audit fix`（只改 `package-lock.json`）：vite 8.3.1→8.4.5、puppeteer-core 25.12→25.19、
+  chromium-bidi 17.0.2→157.0.8090-0、ws 8.22→8.23.4、zod 3.25.76→4.6.7 等；`npm audit` **0 漏洞**。
+- ci.yml 的 npm audit 门禁从 `--omit=dev` 扩到**全量 `npm audit --audit-level=high`**。
+- 回归：typecheck / vitest 3368 通过 / 2 跳过 / build 绿；JS 体积 843.12→835.20 kB（ARCH facts 同步）；
+  docs-check 绿。**本机 E2E 未跑**（CI 跑）；cargo audit / SBOM 仍缺。
+
 ### 审计 P2-3 / P2-4（一）：STATUS.md + 定位口径校正 + 文档入口（2026-12-21）
 
 - 新增 `docs/STATUS.md`（一页）：能做什么 / 不能做 & 边界 / 验证现状 / 读哪几篇；

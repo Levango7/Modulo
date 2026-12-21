@@ -702,3 +702,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-21**：审计 P2-3 / P2-4（一）—— 新增 `docs/STATUS.md`（现状 / 边界 / 验证一页）；
   README / PRODUCT / ARCHITECTURE 定位口径校正并指向 STATUS；PRODUCT §1.2 旧状态表标已过期
   （未重写）。顺带把 ARCHITECTURE 两处旧 facts 行重写为实测数字，`docs:check` 恢复绿。
+- **2026-12-21**：审计 P2-6（二）—— `npm audit fix` 清掉 dev 依赖 5 条（vite→8.4.5、
+  puppeteer-core→25.19、chromium-bidi、ws、zod），`npm audit` 归零；CI 门禁扩到全量
+  `npm audit --audit-level=high`。E2E 本机未跑（CI 跑）；cargo audit / SBOM 仍缺。
