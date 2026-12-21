@@ -23,6 +23,10 @@ use super::events::AiEvent;
 /// `index` —— 不封顶的话 BTreeMap / 事件列表会被撑爆；超过就整批拒收（不执行半批）。
 pub(crate) const MAX_TOOL_CALL_SLOTS: usize = 32;
 
+/// 单个工具调用的 arguments 累计字节上限（P2-8 收口，2026-12-21）。分片总长超过就整批拒收
+/// （不截断 JSON、不把半截参数当合法）。
+pub(crate) const MAX_TOOL_ARGS_BYTES: usize = 64 * 1024;
+
 /// 一帧 SSE 里的一段工具调用增量（由 `protocol::parse_sse_data_line` 解析出来）。
 ///
 /// 三个字段都是"这一片带了什么"，不是"到这里为止是什么"——累积在
@@ -55,6 +59,8 @@ pub(crate) struct ToolCallAccumulator {
     allowed: Option<Vec<String>>,
     /// 出现过超过 [`MAX_TOOL_CALL_SLOTS`] 个不同槽位（超出的槽丢弃；`finish` 报协议错误）
     overflow: bool,
+    /// 某个槽的 arguments 分片累计超过 [`MAX_TOOL_ARGS_BYTES`]（`finish` 报协议错误）
+    args_overflow: bool,
 }
 
 impl ToolCallAccumulator {
@@ -63,6 +69,7 @@ impl ToolCallAccumulator {
             slots: BTreeMap::new(),
             allowed,
             overflow: false,
+            args_overflow: false,
         }
     }
 
@@ -84,6 +91,10 @@ impl ToolCallAccumulator {
             }
         }
         if let Some(frag) = delta.args {
+            if slot.args.len() + frag.len() > MAX_TOOL_ARGS_BYTES {
+                self.args_overflow = true;
+                return;
+            }
             slot.args.push_str(&frag);
         }
     }
@@ -98,7 +109,14 @@ impl ToolCallAccumulator {
             slots,
             allowed,
             overflow,
+            args_overflow,
         } = self;
+        if args_overflow {
+            return Err(format!(
+                "模型给的工具参数太大（单个工具调用超过 {} KiB），已拒收，没有执行任何工具",
+                MAX_TOOL_ARGS_BYTES / 1024
+            ));
+        }
         if overflow {
             return Err(format!(
                 "模型一次返回了太多工具调用（超过 {MAX_TOOL_CALL_SLOTS} 个），已拒收，没有执行任何工具"
@@ -346,6 +364,23 @@ mod tests {
         }
         let err = over.finish().expect_err("超上限必须报协议错误");
         assert!(err.contains("太多工具调用"), "实为：{err}");
+        assert!(err.contains("没有执行"), "整批拒收而不是半批：{err}");
+    }
+
+    #[test]
+    fn 单个工具的参数分片累计有上限_超出整批拒收() {
+        // 合法的巨大参数对象分两片塞进同一个槽：第一片没超，第二片累计超了 → 整批拒收
+        let payload = format!("{{\"text\":\"{}\"}}", "a".repeat(MAX_TOOL_ARGS_BYTES));
+        let (a, b) = payload.split_at(MAX_TOOL_ARGS_BYTES / 2);
+        let mut acc = ToolCallAccumulator::new(None);
+        acc.push(at(0, Some("c1"), Some("todo_add"), Some(a)));
+        assert!(!acc.args_overflow, "第一片还没到上限");
+        acc.push(at(0, None, None, Some(b)));
+        assert!(acc.args_overflow, "第二片累计超上限");
+        // 超限后再来的片不再长大（仍是坏批次）
+        acc.push(at(0, None, None, Some("x")));
+        let err = acc.finish().expect_err("超过参数上限必须报错");
+        assert!(err.contains("参数太大"), "实为：{err}");
         assert!(err.contains("没有执行"), "整批拒收而不是半批：{err}");
     }
 }

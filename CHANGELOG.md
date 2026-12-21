@@ -11,6 +11,13 @@
 
 ## 未发布
 
+### 审计 P2-8 收口：单个工具 arguments 分片累计上限 64 KiB（2026-12-21）
+
+- `tools.rs`：`MAX_TOOL_ARGS_BYTES = 64 * 1024`；`slot.args.len() + frag.len()` 超限 →
+  `args_overflow` 置位、丢弃该片；`finish` 报协议错误「模型给的工具参数太大（单个工具调用超过
+  64 KiB），已拒收，没有执行任何工具」（优先于槽位 / JSON 解析错误）。
+- 不截断 JSON、不把半截参数当合法；测试 +1 → mini-crate 37 passed（2 个 net 桩失败照旧）。
+
 ### 审计 P2-8：一次回复的工具调用槽位封顶 32（2026-12-21）
 
 - `ToolCallAccumulator`（tools.rs）：不同 `index` 的槽位最多 32 个；超出的 index 丢弃并置

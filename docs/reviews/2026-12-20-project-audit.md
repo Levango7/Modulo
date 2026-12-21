@@ -689,3 +689,5 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   最多 2 次；读流中 / 传输层 Err 不重试。协议单测走 mini-crate（35 passed）。
 - **2026-12-21**：审计 P2-8 —— `ToolCallAccumulator` 槽位封顶 `MAX_TOOL_CALL_SLOTS = 32`：
   超出 index 丢弃 + overflow，finish 整批拒收（协议 Error）；arguments 字节上限仍未做。
+- **2026-12-21**：审计 P2-8 收口 —— 单个工具 arguments 分片累计封顶 64 KiB
+  （`MAX_TOOL_ARGS_BYTES`），超限 args_overflow → finish 整批拒收。

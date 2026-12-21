@@ -697,3 +697,13 @@
   「太多工具调用」「没有执行」）。mini-crate 36 passed（2 个 URL 用例仍因 net 桩失败）。
 - 仍缺：arguments 分片的总字节数没设上限（这一刀只封槽位数量）；Rust 全量本地未编译。
 - vitest 3368 / 2 跳过（TS 未受影响的回归）；E2E 未跑。
+
+### P2-8 收口：arguments 分片累计字节上限（2026-12-21）
+
+- `MAX_TOOL_ARGS_BYTES: usize = 64 * 1024`：单个槽的 `slot.args.len() + frag.len()` 超限 →
+  `args_overflow = true` 并 return（不再 append、不再长大）；`finish` 报
+  `Err("模型给的工具参数太大（单个工具调用超过 64 KiB），已拒收，没有执行任何工具")`，
+  优先于槽位 overflow / 参数 JSON 解析。
+- 不截断 JSON、不把半截参数当合法；正常小参数（既有用例）不受影响。
+- 测试：`tools.rs` +1（合法巨大 JSON 分两片：第一片未超、第二片累计超 → 整批拒收；超限后再来片
+  不再长大）。mini-crate 37 passed（2 个 URL net 桩失败照旧）。
