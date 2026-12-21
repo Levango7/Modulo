@@ -1,0 +1,33 @@
+# P2-6（2026-12-21）：CodeQL 静态安全扫描（JavaScript / TypeScript）。
+# 本仓库没有 CodeQL 配置时，GitHub 默认只给「有 security_extensions 的仓库」自动跑；
+# 这里显式声明，PR / 分支推送 / 每周一都跑。
+name: CodeQL
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  analyze:
+    name: CodeQL（JavaScript / TypeScript）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: 初始化 CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          build-mode: none
+      - name: 分析并上传 SARIF
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: '/language:javascript-typescript'

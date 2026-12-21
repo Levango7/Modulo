@@ -756,3 +756,27 @@
 - 无组件测试；E2E 仍是单文件 3.7k 行（未拆）。
 - 其它地板（如 `actionExec` 85 / 实测 86.17、`contextRead` 82 / 实测 82.05）未动。
 - `vitest run --coverage` 全量 **exit 0**（3368 通过 / 2 跳过）。
+
+---
+
+## 审计 P2-6（一）：Dependabot + CodeQL + 生产依赖 npm audit 门禁（2026-12-21）
+
+> 体检：无 `npm audit` / `cargo audit` / Dependabot / CodeQL / SBOM。这一刀先上**零风险、
+> 不需要升依赖**的部分；devDependencies 的 5 条已知漏洞要升级 vite / puppeteer-core 等，
+> 留到单独一刀。
+
+- `.github/dependabot.yml`：npm（root + `packages/engine`）、cargo（`src-tauri`）、
+  github-actions 四个 ecosystem，weekly（周一），minor/patch 分组、limit 3–5；major 升级单独出
+  PR 人工看。
+- `.github/workflows/codeql.yml`：JavaScript / TypeScript 的 CodeQL（init `build-mode: none` +
+  analyze，SARIF 上传）；push 全分支 / PR / 每周一 cron / 手工派发；`security-events: write`。
+  Rust 未上（CodeQL Rust 仍偏新，且需可用的构建环境）。
+- `.github/workflows/ci.yml` verify job：`npm ci` 后加
+  `npm audit --omit=dev --audit-level=high`（生产依赖为 0 → 本地实跑 exit 0）。
+- 三个 YAML 用 PyYAML 解析通过。
+
+### 仍缺
+
+- **全量 npm audit 没进门禁**：本地实跑 5 条（vite 8.3.x critical、puppeteer-core / chromium-bidi /
+  ws high、zod high）——需要升依赖（部分跨 major）并复跑 E2E，单独一刀。
+- `cargo audit` / SBOM 未做；desktop job 仍每次 push 跑 35 分钟（未做路径过滤）。

@@ -11,6 +11,14 @@
 
 ## 未发布
 
+### 审计 P2-6（一）：Dependabot + CodeQL + 生产依赖 npm audit 门禁（2026-12-21）
+
+- 新增 `.github/dependabot.yml`（npm root / packages/engine、cargo src-tauri、github-actions，
+  weekly + minor/patch 分组）；新增 `.github/workflows/codeql.yml`（JS/TS CodeQL，push / PR /
+  每周 cron）；ci.yml verify job 加 `npm audit --omit=dev --audit-level=high` 门禁（本地 exit 0）。
+- 仍缺：全量 npm audit（dev 依赖 5 条待升级：vite / puppeteer-core / chromium-bidi / ws / zod）、
+  cargo audit、SBOM、desktop job 路径过滤。
+
 ### 审计 P2-5（一）：核心 loop 覆盖率地板按实测抬高（2026-12-21）
 
 - `vitest.config.ts`：`agentTurn.ts` branches 60 → 90（实测 91.07%）、

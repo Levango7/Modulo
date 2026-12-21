@@ -696,3 +696,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   `history.corrupt-<ts>.json` 留档后按空历史继续。history 新单测需 CI cargo 跑。
 - **2026-12-21**：审计 P2-5（一）—— 覆盖率地板按实测抬高：`agentTurn` 60→90、
   `agentForeground` 77→79、`agentLane` 81→83；组件测试 / E2E 拆分仍缺。
+- **2026-12-21**：审计 P2-6（一）—— Dependabot（npm / cargo / actions）+ CodeQL（JS/TS）+
+  ci.yml 的 `npm audit --omit=dev --audit-level=high` 门禁（本地 exit 0）。全量 npm audit 的
+  5 条 dev 依赖漏洞、cargo audit、SBOM、desktop 路径过滤仍缺。
