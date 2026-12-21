@@ -18,6 +18,7 @@ import {
   parseTasksDoc,
   appendTaskArtifact,
   addTaskCorrection,
+  addTaskUsage,
   recordVerification,
   removeTask,
   serializeTasks,
@@ -35,6 +36,7 @@ import {
   type TaskStepStatus,
   type ToolTrace,
   type ArtifactMeta,
+  type TaskUsage,
 } from './tasks'
 import type { PlanStep, PlanStepStatus } from './plan'
 
@@ -85,6 +87,8 @@ export interface TasksApi {
   ): void
   /** F-28：给某条产物追加一条更正 / 备注（不改原产物；找不到任务/产物或文本为空时静默跳过）；返回是否写入 */
   addCorrection(taskId: string, artifactId: string, text: string): boolean
+  /** F-34：给任务累加一笔 token 用量（找不到任务 / 坏值静默跳过） */
+  recordUsage(taskId: string, usage: TaskUsage): void
   /** 两步删除的第二下 */
   remove(id: string): void
 }
@@ -169,6 +173,10 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     recordArtifact(taskId, artifact, meta) {
       const next = appendTaskArtifact(tasks.value, taskId, artifact, stamp(), meta)
+      if (next !== tasks.value) commit([...next])
+    },
+    recordUsage(taskId, usage) {
+      const next = addTaskUsage(tasks.value, taskId, usage, stamp())
       if (next !== tasks.value) commit([...next])
     },
     addCorrection(taskId, artifactId, text) {

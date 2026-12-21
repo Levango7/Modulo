@@ -138,6 +138,11 @@ export interface TaskCorrection {
   at: number
 }
 
+/** F-34：任务级累计 token 用量（只累计服务端返回的 usage；没有 total 的轮次不计） */
+export interface TaskUsage {
+  totalTokens: number
+}
+
 /**
  * 完成前核验的结果（Harness Verify，2026-12-08）。挂在 Task 上而不是 run 上：
  * 任务页只需回答「这条任务最近一次核验过没有」；历史 run 的计划/工具仍在 `runs[]`。
@@ -288,6 +293,8 @@ export interface Task {
   artifacts?: TaskArtifact[]
   /** F-28：产物的追加式更正 / 备注（只增不改；可选，旧档没有字段 = 无） */
   corrections?: TaskCorrection[]
+  /** F-34：任务级累计 token 用量（可选，旧档没有字段 = 未记录） */
+  usage?: TaskUsage
   /** 2026-12-08：最近一次完成前核验（可选，旧档没有字段 = 未核验） */
   verification?: TaskVerification
   /** F-19：任务级验收条件（可选，旧档没有字段 = 不启用） */
@@ -700,6 +707,35 @@ function cleanCorrections(v: unknown, artifactIds: ReadonlySet<string>): TaskCor
   return out.length ? out : undefined
 }
 
+/** 读档清洗：任务用量只认非负安全整数的 totalTokens；坏值整个丢掉。 */
+function cleanTaskUsage(v: unknown): TaskUsage | undefined {
+  if (!isRec(v)) return undefined
+  const total = v.totalTokens
+  if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0) return undefined
+  return { totalTokens: total }
+}
+
+/**
+ * F-34：给任务累加一笔 token 用量（只增不减；找不到任务 / 坏值 / 合计溢出安全整数 ⇒ 原样返回）。
+ */
+export function addTaskUsage(
+  tasks: readonly Task[],
+  id: string,
+  usage: TaskUsage,
+  at: number,
+): readonly Task[] {
+  if (!id) return tasks
+  const one = cleanTaskUsage(usage)
+  if (!one) return tasks
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const total = (task.usage?.totalTokens ?? 0) + one.totalTokens
+  if (!Number.isSafeInteger(total)) return tasks
+  const next: Task = { ...task, usage: { totalTokens: total }, updatedAt: at }
+  return tasks.map((t, i) => (i === idx ? next : t))
+}
+
 /** 读档：核验结果只认 `{ok, reason, at}` 形状；坏值整个丢掉（旧档没有字段 = 未核验）。 */
 function cleanVerification(v: unknown): TaskVerification | undefined {
   if (!isRec(v) || typeof v.ok !== 'boolean') return undefined
@@ -876,6 +912,8 @@ function cleanTask(v: unknown): Task | null {
   if (artifacts) task.artifacts = artifacts
   const corrections = cleanCorrections(v.corrections, new Set((artifacts ?? []).map((a) => a.id)))
   if (corrections) task.corrections = corrections
+  const usage = cleanTaskUsage(v.usage)
+  if (usage) task.usage = usage
   const verification = cleanVerification(v.verification)
   if (verification) task.verification = verification
   const accept = cleanAcceptance(v.accept)

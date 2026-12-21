@@ -14,7 +14,8 @@ vi.mock('../../src/vue/useShell', () => ({ isDesktop: true }))
 import { createAgentForeground, type AgentForegroundDeps } from '../../src/vue/agentForeground'
 import type { AgentStreamApi, AgentStreamRequest } from '../../src/vue/agentStream'
 import type { AiEvent, HistoryMsg } from '../../src/vue/aiChat'
-import type { AiProvider } from '../../src/vue/aiSettings'
+import type { AiBudgetConfig, AiProvider } from '../../src/vue/aiSettings'
+import type { GlobalUsageStats } from '../../src/vue/tokenBudget'
 import type { AiSessionsApi } from '../../src/vue/useAiSessions'
 import type { TasksApi } from '../../src/vue/useTasks'
 import type { TaskQueueApi } from '../../src/vue/useTaskQueue'
@@ -88,6 +89,7 @@ interface TasksHarness {
   reopen: ReturnType<typeof vi.fn>
   declareAcceptance: ReturnType<typeof vi.fn>
   findByConversation: ReturnType<typeof vi.fn>
+  recordUsage: ReturnType<typeof vi.fn>
 }
 
 function makeTasks(): TasksHarness {
@@ -122,6 +124,10 @@ function makeTasks(): TasksHarness {
     if (t) t.conversationId = conversationId
   })
   const declareAcceptance = vi.fn()
+  const recordUsage = vi.fn((id: string, usage: { totalTokens: number }) => {
+    const t = list.value.find((x) => x.id === id)
+    if (t) t.usage = { totalTokens: (t.usage?.totalTokens ?? 0) + usage.totalTokens }
+  })
   const api = {
     tasks: list,
     start,
@@ -137,10 +143,11 @@ function makeTasks(): TasksHarness {
     adoptPlan: vi.fn(),
     updatePlan: vi.fn(),
     recordArtifact: vi.fn(),
+    recordUsage,
     remove: vi.fn(),
     clear: vi.fn(),
   } as unknown as TasksApi
-  return { api, list, start, attachRun, settle, reopen, declareAcceptance, findByConversation }
+  return { api, list, start, attachRun, settle, reopen, declareAcceptance, findByConversation, recordUsage }
 }
 
 interface QueueHarness {
@@ -241,6 +248,11 @@ function make(
     mcpEntries?: { serverId: string; serverName: string; name: string; inputSchema: unknown }[]
     /** 只推正文、不推 done，且 ai_chat 返回 streamEnded=false：模拟 live 轮仍在跑 */
     openEnded?: boolean
+    /** F-34：顶层预算（默认空）；usageStats 返回 null 表示统计未加载 */
+    budget?: AiBudgetConfig
+    stats?: GlobalUsageStats | null
+    /** F-34：包一层 usageStats 便于断言 since 参数 / 模拟失败 */
+    usageStats?: (since: number) => Promise<GlobalUsageStats | null>
   } = {},
 ): Harness {
   const sessions = makeSessions()
@@ -307,6 +319,12 @@ function make(
     overlayOpen: overlay,
     providers: () => providers.value,
     autoCorrect: () => false,
+    budgetConfig: () => over.budget ?? {},
+    usageStats:
+      over.usageStats ??
+      (over.budget?.globalTokenBudget !== undefined || over.budget?.monthlyTokenBudget !== undefined
+        ? async () => over.stats ?? null
+        : undefined),
     memoryEntries: ref([]),
     excerptOf: () => '',
     actionExec,
@@ -1063,5 +1081,115 @@ describe('F-32 token 预算：超限拒绝发起新请求', () => {
     await h.fg.runTurn('第一问', [], [])
     expect(h.requests).toHaveLength(1)
     expect(h.fg.notice.value ?? '').not.toContain('上限')
+  })
+})
+
+describe('F-34 全局 / 月度 / 任务级 token 预算与用量累计', () => {
+  const stats = (over: Partial<GlobalUsageStats> = {}): GlobalUsageStats => ({
+    totalTokens: 0,
+    sinceTokens: 0,
+    knownMessages: 0,
+    unknownMessages: 0,
+    ...over,
+  })
+
+  it('done.usage 累加进任务账本并触发全局统计刷新（带本机月界 since）', async () => {
+    const calls: number[] = []
+    const h = make({
+      budget: { globalTokenBudget: 10_000 },
+      usageStats: async (since) => {
+        calls.push(since)
+        return stats({ totalTokens: 120, sinceTokens: 120, knownMessages: 1 })
+      },
+      script: () => [
+        { t: 'text', delta: 'hi' },
+        { t: 'done', reason: 'stop', usage: { promptTokens: 80, completionTokens: 40, totalTokens: 120 } },
+      ],
+    })
+    await h.fg.runTurn('第一问', [], [])
+    expect(h.tasks.recordUsage).toHaveBeenCalledWith('t1', { totalTokens: 120 })
+    expect(h.tasks.list.value?.[0]?.usage).toEqual({ totalTokens: 120 })
+    await vi.waitFor(() => expect(h.fg.usageStats.value?.totalTokens).toBe(120))
+    // 起跑前核验 + done 后刷新各一次，since 都是本月起点（秒）
+    expect(calls.length).toBeGreaterThanOrEqual(2)
+    expect(calls[0]).toBe(Math.floor(new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime() / 1000))
+  })
+
+  it('全局预算超限：拒绝发起请求并写 notice', async () => {
+    const h = make({
+      budget: { globalTokenBudget: 100 },
+      stats: stats({ totalTokens: 100, knownMessages: 2 }),
+    })
+    await h.fg.runTurn('还要问', [], [])
+    expect(h.requests).toHaveLength(0)
+    expect(h.fg.notice.value).toContain('全局 token 已用 100 / 上限 100')
+  })
+
+  it('月度预算超限：拒绝发起请求并写 notice', async () => {
+    const h = make({
+      budget: { monthlyTokenBudget: 200 },
+      stats: stats({ totalTokens: 500, sinceTokens: 200, knownMessages: 2 }),
+    })
+    await h.fg.runTurn('还要问', [], [])
+    expect(h.requests).toHaveLength(0)
+    expect(h.fg.notice.value).toContain('本月 token 已用 200 / 上限 200')
+  })
+
+  it('设了预算但统计未加载 / 读取失败：不假装 0 放行，写「还没加载好」', async () => {
+    const h = make({
+      budget: { globalTokenBudget: 100 },
+      usageStats: async () => {
+        throw new Error('boom')
+      },
+    })
+    await h.fg.runTurn('问一句', [], [])
+    expect(h.requests).toHaveLength(0)
+    expect(h.fg.notice.value).toContain('还没加载好')
+    expect(h.fg.usageStats.value).toBeNull()
+  })
+
+  it('单任务预算：当前会话绑定任务累计已达上限 ⇒ 拒绝；未绑定任务的新会话不拦', async () => {
+    const h = make({ budget: { taskTokenBudget: 500 } })
+    h.tasks.list.value = [
+      {
+        id: 't9',
+        goal: '旧任务',
+        createdAt: 0,
+        updatedAt: 0,
+        status: 'running',
+        conversationId: 'c1',
+        runs: [],
+        usage: { totalTokens: 500 },
+      },
+    ]
+    h.sessions.activeId.value = 'c1'
+    await h.fg.runTurn('继续', [], [])
+    expect(h.requests).toHaveLength(0)
+    expect(h.fg.notice.value).toContain('本任务 token 已用 500 / 上限 500')
+
+    h.sessions.activeId.value = null
+    await h.fg.runTurn('换个新会话', [], [])
+    expect(h.requests).toHaveLength(1)
+  })
+
+  it('send 就拦预算（含接回任务）：返回 ignored 保留草稿语义，不发请求也不建任务', async () => {
+    const h = make({ budget: { taskTokenBudget: 500 } })
+    h.tasks.list.value = [
+      {
+        id: 't9',
+        goal: '旧任务',
+        createdAt: 0,
+        updatedAt: 0,
+        status: 'cancelled',
+        conversationId: null,
+        runs: [],
+        usage: { totalTokens: 500 },
+      },
+    ]
+    h.fg.armResume('t9', null)
+    expect(await h.fg.send('继续任务', [], [])).toBe('ignored')
+    expect(h.fg.notice.value).toContain('本任务 token 已用 500 / 上限 500')
+    expect(h.requests).toHaveLength(0)
+    expect(h.tasks.start).not.toHaveBeenCalled()
   })
 })

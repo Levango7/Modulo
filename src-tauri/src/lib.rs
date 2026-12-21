@@ -406,6 +406,7 @@ pub fn run() {
             ai::history::ai_history_get,
             ai::history::ai_history_delete,
             ai::history::ai_history_clear,
+            ai::history::ai_usage_stats,
             // J1 执行半：注册与前端调用点同笔。三条 MCP 命令的调用点全在
             // `src/vue/useMcpExecution.ts`（字面 invoke —— `scripts/cmd-surface.mjs` 只认字面），
             // 由对话坞的 agent 循环经它列清单 / 调工具 / 记确认。

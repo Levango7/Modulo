@@ -424,3 +424,21 @@ describe('F-28：addCorrection 追加式更正落盘', () => {
     expect(storage.get(TASKS_DOC_KEY)).toBe(before)
   })
 })
+
+describe('F-34：recordUsage 累计 token 用量落盘', () => {
+  it('累加并落盘；重开读得到；坏值 / 找不到任务不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('统计用量')
+    a.recordUsage(t.id, { totalTokens: 120 })
+    a.recordUsage(t.id, { totalTokens: 80 })
+    const b = createTasks(storage, at(200))
+    expect(b.tasks.value[0]!.usage).toEqual({ totalTokens: 200 })
+    expect(b.tasks.value[0]!.updatedAt).toBe(200)
+
+    const before = storage.get(TASKS_DOC_KEY)
+    a.recordUsage('missing', { totalTokens: 10 })
+    a.recordUsage(t.id, { totalTokens: -1 })
+    expect(storage.get(TASKS_DOC_KEY), '无变更路径不空写盘').toBe(before)
+  })
+})

@@ -385,4 +385,54 @@ describe.skipIf(skip)('F-12 AI 模型服务（桌面形态）', () => {
     ).toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
+
+  it('F-34 预算与单价：坏预算红字不落盘；合法预算写顶层；单价随 provider 落盘并往返显示', async () => {
+    const errs: string[] = []
+    const page = await openLab(errs)
+    await page.waitForSelector('[data-ai-budget]', { timeout: 10000 })
+
+    // 坏预算：当场红字，文档里不出现预算键
+    await setValue(page, '[data-ai-global-budget]', '99')
+    await click(page, '[data-ai-budget-save]')
+    await page.waitForSelector('[data-ai-budget-error]', { timeout: 10000 })
+    expect(await text(page, '[data-ai-budget-error]')).toContain('预算需为')
+    expect((await savedDoc(page)) ?? '').not.toContain('globalTokenBudget')
+
+    // 合法预算：写顶层三个键
+    await setValue(page, '[data-ai-global-budget]', '5000')
+    await setValue(page, '[data-ai-monthly-budget]', '3000')
+    await setValue(page, '[data-ai-task-budget]', '2000')
+    await click(page, '[data-ai-budget-save]')
+    await page.waitForFunction(() => {
+      const doc = JSON.parse(localStorage.getItem('modulo.__stubdoc.ai-settings.v1') ?? '{}')
+      return doc.globalTokenBudget === 5000 && doc.monthlyTokenBudget === 3000 && doc.taskTokenBudget === 2000
+    }, { timeout: 10000 })
+    expect(await page.evaluate(() => !!document.querySelector('[data-ai-budget-error]'))).toBe(false)
+
+    // 单价：两项都填才落盘；只填一项红字拒收
+    await click(page, '[data-ai-add]')
+    await page.waitForSelector('[data-ai-form]', { timeout: 10000 })
+    await setValue(page, '[data-ai-url]', 'https://api.example.com/v1')
+    await setValue(page, '[data-ai-model]', 'gpt-4o-mini')
+    await setValue(page, '[data-ai-input-price]', '1.5')
+    await click(page, '[data-ai-save]')
+    await page.waitForSelector('[data-ai-form-error]', { timeout: 10000 })
+    expect(await text(page, '[data-ai-form-error]')).toContain('同时填写')
+    await setValue(page, '[data-ai-output-price]', '6')
+    await click(page, '[data-ai-save]')
+    await page.waitForSelector('[data-provider]', { timeout: 10000 })
+    await page.waitForFunction(
+      () => (document.querySelector('[data-ai-price]')?.textContent ?? '').includes('¥1.5'),
+      { timeout: 10000 },
+    )
+    const doc = JSON.parse((await savedDoc(page)) ?? '{}') as {
+      providers?: { currency?: string; inputPricePerM?: number; outputPricePerM?: number }[]
+    }
+    expect(doc.providers?.[0]).toMatchObject({
+      currency: 'CNY',
+      inputPricePerM: 1.5,
+      outputPricePerM: 6,
+    })
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
 })

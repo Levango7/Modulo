@@ -86,7 +86,16 @@ import type { ActionExecApi } from '../actionExec'
 import type { AgentForegroundApi } from '../agentForeground'
 import AgentLanePanel from './AgentLanePanel.vue'
 import { historyCharsOf, historyMaxFor, historyNoteText } from '../historyPolicy'
-import { budgetBlockedReason, budgetState, tokenNoteText } from '../tokenBudget'
+import { providerPrice } from '../aiSettings'
+import {
+  budgetBlockedReason,
+  budgetState,
+  globalBudgetBlockedReason,
+  globalBudgetNote,
+  globalBudgetState,
+  tokenNoteText,
+  usageCost,
+} from '../tokenBudget'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
 
@@ -137,6 +146,8 @@ const notice = foreground.notice
 const providers = foreground.providers
 const providerId = foreground.providerId
 const thinking = foreground.thinking
+const budgetConfig = foreground.budgetConfig
+const usageStats = foreground.usageStats
 const excerptOf = foreground.excerptOf
 
 /** 作废旧的这一轮：token 前移 + 清挂起的审批（顺序不能反 —— 先清再前移也行，但不许只前移） */
@@ -240,6 +251,44 @@ const tokenBudget = computed(
 )
 const budget = computed(() => budgetState(turns.value, tokenBudget.value))
 const tokenNote = computed(() => tokenNoteText(budget.value))
+/** F-34：全局 / 月度预算（按历史落盘 usage 聚合；未加载时如实提示，不假装 0） */
+const globalBudget = computed(() =>
+  globalBudgetState(usageStats.value, budgetConfig.value.globalTokenBudget, budgetConfig.value.monthlyTokenBudget),
+)
+const globalNote = computed(() => globalBudgetNote(usageStats.value, globalBudget.value))
+const globalBlocked = computed(() => globalBudgetBlockedReason(usageStats.value, globalBudget.value))
+const globalOver = computed(() => globalBudget.value.globalOver || globalBudget.value.monthlyOver)
+/** F-34：当前 provider 的单价配置 → 本会话估算费用（不做汇率换算；实际以服务商账单为准） */
+const costNote = computed(() => {
+  const price = providerPrice(currentProvider.value)
+  const c = price ? usageCost(turns.value, price) : null
+  if (!price || !c) return null
+  const sym = price.currency === 'CNY' ? '¥' : '$'
+  const amount = c.cost === 0 ? '0' : c.cost < 0.01 ? c.cost.toFixed(4) : c.cost.toFixed(2)
+  const unknown = c.unknownTurns > 0 ? `（${c.unknownTurns} 轮缺 prompt/completion）` : ''
+  return `估算 ${sym}${amount}（${c.turns} 轮，按配置单价）${unknown}`
+})
+/** F-34：单任务预算预检（当前会话已绑定任务的累计用量；接回任务由宿主 runTurn 兜底） */
+function taskBudgetBlocked(): string | null {
+  const limit = budgetConfig.value.taskTokenBudget
+  if (limit === undefined) return null
+  const conv = sessions.activeId.value
+  const target = conv ? tasks?.findByConversation(conv) : undefined
+  const used = target?.usage?.totalTokens ?? 0
+  if (used >= limit) {
+    return `本任务 token 已用 ${used} / 上限 ${limit} —— 请到设置里提高上限，或开始新任务再继续`
+  }
+  return null
+}
+watch(
+  budgetConfig,
+  (b) => {
+    if (b.globalTokenBudget !== undefined || b.monthlyTokenBudget !== undefined) {
+      void foreground.refreshUsageStats()
+    }
+  },
+  { immediate: true },
+)
 
 /** `@` 能引用的东西：资料 / 技能在前、版面卡片在后（三者同一形状，选择/删除/预算一条路） */
 const choices = computed(() => [
@@ -418,8 +467,11 @@ function selectedAcceptance(): TaskAcceptance | undefined {
 async function send(): Promise<void> {
   const text = draft.value.trim()
   if (!text) return
-  // F-32：本会话 token 已到上限 → 拒绝发起新请求（保留草稿，给出人话原因）
-  const blocked = budgetBlockedReason(budget.value)
+  // F-32 / F-34：本会话 / 全局 / 本月 / 单任务预算任一超限 → 拒绝发起新请求（保留草稿，给出人话原因）
+  if (budgetConfig.value.globalTokenBudget !== undefined || budgetConfig.value.monthlyTokenBudget !== undefined) {
+    await foreground.refreshUsageStats()
+  }
+  const blocked = budgetBlockedReason(budget.value) ?? globalBlocked.value ?? taskBudgetBlocked()
   if (blocked) {
     notice.value = blocked
     return
@@ -667,7 +719,10 @@ const canSummarize = computed(() => chips.value.length > 0 || draft.value.trim()
 /** 一次性摘要：走 `ai_summarize` 的 `plain` 档，无 Channel。结果**不写历史** */
 async function summarize(): Promise<void> {
   if (busy.value || !canSummarize.value) return
-  const blocked = budgetBlockedReason(budget.value)
+  if (budgetConfig.value.globalTokenBudget !== undefined || budgetConfig.value.monthlyTokenBudget !== undefined) {
+    await foreground.refreshUsageStats()
+  }
+  const blocked = budgetBlockedReason(budget.value) ?? globalBlocked.value
   if (blocked) {
     notice.value = blocked
     return
@@ -901,7 +956,10 @@ onBeforeUnmount(() => {
         :usage="usage"
         :token-note="tokenNote"
         :token-over="budget.over"
-        :budget-blocked="budget.over"
+        :global-token-note="globalNote"
+        :global-token-over="globalOver"
+        :cost-note="costNote"
+        :budget-blocked="budget.over || globalBlocked !== null"
         :history-note="historyNote"
         :perm-line="permLine"
         :files-note="filesNote"

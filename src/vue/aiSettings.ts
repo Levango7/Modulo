@@ -21,6 +21,7 @@ import {
   HISTORY_CHARS_MAX,
   HISTORY_CHARS_MIN,
 } from './historyPolicy'
+import type { PriceConfig } from './tokenBudget'
 
 /** 配置文档名。**必须与 Rust 的 `ai::settings::SETTINGS_DOC` 一字不差** —— 它按名字读盘 */
 export const AI_DOC_KEY = 'ai-settings.v1'
@@ -55,6 +56,10 @@ export interface AiProvider {
    * 关掉可兼容不认该字段的服务商，代价是这一路对话用量记未知。
    */
   usageStream?: boolean
+  /** F-34：费用估算单价（每百万 token，非负数字；两项都填才算费用；仅前端展示用） */
+  currency?: 'CNY' | 'USD'
+  inputPricePerM?: number
+  outputPricePerM?: number
 }
 
 /** `ai_providers` 的返回条目（Rust `ProviderView`，camelCase） */
@@ -80,6 +85,10 @@ export interface ProviderDraft {
   tokenBudget?: number
   /** F-33：是否请求流式 usage 统计（缺省 true；仅 false 落盘） */
   usageStream?: boolean
+  /** F-34：费用估算单价（两项同时给才生效；货币留空 = CNY） */
+  currency?: 'CNY' | 'USD'
+  inputPricePerM?: number
+  outputPricePerM?: number
 }
 
 /** 本机三个写法：Ollama / LM Studio 就住这儿，明文 http 也放行（与 Rust 的 `is_local_host` 同集） */
@@ -149,6 +158,23 @@ export function checkDraft(draft: ProviderDraft): string | null {
   ) {
     return `token 上限需为 ${TOKEN_BUDGET_MIN}–${TOKEN_BUDGET_MAX} 的整数（留空 = 不限）`
   }
+  const hasInputPrice = draft.inputPricePerM !== undefined
+  const hasOutputPrice = draft.outputPricePerM !== undefined
+  if (hasInputPrice || hasOutputPrice) {
+    if (!hasInputPrice || !hasOutputPrice) {
+      return '输入 / 输出单价需同时填写（每百万 token 价格，都留空 = 不显示费用）'
+    }
+    if (
+      !Number.isFinite(draft.inputPricePerM) ||
+      !Number.isFinite(draft.outputPricePerM) ||
+      draft.inputPricePerM! < 0 ||
+      draft.outputPricePerM! < 0 ||
+      draft.inputPricePerM! > 1_000_000 ||
+      draft.outputPricePerM! > 1_000_000
+    ) {
+      return '单价需为 0–1,000,000 的数字（每百万 token）'
+    }
+  }
   return null
 }
 
@@ -172,6 +198,71 @@ function asTokenBudget(v: unknown): number | undefined {
   if (typeof v !== 'number' || !Number.isFinite(v) || !Number.isInteger(v)) return undefined
   if (v < TOKEN_BUDGET_MIN || v > TOKEN_BUDGET_MAX) return undefined
   return v
+}
+
+/** F-34：单价只认 0..1e6 的有限数（允许小数，如 0.5 元/百万）；否则 undefined */
+function asPrice(v: unknown): number | undefined {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1_000_000) return undefined
+  return v
+}
+
+function asCurrency(v: unknown): 'CNY' | 'USD' | undefined {
+  return v === 'USD' ? 'USD' : v === 'CNY' ? 'CNY' : undefined
+}
+
+/** F-34：价格字段只在输入 / 输出单价都合法时成组返回（单边/坏值整组丢弃） */
+function priceFields(src: {
+  currency?: unknown
+  inputPricePerM?: unknown
+  outputPricePerM?: unknown
+} | null | undefined): Pick<AiProvider, 'currency' | 'inputPricePerM' | 'outputPricePerM'> {
+  if (!src) return {}
+  const inputPricePerM = asPrice(src.inputPricePerM)
+  const outputPricePerM = asPrice(src.outputPricePerM)
+  if (inputPricePerM === undefined || outputPricePerM === undefined) return {}
+  const currency = asCurrency(src.currency)
+  return { inputPricePerM, outputPricePerM, ...(currency ? { currency } : {}) }
+}
+
+/** F-34：provider 的可用单价配置（给费用估算用；没配返回 null） */
+export function providerPrice(
+  p: Pick<AiProvider, 'currency' | 'inputPricePerM' | 'outputPricePerM'> | null | undefined,
+): PriceConfig | null {
+  const f = priceFields(p)
+  if (f.inputPricePerM === undefined || f.outputPricePerM === undefined) return null
+  return {
+    currency: f.currency === 'USD' ? 'USD' : 'CNY',
+    inputPerM: f.inputPricePerM,
+    outputPerM: f.outputPricePerM,
+  }
+}
+
+/** F-34：顶层预算配置（存在同一份 AI 文档；与 provider 列表读侧分开） */
+export interface AiBudgetConfig {
+  globalTokenBudget?: number
+  monthlyTokenBudget?: number
+  taskTokenBudget?: number
+}
+
+/** F-34：读顶层预算（坏值 / 缺键都丢；范围同 TOKEN_BUDGET_MIN..MAX） */
+export function parseAiBudget(raw: string | null): AiBudgetConfig {
+  if (!raw) return {}
+  let obj: unknown
+  try {
+    obj = JSON.parse(raw)
+  } catch {
+    return {}
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {}
+  const o = obj as Record<string, unknown>
+  const out: AiBudgetConfig = {}
+  const g = asTokenBudget(o.globalTokenBudget)
+  const m = asTokenBudget(o.monthlyTokenBudget)
+  const t = asTokenBudget(o.taskTokenBudget)
+  if (g !== undefined) out.globalTokenBudget = g
+  if (m !== undefined) out.monthlyTokenBudget = m
+  if (t !== undefined) out.taskTokenBudget = t
+  return out
 }
 
 /**
@@ -210,6 +301,7 @@ export function parseAiDoc(raw: string | null): AiProvider[] {
       ...(historyChars !== undefined ? { historyChars } : {}),
       ...(tokenBudget !== undefined ? { tokenBudget } : {}),
       ...(o.usageStream === false ? { usageStream: false } : {}),
+      ...priceFields(o),
     })
   }
   return out
@@ -238,7 +330,14 @@ export function parseAiAutoCorrect(raw: string | null): boolean {
  * 悄悄带回去。`historyChars` 是 C12 的前端配置字段（Rust `ProviderCfg` 按未知键忽略），
  * 只有设置过才写 —— 老文档的形状逐字不变。`autoCorrect`（F-20）同理：只在打开时写 true。
  */
-export function serializeAiDoc(list: readonly AiProvider[], autoCorrect = false): string {
+export function serializeAiDoc(
+  list: readonly AiProvider[],
+  autoCorrect = false,
+  budget: AiBudgetConfig = {},
+): string {
+  const globalTokenBudget = asTokenBudget(budget.globalTokenBudget)
+  const monthlyTokenBudget = asTokenBudget(budget.monthlyTokenBudget)
+  const taskTokenBudget = asTokenBudget(budget.taskTokenBudget)
   return JSON.stringify({
     providers: list.map((p) => {
       const historyChars = asHistoryChars(p.historyChars)
@@ -252,9 +351,13 @@ export function serializeAiDoc(list: readonly AiProvider[], autoCorrect = false)
         ...(historyChars !== undefined ? { historyChars } : {}),
         ...(tokenBudget !== undefined ? { tokenBudget } : {}),
         ...(p.usageStream === false ? { usageStream: false } : {}),
+        ...priceFields(p),
       }
     }),
     ...(autoCorrect ? { autoCorrect: true } : {}),
+    ...(globalTokenBudget !== undefined ? { globalTokenBudget } : {}),
+    ...(monthlyTokenBudget !== undefined ? { monthlyTokenBudget } : {}),
+    ...(taskTokenBudget !== undefined ? { taskTokenBudget } : {}),
   })
 }
 
@@ -289,6 +392,7 @@ export function addProvider(list: readonly AiProvider[], id: string, draft: Prov
       ...(historyChars !== undefined ? { historyChars } : {}),
       ...(tokenBudget !== undefined ? { tokenBudget } : {}),
       ...(draft.usageStream === false ? { usageStream: false } : {}),
+      ...priceFields(draft),
     },
   ]
 }
@@ -312,6 +416,7 @@ export function updateProvider(list: readonly AiProvider[], id: string, draft: P
           ...(historyChars !== undefined ? { historyChars } : {}),
           ...(tokenBudget !== undefined ? { tokenBudget } : {}),
           ...(draft.usageStream === false ? { usageStream: false } : {}),
+          ...priceFields(draft),
         }
       : p,
   )

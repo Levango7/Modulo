@@ -26,7 +26,9 @@ import {
   makeProviderId,
   mergeProbe,
   parseAiAutoCorrect,
+  parseAiBudget,
   parseAiDoc,
+  providerPrice,
   PROVIDER_KINDS,
   providerHost,
   removeProvider,
@@ -34,6 +36,7 @@ import {
   TOKEN_BUDGET_MAX,
   TOKEN_BUDGET_MIN,
   updateProvider,
+  type AiBudgetConfig,
   type AiProvider,
   type ProviderDraft,
   type ProviderKind,
@@ -61,6 +64,10 @@ interface FormState {
   tokenBudget: string
   /** F-33：是否请求流式 usage 统计（缺省 true） */
   usageStream: boolean
+  /** F-34：费用估算单价（输入框字符串；空 = 未填） */
+  currency: 'CNY' | 'USD'
+  inputPricePerM: string
+  outputPricePerM: string
   error: string | null
 }
 
@@ -90,6 +97,14 @@ function askRemove(id: string): void {
 const providers = ref<AiProvider[]>(parseAiDoc(storage.get(AI_DOC_KEY)))
 /** F-20：核验未通过时自动补一轮（默认关；与 provider 同存一份 AI 文档的顶层字段） */
 const autoCorrect = ref(parseAiAutoCorrect(storage.get(AI_DOC_KEY)))
+/** F-34：顶层预算（全局 / 本月 / 单任务，均按 token 计；与 provider 列表同存一份文档） */
+const budget = ref<AiBudgetConfig>(parseAiBudget(storage.get(AI_DOC_KEY)))
+const budgetDraft = ref({
+  global: budget.value.globalTokenBudget === undefined ? '' : String(budget.value.globalTokenBudget),
+  monthly: budget.value.monthlyTokenBudget === undefined ? '' : String(budget.value.monthlyTokenBudget),
+  task: budget.value.taskTokenBudget === undefined ? '' : String(budget.value.taskTokenBudget),
+})
+const budgetError = ref<string | null>(null)
 /** 探测结果与密钥状态：**不落盘**。它是一次探测的结果，重启后回到「未测试」，不假装记得 */
 const ready = ref<Record<string, boolean>>({})
 const keys = ref<Record<string, boolean>>({})
@@ -112,19 +127,52 @@ const settingsVersion = inject<{ value: number } | null>('aiSettingsVersion', nu
 
 function persist(list: AiProvider[]): void {
   providers.value = list
-  storage.set(AI_DOC_KEY, serializeAiDoc(list, autoCorrect.value))
+  storage.set(AI_DOC_KEY, serializeAiDoc(list, autoCorrect.value, budget.value))
   if (settingsVersion) settingsVersion.value++
 }
 
-/** F-20 开关：只改顶层字段；provider 列表原样写回，不碰任何配置 */
+/** F-20 开关：只改顶层字段；provider 列表与预算原样写回，不碰任何配置 */
 function setAutoCorrect(e: Event): void {
   autoCorrect.value = (e.target as HTMLInputElement).checked
-  storage.set(AI_DOC_KEY, serializeAiDoc(providers.value, autoCorrect.value))
+  storage.set(AI_DOC_KEY, serializeAiDoc(providers.value, autoCorrect.value, budget.value))
   if (settingsVersion) settingsVersion.value++
+}
+
+/** F-34：保存顶层预算（空 = 不限；范围 / 整数校验与 provider token 上限同一口径） */
+function saveBudget(): void {
+  const read = (raw: string): number | undefined | 'bad' => {
+    const t = raw.trim()
+    if (!t) return undefined
+    const n = Number(t)
+    if (!Number.isInteger(n) || n < TOKEN_BUDGET_MIN || n > TOKEN_BUDGET_MAX) return 'bad'
+    return n
+  }
+  const g = read(budgetDraft.value.global)
+  const m = read(budgetDraft.value.monthly)
+  const t = read(budgetDraft.value.task)
+  if (g === 'bad' || m === 'bad' || t === 'bad') {
+    budgetError.value = `预算需为 ${TOKEN_BUDGET_MIN}–${TOKEN_BUDGET_MAX} 的整数（留空 = 不限）`
+    return
+  }
+  const next: AiBudgetConfig = {}
+  if (g !== undefined) next.globalTokenBudget = g
+  if (m !== undefined) next.monthlyTokenBudget = m
+  if (t !== undefined) next.taskTokenBudget = t
+  budget.value = next
+  budgetError.value = null
+  storage.set(AI_DOC_KEY, serializeAiDoc(providers.value, autoCorrect.value, budget.value))
+  if (settingsVersion) settingsVersion.value++
+}
+
+function priceText(p: AiProvider): string | null {
+  const price = providerPrice(p)
+  if (!price) return null
+  const symbol = price.currency === 'USD' ? '$' : '¥'
+  return `${symbol}${price.inputPerM} / ${symbol}${price.outputPerM} 每百万 token`
 }
 
 function openAdd(): void {
-  form.value = { id: null, kind: 'openai-compatible', baseUrl: '', model: '', key: '', supportsTools: false, historyChars: '', tokenBudget: '', usageStream: true, error: null }
+  form.value = { id: null, kind: 'openai-compatible', baseUrl: '', model: '', key: '', supportsTools: false, historyChars: '', tokenBudget: '', usageStream: true, currency: 'CNY', inputPricePerM: '', outputPricePerM: '', error: null }
   notice.value = null
 }
 
@@ -139,6 +187,9 @@ function openEdit(p: AiProvider): void {
     historyChars: p.historyChars === undefined ? '' : String(p.historyChars),
     tokenBudget: p.tokenBudget === undefined ? '' : String(p.tokenBudget),
     usageStream: p.usageStream !== false,
+    currency: p.currency === 'USD' ? 'USD' : 'CNY',
+    inputPricePerM: p.inputPricePerM === undefined ? '' : String(p.inputPricePerM),
+    outputPricePerM: p.outputPricePerM === undefined ? '' : String(p.outputPricePerM),
     error: null,
   }
   notice.value = null
@@ -155,14 +206,21 @@ async function saveForm(): Promise<void> {
   }
   const rawTokenBudget = f.tokenBudget.trim()
   const tokenBudget = rawTokenBudget ? Number(rawTokenBudget) : undefined
+  const rawInputPrice = f.inputPricePerM.trim()
+  const rawOutputPrice = f.outputPricePerM.trim()
+  const inputPricePerM = rawInputPrice ? Number(rawInputPrice) : undefined
+  const outputPricePerM = rawOutputPrice ? Number(rawOutputPrice) : undefined
   const draft: ProviderDraft = {
     kind: f.kind,
     baseUrl: f.baseUrl,
     model: f.model,
     supportsTools: f.supportsTools,
     usageStream: f.usageStream,
+    currency: f.currency,
     ...(historyChars !== undefined ? { historyChars } : {}),
     ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+    ...(inputPricePerM !== undefined ? { inputPricePerM } : {}),
+    ...(outputPricePerM !== undefined ? { outputPricePerM } : {}),
   }
   const bad = checkDraft(draft)
   if (bad) {
@@ -285,6 +343,45 @@ const keyLines = computed(() =>
       </span>
     </label>
 
+    <div class="row small" data-ai-budget>
+      <label class="field grow">
+        <span>全局 token 上限（可空）</span>
+        <input
+          v-model="budgetDraft.global"
+          type="text"
+          inputmode="numeric"
+          placeholder="不限"
+          data-ai-global-budget
+        />
+      </label>
+      <label class="field grow">
+        <span>本月 token 上限（可空）</span>
+        <input
+          v-model="budgetDraft.monthly"
+          type="text"
+          inputmode="numeric"
+          placeholder="不限"
+          data-ai-monthly-budget
+        />
+      </label>
+      <label class="field grow">
+        <span>单任务 token 上限（可空）</span>
+        <input
+          v-model="budgetDraft.task"
+          type="text"
+          inputmode="numeric"
+          placeholder="不限"
+          data-ai-task-budget
+        />
+      </label>
+      <button class="primary" data-ai-budget-save @click="saveBudget">保存预算</button>
+    </div>
+    <p v-if="budgetError" class="err" role="alert" data-ai-budget-error>{{ budgetError }}</p>
+    <p class="hint" data-ai-budget-hint>
+      全局 / 本月按历史里已落盘的 usage 累计，单任务按任务累计；都按 token 计，不换算货币。
+      范围 {{ TOKEN_BUDGET_MIN }}–{{ TOKEN_BUDGET_MAX }}，留空 = 不限。
+    </p>
+
     <ul v-if="providers.length" class="list">
       <li v-for="p in providers" :key="p.id" :data-provider="p.id">
         <div class="line">
@@ -310,6 +407,8 @@ const keyLines = computed(() =>
           <span data-ai-token-budget>token 上限：{{ p.tokenBudget ?? '不限' }}</span> ·
           <span v-if="p.usageStream === false" data-ai-usage-stream-off>usage 统计：关</span>
           <template v-if="p.usageStream === false"> ·</template>
+          <span v-if="priceText(p)" data-ai-price>单价：{{ priceText(p) }}</span>
+          <template v-if="priceText(p)"> ·</template>
           <span data-key-state>密钥：{{ keyLines[p.id] }}</span>
           <button class="link" data-ai-key-open @click="keyOpen = keyOpen === p.id ? null : p.id">
             {{ keyOpen === p.id ? '收起' : '设置密钥' }}
@@ -400,6 +499,38 @@ const keyLines = computed(() =>
           <em>当前会话累计用量达到上限后拒绝继续发送；只统计模型服务返回的 usage，不给估算。可设 {{ TOKEN_BUDGET_MIN }}–{{ TOKEN_BUDGET_MAX }}，留空 = 不限。</em>
         </label>
       </div>
+      <div class="row">
+        <label class="field">
+          <span>费用币种</span>
+          <select v-model="form.currency" data-ai-currency>
+            <option value="CNY">人民币 ¥</option>
+            <option value="USD">美元 $</option>
+          </select>
+        </label>
+        <label class="field grow">
+          <span>输入单价（每百万 token，可空）</span>
+          <input
+            v-model="form.inputPricePerM"
+            type="text"
+            inputmode="decimal"
+            placeholder="例如 0.5"
+            data-ai-input-price
+          />
+        </label>
+        <label class="field grow">
+          <span>输出单价（每百万 token，可空）</span>
+          <input
+            v-model="form.outputPricePerM"
+            type="text"
+            inputmode="decimal"
+            placeholder="例如 2"
+            data-ai-output-price
+          />
+        </label>
+      </div>
+      <p class="hint">
+        两项单价都填才显示估算费用；只按配置单价 × 服务端 usage 计算，<b>不做汇率换算</b>，实际以服务商账单为准。
+      </p>
       <p v-if="form.error" class="err" role="alert" data-ai-form-error>{{ form.error }}</p>
       <div class="row">
         <button class="primary" data-ai-save @click="saveForm">保存</button>

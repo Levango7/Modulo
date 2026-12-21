@@ -50,6 +50,7 @@ import { verifyTaskCompletion } from './taskVerify'
 import { selfCorrectPrompt, shouldSelfCorrect } from './selfCorrect'
 import { toolElapsedMs, type ToolAsk } from './toolExec'
 import { historyCharsOf } from './historyPolicy'
+import type { TokenUsage } from './tokenBudget'
 import type { TraceDecision } from './toolTrace'
 
 /** 一轮对话。比 `ChatTurn` 多的是纯内存派生量（不落盘、不进历史）。 */
@@ -110,6 +111,8 @@ export interface AgentTurnDeps {
   autoCorrect(): boolean
   /** S1：工具名 → 来源（内置 / MCP / 未知不标），给时间线徽标用 */
   toolSource(name: string): ToolSourceTag | null
+  /** F-34：每收到一条带 usage 的 done 时回调（刷新全局/月度用量统计） */
+  usageSeen?(usage: TokenUsage): void
 }
 
 export interface AgentTurnApi {
@@ -260,6 +263,14 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
         }
         turns.value[idx] = applyEvent(cur, ev)
         if (ev.t !== 'done') continue
+        // F-34：任务级累计 token + 通知宿主刷新全局/月度统计（只认服务端真报的 total）
+        if (ev.usage) {
+          const tid = turnTaskId ?? pinnedTaskId
+          if (tid && ev.usage.totalTokens !== null) {
+            deps.tasks?.recordUsage(tid, { totalTokens: ev.usage.totalTokens })
+          }
+          deps.usageSeen?.(ev.usage)
+        }
         const t = turns.value[idx]
         if (ev.reason === 'tool' && t.status !== 'error') {
           // 流结束了、活没干完：交棒给工具阶段；不结 running 行、不清 busy

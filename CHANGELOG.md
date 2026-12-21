@@ -11,6 +11,25 @@
 
 ## 未发布
 
+### F-34 全局 / 月度 / 任务级预算与费用估算（成本上限 v3，2026-12-21）
+
+- Rust `history.rs` 新增 `UsageStats` 与 `ai_usage_stats(since)`：只读聚合全部会话 assistant
+  历史消息的已确认 token（总 / 本月，按 `ts >= since`）、已知与未知条数；缺 total 时用
+  prompt+completion 精确和，不估算。
+- `tokenBudget.ts` 新增全局 / 月度预算状态与文案、未加载如实拒绝、`monthStartSec`（本机时区
+  月界）、`usageCost` 费用估算（按配置单价 × prompt/completion；不做汇率换算）。
+- AI 文档顶层新增 `globalTokenBudget / monthlyTokenBudget / taskTokenBudget`（100–10,000,000，
+  留空不限；独立 `parseAiBudget` 读侧，老文档缺键形状不变）；provider 新增 `currency`（CNY/USD、
+  缺省 CNY）与 `inputPricePerM / outputPricePerM`（成对 0–1,000,000）。AiLab 设置页可编辑预算与
+  单价，列表显示单价。
+- `agentForeground.runTurn` 与 `ChatDock.send/summarize` 发起前核验本会话 / 全局 / 本月 /
+  单任务上限（超限或全局统计未加载拒绝并写 notice）；`agentTurn` 在带 usage 的 done 上累计
+  `Task.usage.totalTokens`（`useTasks.recordUsage` 落盘）；ChatDock 控件行显示全局 / 本月用量与
+  估算费用，TaskPanel 显示任务用量。
+- 边界：统计只读已落盘历史（空回复 / 关统计轮记未知）；单任务仅在发起新请求前拦截；费用是
+  用户单价估算、非账单；错误 / 摘要 / 流式中轮不计；`ai_chat` wire 未改。
+- 单测 3301 → 3322 / 178 文件（+21，含 1 条既有 skipped）、E2E 252 → 255（+3）、Rust 275 → 276（+1）。
+
 ### F-33 用量持久化 + usage 统计兼容开关（成本上限 v2，2026-12-21）
 
 - `HistoryMsg` 增可选 `usage`（camelCase，旧档不写键）：`upsert_conversation` 只把本轮 usage

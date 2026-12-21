@@ -364,6 +364,7 @@ async function resume(t: Task): Promise<void> {
           已自动纠正 1 次{{ t.verification?.ok ? '，随后通过核验' : '' }}
         </p>
         <p v-if="lastTools(t)" class="tp-tools" :data-task-tools="t.id">{{ lastTools(t) }}</p>
+        <p v-if="t.usage" class="tp-tools" :data-task-usage="t.id">token 用量：{{ t.usage.totalTokens }}</p>
         <div v-if="t.plan?.length" class="tp-plan" :data-task-plan="t.id">
           <span class="tp-plan-head">
             计划：{{ t.plan.filter((s) => s.status === 'done').length }} / {{ t.plan.length }} 完成

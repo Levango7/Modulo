@@ -8,6 +8,7 @@ import {
   appendTaskArtifact,
   addTaskCorrection,
   artifactVersion,
+  addTaskUsage,
   appendToolTrace,
   appendToolTraceToTask,
   attachConversation,
@@ -1955,5 +1956,73 @@ describe('F-28：产物的追加式更正 / 备注（账本只增不改）', () 
     }
     expect(list[0]!.artifacts!.some((a) => a.id === 'a1')).toBe(false)
     expect(list[0]!.corrections).toBeUndefined()
+  })
+})
+
+describe('F-34：任务级 token 用量累计（addTaskUsage / 读档清洗）', () => {
+  const taskWithUsage = (usage?: { totalTokens: number }): Task => ({
+    id: 't1',
+    goal: '统计用量',
+    createdAt: 100,
+    updatedAt: 100,
+    status: 'running',
+    conversationId: 'c1',
+    runs: [{ conversationId: 'c1', startedAt: 100, endedAt: null, status: 'running' }],
+    ...(usage ? { usage } : {}),
+  })
+
+  it('累加并更新 updatedAt；不改原数组；新任务第一笔即写入', () => {
+    const first = taskWithUsage()
+    const one = addTaskUsage([first], 't1', { totalTokens: 120 }, 200)
+    expect(one[0]).toEqual({ ...first, usage: { totalTokens: 120 }, updatedAt: 200 })
+    expect(first).not.toHaveProperty('usage')
+    const two = addTaskUsage(one, 't1', { totalTokens: 80 }, 300)
+    expect(two).not.toBe(one)
+    expect(two[0]!.usage).toEqual({ totalTokens: 200 })
+    expect(two[0]!.updatedAt).toBe(300)
+    expect(one[0]!.usage).toEqual({ totalTokens: 120 })
+    // 多条任务时只有目标那条被替换，其余原样保留
+    const other: Task = { ...taskWithUsage(), id: 't2', goal: '另一条' }
+    const withOther = addTaskUsage([other, ...one], 't1', { totalTokens: 10 }, 400)
+    expect(withOther[0]).toBe(other)
+    expect(withOther[1]!.usage).toEqual({ totalTokens: 130 })
+  })
+
+  it('找不到任务 / 空 id / 坏用量 / 合计溢出安全整数 ⇒ 原样返回（不写盘）', () => {
+    const base = [taskWithUsage({ totalTokens: 5 })]
+    expect(addTaskUsage(base, 'nope', { totalTokens: 1 }, 200)).toBe(base)
+    expect(addTaskUsage(base, '', { totalTokens: 1 }, 200)).toBe(base)
+    for (const bad of [
+      { totalTokens: -1 },
+      { totalTokens: 1.5 },
+      { totalTokens: Number.NaN },
+      { totalTokens: '5' },
+      null,
+      undefined,
+    ]) {
+      expect(addTaskUsage(base, 't1', bad as { totalTokens: number }, 200), String(bad)).toBe(base)
+    }
+    const huge = [taskWithUsage({ totalTokens: Number.MAX_SAFE_INTEGER })]
+    expect(addTaskUsage(huge, 't1', { totalTokens: 1 }, 200)).toBe(huge)
+  })
+
+  it('读档/序列化：合法 usage 往返；坏值整个丢弃（旧档形状不变）', () => {
+    const t = taskWithUsage({ totalTokens: 321 })
+    const back = parseTasksDoc(serializeTasks([t]))[0]!
+    expect(back.usage).toEqual({ totalTokens: 321 })
+    for (const bad of [
+      { totalTokens: -1 },
+      { totalTokens: 2.5 },
+      { totalTokens: '9' },
+      { totalTokens: null },
+      {},
+      'x',
+      [],
+    ]) {
+      const doc = JSON.parse(serializeTasks([taskWithUsage()]))
+      doc.tasks[0].usage = bad
+      const parsed = parseTasksDoc(JSON.stringify(doc))[0]!
+      expect(parsed.usage, JSON.stringify(bad)).toBeUndefined()
+    }
   })
 })

@@ -486,6 +486,30 @@
       case 'ai_history_clear':
         aiHistSave([])
         return Promise.resolve(undefined)
+      // —— F-34：历史 usage 聚合（形状照 Rust `UsageStats`，serde camelCase）。
+      //    只统计 assistant 消息；totalTokens 缺/坏记 unknownMessages；since 为 Unix 秒。
+      case 'ai_usage_stats': {
+        const since = Number(args?.since ?? 0)
+        let totalTokens = 0
+        let sinceTokens = 0
+        let knownMessages = 0
+        let unknownMessages = 0
+        for (const c of aiHist()) {
+          for (const m of Array.isArray(c?.messages) ? c.messages : []) {
+            if (!m || m.role !== 'assistant') continue
+            const u = m.usage
+            const t = u && typeof u.totalTokens === 'number' ? u.totalTokens : null
+            if (t === null || !Number.isSafeInteger(t) || t < 0) {
+              unknownMessages += 1
+              continue
+            }
+            knownMessages += 1
+            totalTokens += t
+            if (Number(m.ts ?? 0) >= since) sinceTokens += t
+          }
+        }
+        return Promise.resolve({ totalTokens, sinceTokens, knownMessages, unknownMessages })
+      }
       // —— MCP 三条命令（J1 执行半）。形状照 Rust `ai::mcp::client` 的 serde camelCase
       //    逐字段一致（`ToolOut` / `ToolsOut` / `CallOut`），**报错文案照 Rust 的两句**
       //    （`列工具失败：…` / `调用「x」失败：…`）—— 测试据此断言的才是用户真会看到的那句话。
