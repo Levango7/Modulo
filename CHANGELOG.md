@@ -11,6 +11,13 @@
 
 ## 未发布
 
+### 审计 P2-5（一）：核心 loop 覆盖率地板按实测抬高（2026-12-21）
+
+- `vitest.config.ts`：`agentTurn.ts` branches 60 → 90（实测 91.07%）、
+  `agentForeground.ts` 77 → 79（实测 79.68%）、`agentLane.ts` 81 → 83（实测 83.83%）；
+  注释同步「只升不降」。全量 `vitest run --coverage` exit 0。
+- 仍缺：无组件测试；E2E 3.7k 行单文件未拆；其它低地板未动。
+
 ### 审计 P2-2：对话历史上限 + 坏档留档 + 逐条抢救（2026-12-21）
 
 - `ai/history.rs` 加上限：`MAX_CONVERSATIONS = 200`、`MAX_MESSAGES_PER_CONV = 500`、

@@ -694,3 +694,5 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-21**：审计 P2-2 —— 历史账本上限（200 对话 / 每对话 500 条 / 32 MiB 文件）+
   `trim_doc` 读 & 写前各夹一次；`parse_history` 坏一条只丢那一条；坏档改名
   `history.corrupt-<ts>.json` 留档后按空历史继续。history 新单测需 CI cargo 跑。
+- **2026-12-21**：审计 P2-5（一）—— 覆盖率地板按实测抬高：`agentTurn` 60→90、
+  `agentForeground` 77→79、`agentLane` 81→83；组件测试 / E2E 拆分仍缺。

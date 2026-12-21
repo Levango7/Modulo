@@ -332,14 +332,15 @@ export default defineConfig({
         // C11.2 传输层：默认/注入两条依赖、token 有效/作废、tools 带/不带、旧帧拆批全有用例，
         // 单独跑实测分支 100，锁满。
         'src/vue/agentStream.ts': { branches: 100 },
-        // C11.3 运行循环：首版单测覆盖主路径（实测分支 60.43%），地板按实测取 60；
-        // 审批 / 轮次用尽 / 停止等边角仍由 chat-dock E2E 兜底，后续补测再抬地板。
-        'src/vue/agentTurn.ts': { branches: 60 },
+        // C11.3 运行循环：Loop v2 多刀补测后，2026-12-21 全量实测分支 91.07%；
+        // 地板从 60 抬到 90（比实测低 1 点，留 V8 / 平台分支计数方差）。只升不降。
+        'src/vue/agentTurn.ts': { branches: 90 },
         // F-20 纯层：两类核验码 / 默认关 / 盖章 / 非 running / 工具全失败 / 写证据边界
         // 全表驱动，锁 100（加一条没测到的触发条件，当场红）。
         'src/vue/selfCorrect.ts': { branches: 100 },
-        // C11.4a 只读旁路：启动/终态/工具越界/停止取消与宿主校验均有用例，按实测定地板。
-        'src/vue/agentLane.ts': { branches: 81 },
+        // C11.4a 只读旁路：启动/终态/工具越界/停止取消与宿主校验均有用例，按实测定地板
+        // （2026-12-21 全量实测分支 83.83%，地板 81 → 83）。只升不降。
+        'src/vue/agentLane.ts': { branches: 83 },
         'src/vue/agentRuntime.ts': { branches: 94 },
         // C11.4b 上下文读取器：9 条用例实测 82.05%，按实测定地板（只升不降）。
         'src/vue/contextRead.ts': { branches: 82 },
@@ -349,9 +350,9 @@ export default defineConfig({
         // 地板取 85 —— 比实测低 1 点，留 V8 / 平台分支计数方差；只升不降。
         'src/vue/actionExec.ts': { branches: 85 },
         // B2b 前台宿主：37 条用例覆盖发送/排队/停止/切页存活/审批跨页/隐藏队列/切会话
-        // 仍取消/同会话「查看会话」不覆盖 live 轮/工具委托/审批挂起（实测分支 77.38%），
-        // 地板按实测下取整 77；工具清单合并与 MCP 拉取边角仍由 E2E 兜底。
-        'src/vue/agentForeground.ts': { branches: 77 },
+        // 仍取消/同会话「查看会话」不覆盖 live 轮/工具委托/审批挂起（2026-12-21 全量实测
+        // 79.68%），地板 77 → 79；工具清单合并与 MCP 拉取边角仍由 E2E 兜底。
+        'src/vue/agentForeground.ts': { branches: 79 },
         'src/vue/outsideClick.ts': { branches: 100 },
         // 模块库搜索（F-09，2026-10-26）：6/6 分支全满 —— 两个 `??`（缺 blurb / 缺 group 的模块，
         // 用例里刻意留了一个两样都没有的「便签」）+ 空查询早退的两侧。锁 100 的语义同 openUI：

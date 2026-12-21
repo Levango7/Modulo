@@ -737,3 +737,22 @@
   上限约束）。
 - `history.rs` 依赖 tauri `AppHandle`，本机不能编译：只过 rustfmt 语法检查；新单测未在本机跑过
   （需 CI cargo）。既有 history 单测同样未在本机跑。
+
+---
+
+## 审计 P2-5：把核心 loop 的覆盖率地板抬到实测水平（2026-12-21）
+
+> 体检：核心 loop 的覆盖率地板还是首版数字（`agentTurn` 分支 60、`agentForeground` 77、
+> `agentLane` 81）—— 远低于当前实测，等于没有防线。这一刀只抬地板（不改测试），按 2026-12-21
+> 全量 coverage 实测回填，留约 1 点 V8 / 平台方差：
+
+- `src/vue/agentTurn.ts`：`branches: 60` → **90**（实测 91.07%）
+- `src/vue/agentForeground.ts`：`branches: 77` → **79**（实测 79.68%）
+- `src/vue/agentLane.ts`：`branches: 81` → **83**（实测 83.83%）
+- 三处注释同步（写实测值 + 「只升不降」）。
+
+### 仍缺
+
+- 无组件测试；E2E 仍是单文件 3.7k 行（未拆）。
+- 其它地板（如 `actionExec` 85 / 实测 86.17、`contextRead` 82 / 实测 82.05）未动。
+- `vitest run --coverage` 全量 **exit 0**（3368 通过 / 2 跳过）。
