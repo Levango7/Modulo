@@ -705,3 +705,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-21**：审计 P2-6（二）—— `npm audit fix` 清掉 dev 依赖 5 条（vite→8.4.5、
   puppeteer-core→25.19、chromium-bidi、ws、zod），`npm audit` 归零；CI 门禁扩到全量
   `npm audit --audit-level=high`。E2E 本机未跑（CI 跑）；cargo audit / SBOM 仍缺。
+- **2026-12-22**：审计 P2-6（三）—— 新增 SBOM 生成（`scripts/sbom.mjs` → CycloneDX 1.5，812 组件，
+  CI artifact）；OSV 扫 Cargo.lock 发现 **21 个 Rust 包有公告**、`cargo update` 无解 →
+  **cargo audit 门禁暂未接**，需单独升 Tauri/gtk/rustls/zip 依赖链。

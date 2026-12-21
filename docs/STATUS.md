@@ -80,6 +80,12 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   在 mini-crate 里跑过单测（37 passed，2 个 URL 用例因 net 是桩失败）；history.rs / net_policy.rs /
   openai_compat.rs 只过了 rustfmt。CI 的 Windows desktop job 才跑 cargo fmt / clippy / test。
 - 未跑 E2E（本机无 Chrome/Tauri 运行环境）；CI 有。
+- **Rust 依赖安全**：2026-12-22 OSV 扫 `src-tauri/Cargo.lock`（664 crates）：**21 个包命中公告**
+  （chrono / cookie / ctutils / glib / proc-macro-error / rustix / rustls / rustls-webpki /
+  serde_json / tokio / url / webpki-root-certs / webpki-roots / zbus_names / zip ×2 / zstd /
+  zstd-safe / zstd-sys / zvariant / zvariant_derive）；`cargo update` 无变化 →
+  需单独升 Tauri / gtk / rustls / zip 链。**cargo audit 门禁未接**（接了会红）。
+  SBOM：`npm run sbom` → `sbom/modulo.cdx.json`（CycloneDX 1.5，812 组件）。
 
 ## 读哪几篇
 

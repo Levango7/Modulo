@@ -834,3 +834,21 @@
 - **E2E 未在本机跑**（puppeteer-core / chromium-bidi 换了版本，CI 的 verify job 会跑 E2E；
   本机没有 Chrome 运行环境）。
 - `cargo audit` / SBOM 仍未做；desktop job 路径过滤未做。
+
+---
+
+## 审计 P2-6（三）：SBOM + cargo audit 现状（发现 21 个 Rust 依赖包有公告，未修）（2026-12-22）
+
+- **SBOM**：新增 `scripts/sbom.mjs`（`npm run sbom`）→ 读 `package-lock.json` + `src-tauri/Cargo.lock`
+  生成 CycloneDX 1.5 `sbom/modulo.cdx.json`（**812 个组件**：npm 148 / cargo 664，按 purl 排序，
+  serial 由内容哈希得出；不联网、不改锁文件）。已入库（112K）；ci.yml verify job 在 docs:check 后
+  `npm run sbom` 并 `upload-artifact` 为 `modulo-sbom`。
+- **cargo audit 现状**：本机 `cargo install cargo-audit` 失败（crates 镜像 504 / 默认 rustc 1.75 太旧）。
+  改用 OSV `querybatch` 扫 `src-tauri/Cargo.lock` 的 664 个 registry crate → **21 个包命中公告**：
+  chrono、cookie、ctutils、glib、proc-macro-error、rustix、rustls、rustls-webpki、serde_json、tokio、
+  url、webpki-root-certs、webpki-roots、zbus_names、zip（2.4.2 与 4.6.1 两条）、zstd、zstd-safe、
+  zstd-sys、zvariant、zvariant_derive。
+  - 用 rustup 的 cargo 1.98 跑 `cargo update`（新索引，exit 0）→ **Cargo.lock 无变化**：当前锁已在
+    semver 兼容范围内最新；要修得跨 major 升 Tauri / gtk / rustls / zip 链，是单独一刀。
+  - 因此 **cargo audit 门禁暂未接**（接了 CI 会红）；P2-6 的 cargo audit 一项仍未闭环。
+- 验证：`npm run sbom` 本地跑通（812 组件）；`sbom/modulo.cdx.json` JSON 可解析。

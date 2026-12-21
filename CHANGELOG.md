@@ -11,6 +11,15 @@
 
 ## 未发布
 
+### 审计 P2-6（三）：SBOM 生成 + cargo audit 现状（21 个 Rust 依赖包有公告，未修）（2026-12-22）
+
+- 新增 `scripts/sbom.mjs` + `npm run sbom`：从 npm lock + Cargo.lock 生成 CycloneDX 1.5
+  `sbom/modulo.cdx.json`（812 组件：npm 148 / cargo 664，purl 排序，serial 由内容哈希定）；ci.yml
+  verify job 生成并上传 `modulo-sbom` artifact。
+- cargo audit：本机装不上 cargo-audit（镜像 504 / rustc 旧）；改 OSV 扫 Cargo.lock → **21 个包命中
+  公告**（rustls / tokio / serde_json / zip / glib …）；`cargo update`（cargo 1.98）无变化 → 需跨
+  major 升 Tauri/gtk 链，另开一刀。**cargo audit 门禁暂未接**（会红）。
+
 ### 审计 P2-6（二）：全量 npm audit 归零 + 门禁扩到全量（2026-12-21）
 
 - `npm audit fix`（只改 `package-lock.json`）：vite 8.3.1→8.4.5、puppeteer-core 25.12→25.19、

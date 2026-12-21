@@ -162,6 +162,15 @@ jobs:
       - name: 文档数字核对（认领了规模数字的行必须与实跑一致）
         run: npm run docs:check
 
+      # P2-6（2026-12-22）：SBOM（CycloneDX 1.5）—— 从 npm / cargo 锁文件生成，随 run 上传 artifact。
+      - name: 生成 SBOM（CycloneDX 1.5；npm + cargo 锁文件）
+        run: npm run sbom
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modulo-sbom
+          path: sbom/modulo.cdx.json
+          if-no-files-found: error
+
       # 发布点门禁：验 `v*` tag 的 ruleset 还在、资产字节没变、tag 没被改指。
       # 放在 verify 这个 job 里而不是新开一个 —— master 的 required checks 认的是
       # `verify` 与 `桌面壳` 这两个 context，加 job 就得同步改 ruleset，多一处能忘的地方。
