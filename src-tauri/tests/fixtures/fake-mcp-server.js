@@ -22,6 +22,10 @@
 // F-30 追加（可选参数，可与任意模式组合）：
 //   --env-echo           tools/call 的文本结果改成环境快照 JSON（证明密钥不继承、PATH 还在）。
 //
+// F-35 追加（可选参数，可与任意模式组合）：
+//   --grandchild=<file>  启动一个孙进程，每 40ms 往 <file> append 一行 `beat`；
+//                        用来验证会话结束 / 超时后 Windows Job Object 把整棵进程树收掉。
+//
 // 协议取 `state.rs` 的固定 id：initialize 的 id 是数字 1，回包必须带同一个 id 与 jsonrpc 2.0。
 
 // 注意：仓根 `package.json` 是 `"type": "module"`，这里必须用 ESM import —— 写 `require`
