@@ -37,7 +37,7 @@ rustls = { version = "0.23.45", features = ["ring", "tls12"] }
 # ASR 引擎。**别删 default-features = false + features = ["shared"]**：
 # 默认档是 static（13 个 MSVC .lib / 123MB），本机只有 GNU 工具链（MSVC 不可用）
 # 必然链接失败；shared 档（8MB）已实测 GNU ld 能链接并运行（见 meeting/asr.rs 文件头）。
-sherpa-onnx = { version = "=1.13.8", default-features = false, features = ["shared"] }
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }
 # 模型下载后的 sha256 校验（R-01）与 .tar.bz2 解压
 sha2 = "0.11.1"
 tar = "0.4.46"

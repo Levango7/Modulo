@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:cba10d59-8982-a882-e322-85926787628e",
+  "serialNumber": "urn:uuid:578690d0-a836-24fd-10ad-4a2ce97d09df",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-21T19:01:20.172Z",
+    "timestamp": "2026-12-21T19:41:24.881Z",
     "tools": [
       {
         "vendor": "Modulo",
@@ -24,12 +24,6 @@
       "name": "adler2",
       "version": "2.0.1",
       "purl": "pkg:cargo/adler2@2.0.1"
-    },
-    {
-      "type": "library",
-      "name": "aes",
-      "version": "0.8.4",
-      "purl": "pkg:cargo/aes@0.8.4"
     },
     {
       "type": "library",
@@ -96,12 +90,6 @@
       "name": "apple-native-keyring-store",
       "version": "1.0.3",
       "purl": "pkg:cargo/apple-native-keyring-store@1.0.3"
-    },
-    {
-      "type": "library",
-      "name": "arbitrary",
-      "version": "1.5.0",
-      "purl": "pkg:cargo/arbitrary@1.5.0"
     },
     {
       "type": "library",
@@ -250,12 +238,6 @@
     {
       "type": "library",
       "name": "block-buffer",
-      "version": "0.10.4",
-      "purl": "pkg:cargo/block-buffer@0.10.4"
-    },
-    {
-      "type": "library",
-      "name": "block-buffer",
       "version": "0.12.3",
       "purl": "pkg:cargo/block-buffer@0.12.3"
     },
@@ -336,12 +318,6 @@
       "name": "bzip2",
       "version": "0.4.4",
       "purl": "pkg:cargo/bzip2@0.4.4"
-    },
-    {
-      "type": "library",
-      "name": "bzip2",
-      "version": "0.5.2",
-      "purl": "pkg:cargo/bzip2@0.5.2"
     },
     {
       "type": "library",
@@ -442,12 +418,6 @@
     {
       "type": "library",
       "name": "cipher",
-      "version": "0.4.4",
-      "purl": "pkg:cargo/cipher@0.4.4"
-    },
-    {
-      "type": "library",
-      "name": "cipher",
       "version": "0.5.3",
       "purl": "pkg:cargo/cipher@0.5.3"
     },
@@ -486,12 +456,6 @@
       "name": "const-oid",
       "version": "0.10.3",
       "purl": "pkg:cargo/const-oid@0.10.3"
-    },
-    {
-      "type": "library",
-      "name": "constant_time_eq",
-      "version": "0.3.1",
-      "purl": "pkg:cargo/constant_time_eq@0.3.1"
     },
     {
       "type": "library",
@@ -562,26 +526,8 @@
     {
       "type": "library",
       "name": "cpufeatures",
-      "version": "0.2.17",
-      "purl": "pkg:cargo/cpufeatures@0.2.17"
-    },
-    {
-      "type": "library",
-      "name": "cpufeatures",
       "version": "0.3.2",
       "purl": "pkg:cargo/cpufeatures@0.3.2"
-    },
-    {
-      "type": "library",
-      "name": "crc-catalog",
-      "version": "2.5.0",
-      "purl": "pkg:cargo/crc-catalog@2.5.0"
-    },
-    {
-      "type": "library",
-      "name": "crc",
-      "version": "3.4.0",
-      "purl": "pkg:cargo/crc@3.4.0"
     },
     {
       "type": "library",
@@ -612,12 +558,6 @@
       "name": "crossbeam-utils",
       "version": "0.8.23",
       "purl": "pkg:cargo/crossbeam-utils@0.8.23"
-    },
-    {
-      "type": "library",
-      "name": "crypto-common",
-      "version": "0.1.7",
-      "purl": "pkg:cargo/crypto-common@0.1.7"
     },
     {
       "type": "library",
@@ -693,12 +633,6 @@
     },
     {
       "type": "library",
-      "name": "derive_arbitrary",
-      "version": "1.5.0",
-      "purl": "pkg:cargo/derive_arbitrary@1.5.0"
-    },
-    {
-      "type": "library",
       "name": "derive_more-impl",
       "version": "2.1.1",
       "purl": "pkg:cargo/derive_more-impl@2.1.1"
@@ -708,12 +642,6 @@
       "name": "derive_more",
       "version": "2.1.1",
       "purl": "pkg:cargo/derive_more@2.1.1"
-    },
-    {
-      "type": "library",
-      "name": "digest",
-      "version": "0.10.7",
-      "purl": "pkg:cargo/digest@0.10.7"
     },
     {
       "type": "library",
@@ -1089,12 +1017,6 @@
     },
     {
       "type": "library",
-      "name": "generic-array",
-      "version": "0.14.7",
-      "purl": "pkg:cargo/generic-array@0.14.7"
-    },
-    {
-      "type": "library",
       "name": "gethostname",
       "version": "1.1.0",
       "purl": "pkg:cargo/gethostname@1.1.0"
@@ -1230,12 +1152,6 @@
       "name": "hkdf",
       "version": "0.13.0",
       "purl": "pkg:cargo/hkdf@0.13.0"
-    },
-    {
-      "type": "library",
-      "name": "hmac",
-      "version": "0.12.1",
-      "purl": "pkg:cargo/hmac@0.12.1"
     },
     {
       "type": "library",
@@ -1392,12 +1308,6 @@
       "name": "infer",
       "version": "0.22.0",
       "purl": "pkg:cargo/infer@0.22.0"
-    },
-    {
-      "type": "library",
-      "name": "inout",
-      "version": "0.1.4",
-      "purl": "pkg:cargo/inout@0.1.4"
     },
     {
       "type": "library",
@@ -1641,15 +1551,9 @@
     },
     {
       "type": "library",
-      "name": "lzma-rs",
-      "version": "0.3.0",
-      "purl": "pkg:cargo/lzma-rs@0.3.0"
-    },
-    {
-      "type": "library",
-      "name": "lzma-sys",
-      "version": "0.1.20",
-      "purl": "pkg:cargo/lzma-sys@0.1.20"
+      "name": "lzma-rust2",
+      "version": "0.26.1",
+      "purl": "pkg:cargo/lzma-rust2@0.26.1"
     },
     {
       "type": "library",
@@ -2086,8 +1990,8 @@
     {
       "type": "library",
       "name": "pbkdf2",
-      "version": "0.12.2",
-      "purl": "pkg:cargo/pbkdf2@0.12.2"
+      "version": "0.13.0",
+      "purl": "pkg:cargo/pbkdf2@0.13.0"
     },
     {
       "type": "library",
@@ -2190,6 +2094,12 @@
       "name": "powerfmt",
       "version": "0.2.1",
       "purl": "pkg:cargo/powerfmt@0.2.1"
+    },
+    {
+      "type": "library",
+      "name": "ppmd-rust",
+      "version": "1.6.0",
+      "purl": "pkg:cargo/ppmd-rust@1.6.0"
     },
     {
       "type": "library",
@@ -2530,8 +2440,8 @@
     {
       "type": "library",
       "name": "sha1",
-      "version": "0.10.7",
-      "purl": "pkg:cargo/sha1@0.10.7"
+      "version": "0.11.0",
+      "purl": "pkg:cargo/sha1@0.11.0"
     },
     {
       "type": "library",
@@ -2542,14 +2452,14 @@
     {
       "type": "library",
       "name": "sherpa-onnx-sys",
-      "version": "1.13.8",
-      "purl": "pkg:cargo/sherpa-onnx-sys@1.13.8"
+      "version": "2.0.4",
+      "purl": "pkg:cargo/sherpa-onnx-sys@2.0.4"
     },
     {
       "type": "library",
       "name": "sherpa-onnx",
-      "version": "1.13.8",
-      "purl": "pkg:cargo/sherpa-onnx@1.13.8"
+      "version": "2.0.4",
+      "purl": "pkg:cargo/sherpa-onnx@2.0.4"
     },
     {
       "type": "library",
@@ -3639,12 +3549,6 @@
     },
     {
       "type": "library",
-      "name": "xz2",
-      "version": "0.1.7",
-      "purl": "pkg:cargo/xz2@0.1.7"
-    },
-    {
-      "type": "library",
       "name": "yoke-derive",
       "version": "0.8.4",
       "purl": "pkg:cargo/yoke-derive@0.8.4"
@@ -3748,12 +3652,6 @@
     {
       "type": "library",
       "name": "zip",
-      "version": "2.6.1",
-      "purl": "pkg:cargo/zip@2.6.1"
-    },
-    {
-      "type": "library",
-      "name": "zip",
       "version": "9.10.0",
       "purl": "pkg:cargo/zip@9.10.0"
     },
@@ -3790,8 +3688,8 @@
     {
       "type": "library",
       "name": "zstd-safe",
-      "version": "7.4.2",
-      "purl": "pkg:cargo/zstd-safe@7.4.2"
+      "version": "8.4.0",
+      "purl": "pkg:cargo/zstd-safe@8.4.0"
     },
     {
       "type": "library",
@@ -3802,8 +3700,8 @@
     {
       "type": "library",
       "name": "zstd",
-      "version": "0.13.6",
-      "purl": "pkg:cargo/zstd@0.13.6"
+      "version": "0.14.5",
+      "purl": "pkg:cargo/zstd@0.14.5"
     },
     {
       "type": "library",

@@ -881,3 +881,27 @@
 - 本机无 Windows/cargo 全量构建：Cargo.lock 升级只过了 `cargo tree` / `cargo audit`，没有
   `cargo test` / `cargo build` 验证 —— 需 CI desktop job 真跑。
 - E2E 未在本机跑（CI 有）。
+
+---
+
+## 审计 P2-6（五）：sherpa-onnx 1.13.8 → 2.0.4（zip 2.6.1 → 9.10.0），真实漏洞归零（2026-12-22）
+
+- 在 `/tmp` 副本里把 `sherpa-onnx = "=2.0.4"`（保留 `default-features = false, features = ["shared"]`），
+  cargo 1.98 `cargo update`：sherpa-onnx / sherpa-onnx-sys 2.0.4，**zip 2.6.1 → 9.10.0**，
+  zstd 0.13→0.14，移除 xz2；`Cargo.lock` crates 637 → 620。
+  crates.io dependencies API 确认：`sherpa-onnx-sys 2.0.4` 的 `[build-dependencies]` 改成了 `zip ^9`。
+- OSV 复扫：只剩 `zbus_names` / `zvariant` / `zvariant_derive` 3 条 **unmaintained 警告**（无真实漏洞）。
+  `.cargo/audit.toml` 删掉 zip 的 6 条 ignore，只留这 3 条。
+- 本机 `cargo audit`（cargo-audit 0.23 + 缓存 advisory-db + `--no-fetch`）：exit 0，无 vulnerabilities。
+- CI：`SHERPA_ONNX_VERSION` 1.13.8 → **2.0.4**；archive 名 + sha256 →
+  `895a0160132486804490370626028fc97eac9c2fa3fcf6284b838ebbe4d15050`（取自 GitHub release API 的
+  asset digest；asset 8,720,908 字节，HTTP 200 已探）。SBOM 重生成：**767 组件**（npm 148 / cargo 619）。
+
+### 仍缺（风险）
+
+- **本机无法编译验证**：2.0.4 只做了符号存在检查（VoiceActivityDetector / OfflineRecognizer /
+  OfflinePunctuation / OfflineSpeakerDiarization 仍在）；API 签名 / 预编译归档里 7 个文件是否
+  仍在（CI 的 DLL 门禁硬编码 3 个 .lib + 4 个 .dll）—— 要 CI 的 Windows desktop job 真跑
+  `cargo test` / `tauri build` / 安装包检查才知道。若 2.0.4 破坏兼容，回退此提交的 3 处
+  （Cargo.toml / Cargo.lock / ci.yml 的 version+sha）。
+- zbus 系 3 条 unmaintained 仍只能等上游；E2E 本机未跑（CI 有）。

@@ -20,9 +20,11 @@ name: CI
 # 布局是本地实测的（用 runner 同族的 `C:\Windows\System32\tar.exe -xjf`）：
 # 解压出来是 `<stem>/lib/`，里面正好 3 个导入库 + 4 个运行时 DLL。
 env:
-  SHERPA_ONNX_VERSION: '1.13.8'
-  SHERPA_ONNX_ARCHIVE: sherpa-onnx-v1.13.8-win-x64-shared-MT-Release-lib.tar.bz2
-  SHERPA_ONNX_ARCHIVE_SHA256: b8eedf41bd6d3779218887b48367bb7a3ece5aaa7667f01f69ee823a12b0a9e7
+  # 2026-12-22：升级到 2.0.4（sherpa-onnx-sys 2.0.4 用 zip ^9 → 去掉 zip 2.6.1 的 6 条 RUSTSEC）。
+  # sha256 取自 GitHub Release API 的 asset digest（v2.0.4 的 MT-Release-lib，8,720,908 字节）。
+  SHERPA_ONNX_VERSION: '2.0.4'
+  SHERPA_ONNX_ARCHIVE: sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib.tar.bz2
+  SHERPA_ONNX_ARCHIVE_SHA256: 895a0160132486804490370626028fc97eac9c2fa3fcf6284b838ebbe4d15050
 
 on:
   push:

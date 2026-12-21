@@ -11,6 +11,17 @@
 
 ## 未发布
 
+### 审计 P2-6（五）：sherpa-onnx → 2.0.4（zip 2.6.1 → 9.10.0），真实漏洞归零（2026-12-22）
+
+- `Cargo.toml`：`sherpa-onnx = "=2.0.4"`（仍 `default-features=false, features=["shared"]`）；lock 升到
+  sherpa-onnx/sys 2.0.4、zip 9.10.0、zstd 0.14；Cargo.lock crates 637→620（移除 xz2）。
+- `.cargo/audit.toml` 删掉 zip 的 6 条 ignore；只剩 zbus_names / zvariant / zvariant_derive 3 条
+  unmaintained 警告。本机 cargo audit（0.23，--no-fetch）exit 0，无 vulnerabilities。
+- ci.yml：SHERPA_ONNX_VERSION 1.13.8→2.0.4，archive 换成 v2.0.4，sha256 → 895a0160…d15050
+  （GitHub release asset digest）。SBOM 重生成 767 组件（npm 148 / cargo 619）。
+- **未在本机编译**（只检查了 2.0.4 的符号还在）；API / 归档 7 文件是否兼容要等 CI Windows
+  desktop job；不兼容则回退本提交的 Cargo.toml / Cargo.lock / ci.yml 三处。E2E 本机未跑。
+
 ### 审计 P2-6（四）：Rust 依赖升级（21→4 个包有公告）+ cargo audit 门禁接入（2026-12-22）
 
 - `cargo update`（cargo 1.98，255 个包，Cargo.lock 665→636 crates）：OSV 复扫 21 → **4 个包 / 9 条公告**。
