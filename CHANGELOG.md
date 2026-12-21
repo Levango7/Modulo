@@ -21,6 +21,8 @@
   （GitHub release asset digest）。SBOM 重生成 767 组件（npm 148 / cargo 619）。
 - **未在本机编译**（只检查了 2.0.4 的符号还在）；API / 归档 7 文件是否兼容要等 CI Windows
   desktop job；不兼容则回退本提交的 Cargo.toml / Cargo.lock / ci.yml 三处。E2E 本机未跑。
+- 推送前补验：重下 v2.0.4 归档 → sha256 一致、7 个文件与 CI 清单对上；源码对比确认所用
+  get_result() / add_punctuation() / 各 config 字段仍在（仍未编译）。
 
 ### 审计 P2-6（四）：Rust 依赖升级（21→4 个包有公告）+ cargo audit 门禁接入（2026-12-22）
 

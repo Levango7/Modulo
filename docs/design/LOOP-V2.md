@@ -899,6 +899,10 @@
 
 ### 仍缺（风险）
 
+- 推送前补强（2026-12-22）：重下 v2.0.4 预编译归档 → sha256 与 ci.yml 的 digest 一致
+  （895a0160…），归档 9 项 = 2 个目录 + lib 下正好 7 个文件（3 .lib + 4 .dll，文件名与 CI 清单
+  逐个对上）；读源码对比 1.13.8 vs 2.0.4：`get_result()` / `add_punctuation()` / VadModelConfig /
+  OfflineRecognizerConfig / diarization config 的字段均在。**仍未编译。**
 - **本机无法编译验证**：2.0.4 只做了符号存在检查（VoiceActivityDetector / OfflineRecognizer /
   OfflinePunctuation / OfflineSpeakerDiarization 仍在）；API 签名 / 预编译归档里 7 个文件是否
   仍在（CI 的 DLL 门禁硬编码 3 个 .lib + 4 个 .dll）—— 要 CI 的 Windows desktop job 真跑
