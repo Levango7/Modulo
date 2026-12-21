@@ -707,3 +707,33 @@
 - 不截断 JSON、不把半截参数当合法；正常小参数（既有用例）不受影响。
 - 测试：`tools.rs` +1（合法巨大 JSON 分两片：第一片未超、第二片累计超 → 整批拒收；超限后再来片
   不再长大）。mini-crate 37 passed（2 个 URL net 桩失败照旧）。
+
+---
+
+## 审计 P2-2：对话历史上限 + 坏档留档 + 逐条抢救（2026-12-21）
+
+> 体检：`ai/history.json` 无条数 / 体积上限、读整份、**坏档即全坏** —— 文件一坏，列表 / 详情 /
+> 删除 / 清空全部报错，`ai_chat` 每次 `let _ = upsert_conversation(...)` 也永远失败，历史不再更新。
+
+- 上限：`MAX_CONVERSATIONS = 200`、`MAX_MESSAGES_PER_CONV = 500`、
+  `MAX_HISTORY_FILE_BYTES = 32 * 1024 * 1024`。
+  - `trim_doc`：每条对话只留最近 500 条（`drain(0..drop)`）；对话按 `updated_at` 降序只留 200 条。
+  - 读档后 trim；`write_history` 写前再对 clone 夹一次（upsert 刚合并的也可能超）。
+- `read_history` 重写：
+  - `fs::metadata` 先看大小：>32 MiB → `quarantine_history` → 改名 `history.corrupt-<unix秒>.json`
+    → 返回空 doc（文件保留，不静默删）。
+  - `parse_history(text)`：严格 `HistoryDoc` 解析优先（成功也 trim）；失败则 `serde_json::Value`
+    取顶层 `conversations` 数组，**逐条** `from_value::<Conversation>` 抢救能解析的；顶层不是
+    带该数组的 JSON → `None` → 改名留档 + 空 doc。
+  - 文件不存在照旧默认；其它 IO 错误照旧 Err。
+- 新增 history 单测：`trim_限制消息数与对话数_保留最近`（201 条对话 × 503 条消息 → 200 × 500、
+  保留最新的、首条 content 从 m3 起）与 `parse_坏一条不影响其余_坏档不整体失败`（好+坏混排只
+  留好的、非 JSON / 无 conversations → None、全坏条目 → 空 Some、旧档无 messages 可读）。
+
+### 边界 / 验证
+
+- 坏档被改名留档后没有 UI 提示 / 恢复入口（用户会看到历史变空）；trim 丢掉的最旧消息没有摘要。
+- 32 MiB 上限是读前 `metadata` 判断（非原子读）；写后是否超 32 MiB 没硬拦（靠 200 × 500 的条数
+  上限约束）。
+- `history.rs` 依赖 tauri `AppHandle`，本机不能编译：只过 rustfmt 语法检查；新单测未在本机跑过
+  （需 CI cargo）。既有 history 单测同样未在本机跑。

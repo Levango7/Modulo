@@ -691,3 +691,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   超出 index 丢弃 + overflow，finish 整批拒收（协议 Error）；arguments 字节上限仍未做。
 - **2026-12-21**：审计 P2-8 收口 —— 单个工具 arguments 分片累计封顶 64 KiB
   （`MAX_TOOL_ARGS_BYTES`），超限 args_overflow → finish 整批拒收。
+- **2026-12-21**：审计 P2-2 —— 历史账本上限（200 对话 / 每对话 500 条 / 32 MiB 文件）+
+  `trim_doc` 读 & 写前各夹一次；`parse_history` 坏一条只丢那一条；坏档改名
+  `history.corrupt-<ts>.json` 留档后按空历史继续。history 新单测需 CI cargo 跑。

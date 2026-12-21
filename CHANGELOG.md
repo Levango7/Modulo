@@ -11,6 +11,17 @@
 
 ## 未发布
 
+### 审计 P2-2：对话历史上限 + 坏档留档 + 逐条抢救（2026-12-21）
+
+- `ai/history.rs` 加上限：`MAX_CONVERSATIONS = 200`、`MAX_MESSAGES_PER_CONV = 500`、
+  `MAX_HISTORY_FILE_BYTES = 32 * 1024 * 1024`；`trim_doc`（对话留最新 200、每对话留最近 500
+  条）读档后与写前（clone）各夹一次。
+- `read_history`：先看 metadata 大小（>32 MiB → 改名 `history.corrupt-<ts>.json` 留档 → 空历史）；
+  `parse_history` 严格解析失败时逐条抢救能解析的 Conversation；顶层不是带 `conversations`
+  数组的 JSON → 留档 + 空历史。坏档不再让列表 / 删除 / upsert 全部失败。
+- 测试：history +2（trim / parse 容错）；本机无 tauri 编译环境，仅 rustfmt 通过，单测需 CI。
+- 边界：坏档留档无 UI 提示 / 恢复入口；trim 无摘要；写后 32 MiB 未硬拦。
+
 ### 审计 P2-8 收口：单个工具 arguments 分片累计上限 64 KiB（2026-12-21）
 
 - `tools.rs`：`MAX_TOOL_ARGS_BYTES = 64 * 1024`；`slot.args.len() + frag.len()` 超限 →
