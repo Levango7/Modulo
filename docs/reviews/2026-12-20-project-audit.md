@@ -699,3 +699,6 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-21**：审计 P2-6（一）—— Dependabot（npm / cargo / actions）+ CodeQL（JS/TS）+
   ci.yml 的 `npm audit --omit=dev --audit-level=high` 门禁（本地 exit 0）。全量 npm audit 的
   5 条 dev 依赖漏洞、cargo audit、SBOM、desktop 路径过滤仍缺。
+- **2026-12-21**：审计 P2-3 / P2-4（一）—— 新增 `docs/STATUS.md`（现状 / 边界 / 验证一页）；
+  README / PRODUCT / ARCHITECTURE 定位口径校正并指向 STATUS；PRODUCT §1.2 旧状态表标已过期
+  （未重写）。顺带把 ARCHITECTURE 两处旧 facts 行重写为实测数字，`docs:check` 恢复绿。

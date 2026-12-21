@@ -780,3 +780,33 @@
 - **全量 npm audit 没进门禁**：本地实跑 5 条（vite 8.3.x critical、puppeteer-core / chromium-bidi /
   ws high、zod high）——需要升依赖（部分跨 major）并复跑 E2E，单独一刀。
 - `cargo audit` / SBOM 未做；desktop job 仍每次 push 跑 35 分钟（未做路径过滤）。
+
+---
+
+## 审计 P2-3 / P2-4（一）：STATUS.md + 定位口径校正 + 文档入口（2026-12-21）
+
+> 体检：README / PRODUCT / ARCHITECTURE 定位互相打架（「通用 agent 应用」vs layout-first），
+> 没有一页「现在能做什么」；PRODUCT §1.2 的判据状态表停在 2026-12-03。这一刀只做入口与口径，
+> 不重写长文。
+
+- **`docs/STATUS.md`（新，一页）**：一句话定位（「本地优先、**通向**通用 agent 的工作台」）→
+  现在能做什么（工作台 / AI loop / 任务 / 上下文 / 流式 / checkpoint / 后台调度 / 历史）→
+  不能做与明确边界（不是通用 agent；标准工具消息只在内存 turns；checkpoint 是文本提示；
+  幂等只盖继承 sig；四态状态机；审批只在应用内 / 无 OS 沙箱；历史坏档无 UI 提示；无签名…）→
+  验证现状（3368 通过 / 2 跳过；Rust 只本机 mini-crate）→ 读哪几篇。
+- `README.md`：顶部加「现状与边界先看 STATUS」；文档索引把 STATUS 放第一、PRODUCT 描述改为定位正本
+  （旧状态表以 STATUS 为准）、AGENT-COORD 标「给协作者，不是入门材料」。
+- `docs/PRODUCT.md`：顶部加 **2026-12-21 口径校正**（「通用 agent 应用」是方向不是现状，
+  对外用「本地优先、通向通用 agent 的工作台」）；§1.1 一句话定位后加现状口径；§1.2 旧判据表
+  标 ⚠️ 已过期（自 2026-12-03 未更新），仅作历史证据。
+- `docs/ARCHITECTURE.md`：开头「设计定稿，待开工」改为「长期设计文档（2026-09-30 初稿；现状只认
+  STATUS）」；layout-first 限定为引擎 / 版面层的设计口径，产品定位指向 PRODUCT / STATUS。
+- 顺带修掉 `docs:check` 的红：ARCHITECTURE 两处 `<!-- facts -->` 规模行原先有 12 处不符
+  （单测条数 / 文件数 / 逐文件条数 / 文件行数 / JS 体积 / Rust 条数）→ 两行重写成 2026-12-21
+  实测的简洁事实行（单测 3370 条 / 181 文件、E2E 249 条、覆盖 ≥95%（实测 95.45%）、
+  JS 843.12 kB、55 种卡、CI 4 个 job、Rust 276 条）；`node scripts/docs-check.mjs` 绿。
+
+### 仍缺
+
+- 只标了过期，没有重写 PRODUCT §1.2 / AGENT-APP-PIVOT 的状态表（大工程，留给后续）。
+- 文档重复 / ARCH 8.9k 行拆分 / 其它历史数字残留未动；只是给了「先读 STATUS」的入口。

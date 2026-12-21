@@ -11,6 +11,17 @@
 
 ## 未发布
 
+### 审计 P2-3 / P2-4（一）：STATUS.md + 定位口径校正 + 文档入口（2026-12-21）
+
+- 新增 `docs/STATUS.md`（一页）：能做什么 / 不能做 & 边界 / 验证现状 / 读哪几篇；
+  「本地优先、通向通用 agent 的工作台」，不宣称已做成通用 agent。
+- README 顶部指向 STATUS；文档索引 STATUS 排第一、更新 PRODUCT / AGENT-COORD 描述。
+- PRODUCT 顶部加 2026-12-21 口径校正 + §1.1 现状口径；§1.2 旧判据表标已过期。
+- ARCHITECTURE 开头状态/定位改为长期设计文档（layout-first 是引擎层口径），指向 PRODUCT / STATUS。
+- 修 `docs:check`：ARCHITECTURE 两处旧 facts 行（12 处不符）重写为 2026-12-21 实测数字
+  （3370 条 / 181 文件 / E2E 249 / 覆盖 ≥95% / JS 843.12 kB / 55 种卡 / CI 4 job / Rust 276 条）。
+- 仍缺：旧状态表未重写（只标过期）；文档重复 / 大文档拆分未动。
+
 ### 审计 P2-6（一）：Dependabot + CodeQL + 生产依赖 npm audit 门禁（2026-12-21）
 
 - 新增 `.github/dependabot.yml`（npm root / packages/engine、cargo src-tauri、github-actions，
