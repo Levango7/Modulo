@@ -57,6 +57,9 @@ fn new_conversation_id() -> String {
 
 /// TLS provider：进程内装一次。updater 等可能先装——Err（已装）忽略
 fn ensure_crypto_provider() {
+    // rustls 0.23.50+ 弃用 ring::default_provider（无后量子算法），但本仓 Cargo.toml 的
+    // rustls features 是 ["ring","tls12"]；换 aws-lc-rs 另立一刀，这里先显式保留 ring。
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
@@ -255,6 +258,7 @@ struct ChatOutcome {
     used_tools: bool,
 }
 
+#[allow(clippy::too_many_arguments)] // 流式对话的既成签名：9 个参数（base/model/key/messages/tools/…）
 async fn run_chat(
     base: &str,
     model: &str,

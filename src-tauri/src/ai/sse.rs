@@ -42,7 +42,7 @@ fn sse_error_text(err: &serde_json::Value) -> String {
         serde_json::Value::String(s) => s.as_str(),
         _ => err.get("message").and_then(|m| m.as_str()).unwrap_or(""),
     };
-    let one = raw.replace('\r', " ").replace('\n', " ");
+    let one = raw.replace(['\r', '\n'], " ");
     let text: String = one.trim().chars().take(200).collect();
     if text.is_empty() {
         "模型服务在流中报错".to_string()

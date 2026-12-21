@@ -11,6 +11,19 @@
 
 ## 未发布
 
+### 审计 P2-6（六）：CI 首跑反馈 —— 修 7 条 clippy + 协调板逃生阀（2026-12-22）
+
+- push 后首跑：`audit` job ✅（cargo audit 0 vulnerabilities）、CodeQL ✅；`verify` 卡在协调板门禁
+  （新分支 push 的 `COORD_BASE` 是零 → 判据 2 把全分支改动当「本次提交」）；`desktop` 在
+  clippy 失败（Rust 1.100 新 lint / 新版 rustls 弃用，7 条）。
+- **sherpa-onnx 2.0.4 编译已过**（clippy 阶段所有依赖都编过，只有 modulo 自己的 lint 报错）。
+- 修 clippy：`rustls::crypto::ring::default_provider` 弃用 4 处（openai_compat / loom / meeting/asr /
+  webdav）→ 行上 `#[allow(deprecated)]` 并注（保留 ring feature，换 aws-lc-rs 另立一刀）；
+  `history.rs` `sort_by` → `sort_by_key(|a| Reverse(a.updated_at))`；`run_chat` 加
+  `#[allow(clippy::too_many_arguments)]`；`sse.rs` `.replace('\r'," ").replace('\n'," ")` →
+  `.replace(['\r', '\n'], " ")`。
+- 协调板：本分支提交信息加独立行 `no-coord-gate: 单 agent 审计整改分支 …`（按 AGENT-COORD.md 逃生阀）。
+
 ### 审计 P2-6（五）：sherpa-onnx → 2.0.4（zip 2.6.1 → 9.10.0），真实漏洞归零（2026-12-22）
 
 - `Cargo.toml`：`sherpa-onnx = "=2.0.4"`（仍 `default-features=false, features=["shared"]`）；lock 升到

@@ -145,7 +145,7 @@ fn trim_doc(doc: &mut HistoryDoc) {
     }
     if doc.conversations.len() > MAX_CONVERSATIONS {
         doc.conversations
-            .sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+            .sort_by_key(|a| std::cmp::Reverse(a.updated_at));
         doc.conversations.truncate(MAX_CONVERSATIONS);
     }
 }

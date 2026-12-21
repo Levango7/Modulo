@@ -715,3 +715,7 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
 - **2026-12-22**：审计 P2-6（五）—— `sherpa-onnx` 1.13.8 → 2.0.4（sys 2.0.4 依赖 zip ^9）→
   zip 2.6.1 → 9.10.0，6 条 zip RUSTSEC 消失；lock 620 crates / SBOM 767 组件；audit.toml 只剩
   3 条 unmaintained；ci.yml 的预编译库版本+sha256 同步到 2.0.4。本机未编译，等 CI Windows 验证。
+- **2026-12-22**：审计 P2-6（六）—— 首跑 CI：audit ✅、CodeQL ✅；verify 红在协调板门禁
+  （新分支 COORD_BASE=0）→ 提交信息加 `no-coord-gate: …`；desktop 红在 clippy 7 条（rustls
+  deprecated ×4 / sort_by / too_many_arguments / collapsible_str_replace）→ 已修。sherpa 2.0.4
+  依赖编译已通过（clippy 阶段）。
