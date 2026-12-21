@@ -11,6 +11,21 @@
 
 ## 未发布
 
+### F-35 MCP 子进程作业对象收容（OS 层进程树约束 v1，2026-12-22）
+
+- 新增 `ai/mcp/containment.rs`：Windows 上用 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）
+  收容 MCP 子进程；`CREATE_SUSPENDED` 起进程 → 放入作业 → ToolHelp 找主线程 `ResumeThread`，
+  任一步失败都清理并拒绝（不回落到裸 spawn）；`Session` 持有 job handle，Drop 与超时分支
+  都先 `TerminateJobObject` 再收尸直接子进程。会话结束 / 应用崩溃时整棵进程树（含 wrapper
+  派生孙进程）由内核终止。非 Windows 无实现（fail closed）；不设资源上限、不允许 breakaway。
+- Cargo 的 `windows` crate 增 `Win32_Security` / `Win32_System_JobObjects` /
+  `Win32_System_Diagnostics_ToolHelp` 三个 feature（不新增 crate）。
+- 夹具 `fake-mcp-wrapper.cmd` + `fake-grandchild-beat.js`；Rust +2 条真子进程用例（Drop /
+  超时后孙进程心跳停止），MCP 共 116 条、Rust 276 → 278。
+- 边界：只是进程树生命周期收容，**不是权限沙箱**（不限制文件系统 / 网络 / 令牌，无资源配额）；
+  只覆盖 MCP Session spawn；本地 JS 写路径仍未下沉 Rust；判据④仍为部分成立。
+- 单测 3322 / 178 文件、E2E 255、覆盖 95.26%、JS 837.2 kB、CSS 214.48 kB 均不变；Rust 276 → 278（+2）。
+
 ### F-34 全局 / 月度 / 任务级预算与费用估算（成本上限 v3，2026-12-21）
 
 - Rust `history.rs` 新增 `UsageStats` 与 `ai_usage_stats(since)`：只读聚合全部会话 assistant

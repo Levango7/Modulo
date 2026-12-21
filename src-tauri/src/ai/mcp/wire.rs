@@ -17,6 +17,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
 use crate::net_policy;
 
+use super::containment::{self, Job};
 use super::protocol::{decode_line, encode_line, LineReader};
 use super::pure::ServerCfg;
 use super::state::{initialize_request, on_incoming, on_outgoing, Phase};
@@ -25,6 +26,8 @@ use super::types::{describe_rpc_error, label_incoming, Id, Incoming, Outgoing};
 /// 一个子进程会话。一个 `enabled` 服务一个（J2），首次真正调用时才起，之后复用。
 pub(super) struct Session {
     child: Child,
+    /// F-35：Windows Job Object；Drop / 超时时先终止整棵进程树（含孙进程）。
+    job: Job,
     stdin: ChildStdin,
     rx: UnboundedReceiver<Result<String, String>>,
     lines: LineReader,
@@ -37,9 +40,11 @@ pub(super) struct Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        // Windows 没有 SIGTERM 这一档：`TerminateProcess` 之后再 `wait` 收尸。不写假的
-        // 「优雅关闭」—— 对用户可验证的结果是「进程一定不会留在后台」。
+        // Windows 没有 SIGTERM 这一档：先终止作业对象里的整棵进程树（含 wrapper 派生的
+        // 孙进程），再对直接子进程 `TerminateProcess` + `wait` 收尸。不写假的「优雅关闭」——
+        // 对用户可验证的结果是「进程树一定不会留在后台」。
         let _ = self.stdin.flush();
+        self.job.terminate();
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -119,14 +124,30 @@ impl Session {
             .stderr(Stdio::null());
         // F-30：先清空父进程环境，只把白名单里的系统变量放进来。
         scrub_child_env(&mut command);
-        let mut child = command
-            .spawn()
+        // F-35：作业对象收容（suspend → assign → resume）；失败即拒绝，不裸 spawn。
+        let (mut child, job) = containment::spawn_contained(&mut command)
             .map_err(|e| format!("启动「{}」失败（命令 {}）：{e}", cfg.name, cfg.command))?;
-        let stdin = child.stdin.take().ok_or("拿不到子进程的 stdin")?;
-        let stdout = child.stdout.take().ok_or("拿不到子进程的 stdout")?;
+        let stdin = match child.stdin.take() {
+            Some(s) => s,
+            None => {
+                job.terminate();
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("拿不到子进程的 stdin".to_string());
+            }
+        };
+        let stdout = match child.stdout.take() {
+            Some(s) => s,
+            None => {
+                job.terminate();
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("拿不到子进程的 stdout".to_string());
+            }
+        };
 
         let (tx, rx) = unbounded_channel();
-        std::thread::Builder::new()
+        if let Err(e) = std::thread::Builder::new()
             .name(format!("mcp-read-{}", cfg.id))
             .spawn(move || {
                 let mut reader = BufReader::new(stdout);
@@ -157,11 +178,17 @@ impl Session {
                     }
                 }
             })
-            .map_err(|e| format!("起读线程失败：{e}"))?;
+        {
+            job.terminate();
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("起读线程失败：{e}"));
+        }
 
         let (phase, init) = initialize_request();
         let mut s = Session {
             child,
+            job,
             stdin,
             rx,
             lines: LineReader::new(),
@@ -211,6 +238,7 @@ impl Session {
                     // 等满 30 秒」：kill 之后 wait 收尸（不留僵尸），再把 phase 置
                     // Failed —— 重建判据靠 phase，不能靠 `try_wait` 的时序。
                     let secs = self.timeout.as_secs().max(1);
+                    self.job.terminate();
                     let _ = self.child.kill();
                     let _ = self.child.wait();
                     self.phase =
