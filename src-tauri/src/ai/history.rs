@@ -118,12 +118,15 @@ fn quarantine_history(path: &std::path::Path) -> Result<(), String> {
 /// 读档（P2-2）：严格解析优先；失败时逐条抢救能解析的 `Conversation`；彻底不是带
 /// `conversations` 数组的 JSON → `None`（调用方改名留档 + 空历史继续）。
 fn parse_history(text: &str) -> Option<HistoryDoc> {
-    if let Ok(mut doc) = serde_json::from_str::<HistoryDoc>(text) {
+    // 先确认是「有 conversations 数组的 JSON 对象」—— 否则 `{"x":1}` 这种
+    // 会被结构体默认值吞成空历史（看似成功，实际不是历史文件，应当留档）。
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let arr = value.get("conversations")?.as_array()?;
+    if let Ok(mut doc) = serde_json::from_value::<HistoryDoc>(value.clone()) {
         trim_doc(&mut doc);
         return Some(doc);
     }
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
-    let arr = value.get("conversations")?.as_array()?;
+    // 严格解析失败（某条对话坏了）时逐条抢救：坏的那条丢掉，其余继续
     let mut doc = HistoryDoc::default();
     for one in arr {
         if let Ok(c) = serde_json::from_value::<Conversation>(one.clone()) {

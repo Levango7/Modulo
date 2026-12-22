@@ -719,3 +719,7 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   （新分支 COORD_BASE=0）→ 提交信息加 `no-coord-gate: …`；desktop 红在 clippy 7 条（rustls
   deprecated ×4 / sort_by / too_many_arguments / collapsible_str_replace）→ 已修。sherpa 2.0.4
   依赖编译已通过（clippy 阶段）。
+- **2026-12-22**：审计 P2-6（七）—— CI 二跑：audit/clippy/coord-gate ✅；`cargo test` 红 1 条
+  （`parse_history("{\"x\":1}")` 被 serde default 吞成 Some）→ 先校验 conversations 数组再去解析；
+  E2E 红 3 条（Loop v2 后旧断言：user 计数 / messages[0] 当提示词 / 工具结果 role）→ 按标准工具
+  消息协议改断言。等 CI 三跑。

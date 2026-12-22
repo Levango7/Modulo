@@ -79,7 +79,8 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
 - **Rust**：本机没有可用的 Tauri 全量编译环境 —— 只把 ai/protocol.rs、tools.rs、request.rs 等纯模块
   在 mini-crate 里跑过单测（37 passed，2 个 URL 用例因 net 是桩失败）；history.rs / net_policy.rs /
   openai_compat.rs 只过了 rustfmt。CI 的 Windows desktop job 才跑 cargo fmt / clippy / test。
-- 未跑 E2E（本机无 Chrome/Tauri 运行环境）；CI 有。
+- 未跑 E2E（本机无 Chrome/Tauri 运行环境）；CI 有（2026-12-22 二跑：3 条 Loop v2 前的旧断言已
+  按标准工具消息协议改，等三跑；desktop 的 cargo test 1 条 history 单测也同日修）。
 - **Rust 依赖安全**：2026-12-22 `cargo update`（255 个包）+ **sherpa-onnx 1.13.8 → 2.0.4**
   （sherpa-onnx-sys 2.0.4 改依赖 zip ^9，zip 2.6.1 → 9.10.0）：有公告的包 **21 → 4 → 3**
   （只剩 zbus_names / zvariant / zvariant_derive 的 3 条 **unmaintained 警告**，不是漏洞；记在

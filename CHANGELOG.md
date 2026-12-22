@@ -11,6 +11,20 @@
 
 ## 未发布
 
+### 审计 P2-6（七）：CI 二跑 —— 修 history 单测 + 3 条 E2E 旧断言（2026-12-22）
+
+- 二跑（run 50925049196）：audit ✅、coord-gate ✅、clippy ✅、CodeQL ✅；verify 红在 E2E 3 条；
+  desktop 红在 `cargo test` 1 条（279 passed / 1 failed）。
+- `parse_history`：`{"x":1}` 被 `#[serde(default)]` 吞成 `Some(空历史)` → 先要求是「带
+  `conversations` 数组的 JSON 对象」再严格解析 / 逐条抢救；修
+  `parse_坏一条不影响其余_坏档不整体失败`。
+- E2E 三条是 Loop v2 标准工具消息协议后的旧断言：
+  - chat-dock F4c-1：不再期待 2 条 `user`；`user` 仍 1 条，最后一条是 `tool`；
+  - chat-dock 工作流：`messages[0]` 现在是 `system`（@@act 说明）→ 按 `role:'user'` 找提示词；
+  - mcp-execution：工具结果 `role` `user` → `tool`，roles 断言同步。
+- 本地：`npm run typecheck`（含 tsc e2e）✅、history.rs rustfmt ✅；E2E 本机未跑（无 Chrome），
+  以 CI 三跑为准。
+
 ### 审计 P2-6（六）：CI 首跑反馈 —— 修 7 条 clippy + 协调板逃生阀（2026-12-22）
 
 - push 后首跑：`audit` job ✅（cargo audit 0 vulnerabilities）、CodeQL ✅；`verify` 卡在协调板门禁

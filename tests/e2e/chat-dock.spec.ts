@@ -530,8 +530,9 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(probe.round, '续跑用的是第 2 轮').toBe(2)
     // 工具清单必须真传下去 —— 不传的话模型根本不可能发 toolStart（P1a 在线上一直是这个状态）
     expect([...(probe.tools ?? [])].sort()).toEqual(TOOL_ENTRIES.map((e) => e.wireName).sort())
-    // ② 回灌：第 2 轮的消息里多了一条 user（那条带着标记的工具结果）
-    expect((probe.roles ?? []).filter((r) => r === 'user')).toHaveLength(2)
+    // ② 回灌：第 2 轮走标准工具消息协议（Loop v2）—— user 仍只有最初那条；工具结果是 role:'tool'
+    expect((probe.roles ?? []).filter((r) => r === 'user')).toHaveLength(1)
+    expect((probe.roles ?? []).at(-1), '最后一条是标准工具消息（不是合成的 user）').toBe('tool')
 
     // 第 2 轮收尾
     await page.waitForFunction(
@@ -2256,9 +2257,12 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(chat, '两步 = 两次模型调用').toHaveLength(2)
     const first = chat[0].args.messages as { role: string; content: string }[]
     const second = chat[1].args.messages as { role: string; content: string }[]
-    expect(first[0].content, '第一步只带自己的提示词').toBe('先搜一搜这个主题')
-    expect(second[0].content, '第二步带着自己的提示词').toContain('再归纳成三条')
-    expect(second[0].content, '第二步带着第一步的产出（链条靠这个串起来）').toContain('桩回复：收到。')
+    // 首条是 system（@@act 说明），用户提示词在 role:'user' 那条里 —— 不能拿 `[0]` 当提示词
+    const firstUser = first.filter((m) => m.role === 'user').map((m) => m.content).join('\n')
+    const secondUser = second.filter((m) => m.role === 'user').map((m) => m.content).join('\n')
+    expect(firstUser, '第一步只带自己的提示词').toBe('先搜一搜这个主题')
+    expect(secondUser, '第二步带着自己的提示词').toContain('再归纳成三条')
+    expect(secondUser, '第二步带着第一步的产出（链条靠这个串起来）').toContain('桩回复：收到。')
 
     // 展开看每一步的结果
     await click(page, '[data-wf-flow="w1"]')
