@@ -11,6 +11,20 @@
 
 ## 未发布
 
+### 审计 P2-6（八）：CI 三跑 —— Tauri npm 包对齐 Rust crate minor + Rust 单测数更新（2026-12-22）
+
+- 三跑（run 51080082464）：audit ✅、clippy ✅、`cargo test` **280 passed** ✅、E2E **249 条全过** ✅
+  （3 条旧断言已修）；只剩两处：
+  - verify 的 docs-check：事实行认领 Rust 单测 276 条，实跑 **280** → facts 改 280（single 来源还在
+    `src-tauri/src` 的 `#[test]` 计数：本审计给协议/历史/工具加了 4 条）。
+  - desktop 的 `tauri build` 被 Tauri CLI 的 **npm / Rust 版本配对检查**拦下（cargo update 把 Rust
+    crate 推到新 minor）：tauri Rust 2.13.1 ↔ @tauri-apps/api 2.12.1；tauri-plugin-updater
+    2.14.1 ↔ plugin-updater 2.13.1；tauri-plugin-notification 2.8.1 ↔ plugin-notification 2.7.0。
+    → npm 升到 **@tauri-apps/api 2.13.0 / plugin-updater 2.14.1 / plugin-notification 2.8.1 /
+    cli 2.13.1**（plugin-process 仍 2.4.0，未被点名）。
+- `npm install`：`npm audit` 仍 **0 vulnerabilities**；`npm run typecheck` ✅、`npm run build` ✅
+  （JS 体积仍 835.20 kB，facts 一致）；`docs-check` 本地通过。
+
 ### 审计 P2-6（七）：CI 二跑 —— 修 history 单测 + 3 条 E2E 旧断言（2026-12-22）
 
 - 二跑（run 50925049196）：audit ✅、coord-gate ✅、clippy ✅、CodeQL ✅；verify 红在 E2E 3 条；

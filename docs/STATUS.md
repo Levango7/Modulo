@@ -88,7 +88,8 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   CI 新增 `audit` job（job 数 5），ci.yml 的预编译库版本 + sha256 同步到 2.0.4。
   **未跑 cargo test / cargo build**（本机仍无 Tauri 编译环境）—— 2.0.4 的 API / 归档文件兼容性
   待 CI Windows desktop job 验证（2026-12-22 首跑：sherpa 2.0.4 已被 clippy 阶段编译通过，
-  只剩 clippy lint 已修、待重跑）；不兼容要回退该升级。SBOM：`npm run sbom` →
+  clippy/cargo test（280）/E2E（249）已过；三跑只剩 Tauri npm 包与 Rust crate minor 对齐
+  与 Rust 测试数 facts 已改、待四跑）；不兼容要回退该升级。SBOM：`npm run sbom` →
   `sbom/modulo.cdx.json`（CycloneDX 1.5，767 组件：npm 148 / cargo 619）。
 
 ## 读哪几篇

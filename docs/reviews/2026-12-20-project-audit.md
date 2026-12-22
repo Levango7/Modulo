@@ -723,3 +723,7 @@ buildMessages([{ role: 'user', content: '你好', status: 'done', error: null }]
   （`parse_history("{\"x\":1}")` 被 serde default 吞成 Some）→ 先校验 conversations 数组再去解析；
   E2E 红 3 条（Loop v2 后旧断言：user 计数 / messages[0] 当提示词 / 工具结果 role）→ 按标准工具
   消息协议改断言。等 CI 三跑。
+- **2026-12-22**：审计 P2-6（八）—— CI 三跑：audit/clippy/cargo test（280）/ E2E（249）✅；
+  verify 只剩 docs-check 的 Rust 单测数 276→**280**；desktop 被 Tauri CLI 版本配对检查拦下 →
+  npm 升 @tauri-apps/api 2.13.0 / plugin-updater 2.14.1 / plugin-notification 2.8.1 /
+  cli 2.13.1（与 cargo update 后的 Rust crate minor 对齐）。npm audit 0、typecheck/build/docs-check ✅。
