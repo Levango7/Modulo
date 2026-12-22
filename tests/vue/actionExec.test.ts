@@ -132,16 +132,16 @@ describe('B1 actionExec：校验上下文', () => {
 })
 
 describe('B1 actionExec：唯一写入口', () => {
-  it('卡片类动作走既有 store / cardData 写路径（撤销栈认得）', () => {
+  it('卡片类动作走既有 store / cardData 写路径（撤销栈认得）', async () => {
     const { deps, store, cardData, state } = makeDeps()
     const exec = createActionExec(deps)
-    exec.apply({ type: 'addCard', moduleId: 'todo' }, SCOPE)
-    exec.apply({ type: 'todo.add', text: '买牛奶' }, SCOPE)
-    exec.apply({ type: 'ledger.add', date: '2026-12-05', cents: 1200, category: '吃饭' }, SCOPE)
-    exec.apply({ type: 'sticky.append', text: '新一段' }, SCOPE)
-    exec.apply({ type: 'countdown.set', label: '发版', date: '2026-12-10' }, SCOPE)
-    exec.apply({ type: 'habit.check' }, SCOPE)
-    exec.apply({ type: 'todo.done' }, SCOPE)
+    await exec.apply({ type: 'addCard', moduleId: 'todo' }, SCOPE)
+    await exec.apply({ type: 'todo.add', text: '买牛奶' }, SCOPE)
+    await exec.apply({ type: 'ledger.add', date: '2026-12-05', cents: 1200, category: '吃饭' }, SCOPE)
+    await exec.apply({ type: 'sticky.append', text: '新一段' }, SCOPE)
+    await exec.apply({ type: 'countdown.set', label: '发版', date: '2026-12-10' }, SCOPE)
+    await exec.apply({ type: 'habit.check' }, SCOPE)
+    await exec.apply({ type: 'todo.done' }, SCOPE)
     expect(store.add).toHaveBeenCalledWith('todo', 0, 0, undefined)
     expect(cardData.addTodo).toHaveBeenCalledWith('买牛奶', undefined, undefined)
     expect(cardData.addLedger).toHaveBeenCalledWith('2026-12-05', 1200, '吃饭', '', undefined, undefined)
@@ -151,47 +151,51 @@ describe('B1 actionExec：唯一写入口', () => {
     expect(cardData.toggleTodo).toHaveBeenCalledWith('todo-1', undefined, undefined)
   })
 
-  it('instanceId 定点：先解析成模块，再写第二实例；找不到如实报错', () => {
+  it('instanceId 定点：先解析成模块，再写第二实例；找不到如实报错', async () => {
     const { deps, cardData } = makeDeps()
     const exec = createActionExec(deps)
-    exec.apply({ type: 'todo.add', text: '第二张', instanceId: 'todo:2' }, SCOPE)
+    await exec.apply({ type: 'todo.add', text: '第二张', instanceId: 'todo:2' }, SCOPE)
     expect(cardData.addTodo).toHaveBeenCalledWith('第二张', 'todo', 'todo:2')
-    expect(() => exec.apply({ type: 'todo.add', text: 'x', instanceId: 'gone' }, SCOPE)).toThrow(
+    await expect(exec.apply({ type: 'todo.add', text: 'x', instanceId: 'gone' }, SCOPE)).rejects.toThrow(
       '版面上没有这张卡',
     )
   })
 
-  it('F-21：写成功带真实目标 id；读 / 纯状态变更不带（拿不到就不猜）', () => {
+  it('F-21：写成功带真实目标 id；读 / 纯状态变更不带（拿不到就不猜）', async () => {
     const { deps, store } = makeDeps()
     const exec = createActionExec(deps)
-    expect(exec.apply({ type: 'todo.add', text: '买牛奶' }, SCOPE).target).toEqual({
+    expect((await exec.apply({ type: 'todo.add', text: '买牛奶' }, SCOPE)).target).toEqual({
       kind: 'todo',
       id: 't-new',
       card: 'todo',
     })
     // 版面上没摆账本卡：行 id 照记，卡目标空着
     expect(
-      exec.apply({ type: 'ledger.add', date: '2026-12-05', cents: 100, category: '吃饭', note: '' }, SCOPE)
-        .target,
+      (
+        await exec.apply(
+          { type: 'ledger.add', date: '2026-12-05', cents: 100, category: '吃饭', note: '' },
+          SCOPE,
+        )
+      ).target,
     ).toEqual({ kind: 'ledger', id: 'e-new' })
-    expect(exec.apply({ type: 'memory.add', text: '记一下' }, SCOPE).target).toEqual({
+    expect((await exec.apply({ type: 'memory.add', text: '记一下' }, SCOPE)).target).toEqual({
       kind: 'memory',
       id: 'm1',
     })
-    expect(exec.apply({ type: 'knowledge.add', name: 'n', text: 't' }, SCOPE).target).toEqual({
+    expect((await exec.apply({ type: 'knowledge.add', name: 'n', text: 't' }, SCOPE)).target).toEqual({
       kind: 'knowledge',
       id: 'd2',
     })
-    expect(exec.apply({ type: 'skill.add', name: 'n', text: 't' }, SCOPE).target).toEqual({
+    expect((await exec.apply({ type: 'skill.add', name: 'n', text: 't' }, SCOPE)).target).toEqual({
       kind: 'skill',
       id: 's2',
     })
     // 没有便签 / 倒数日卡：目标空着（写入仍发生，只是无法定位）
-    expect(exec.apply({ type: 'sticky.append', text: '补一句' }, SCOPE).target).toBeUndefined()
-    expect(exec.apply({ type: 'habit.check' }, SCOPE).target).toBeUndefined()
-    expect(exec.apply({ type: 'todo.done' }, SCOPE).target).toBeUndefined()
+    expect((await exec.apply({ type: 'sticky.append', text: '补一句' }, SCOPE)).target).toBeUndefined()
+    expect((await exec.apply({ type: 'habit.check' }, SCOPE)).target).toBeUndefined()
+    expect((await exec.apply({ type: 'todo.done' }, SCOPE)).target).toBeUndefined()
     // 摆卡：写入路径没有可差分的返回值（stub 不真的加卡）⇒ 空；真加卡时取新实例 id
-    expect(exec.apply({ type: 'addCard', moduleId: 'sticky' }, SCOPE).target).toBeUndefined()
+    expect((await exec.apply({ type: 'addCard', moduleId: 'sticky' }, SCOPE)).target).toBeUndefined()
     ;(store.add as unknown as { mockImplementationOnce: (f: () => void) => void }).mockImplementationOnce(
       () => {
         ;(store.doc.value.items as { id: string; module?: string }[]).push({
@@ -200,75 +204,85 @@ describe('B1 actionExec：唯一写入口', () => {
         })
       },
     )
-    expect(exec.apply({ type: 'addCard', moduleId: 'sticky' }, SCOPE).target).toEqual({
+    expect((await exec.apply({ type: 'addCard', moduleId: 'sticky' }, SCOPE)).target).toEqual({
       kind: 'card',
       id: 'sticky:2',
     })
   })
 
-  it('批量勾待办 / 打卡：逐条解析模块与实例，重复打卡幂等', () => {
+  it('批量勾待办 / 打卡：逐条解析模块与实例，重复打卡幂等', async () => {
     const { deps, cardData, state } = makeDeps()
     const exec = createActionExec(deps)
-    exec.apply({ type: 'todo.done_many', instanceIds: ['todo', 'todo:2'] }, SCOPE)
-    exec.apply({ type: 'habit.check_many', instanceIds: ['todo'] }, SCOPE)
-    exec.apply({ type: 'habit.check_many', instanceIds: ['todo'] }, SCOPE)
+    await exec.apply({ type: 'todo.done_many', instanceIds: ['todo', 'todo:2'] }, SCOPE)
+    await exec.apply({ type: 'habit.check_many', instanceIds: ['todo'] }, SCOPE)
+    await exec.apply({ type: 'habit.check_many', instanceIds: ['todo'] }, SCOPE)
     expect(cardData.toggleTodo).toHaveBeenCalledTimes(2)
     expect(cardData.toggleTodo).toHaveBeenNthCalledWith(1, 'todo-1', 'todo', 'todo')
     expect(cardData.toggleTodo).toHaveBeenNthCalledWith(2, 'todo-2', 'todo', 'todo:2')
     expect(state.habit?.days.length).toBe(1)
   })
 
-  it('记忆 / 资料 / 技能走各自闸门；拒收理由逐条抛出', () => {
+  it('记忆 / 资料 / 技能走各自闸门；拒收理由逐条抛出', async () => {
     const { deps, memory, knowledge, skills } = makeDeps()
     const exec = createActionExec(deps)
     memory.add.mockReturnValueOnce(['记忆满了'])
     knowledge.add.mockReturnValueOnce(['同名资料'])
     skills.add.mockReturnValueOnce(['技能正文太长'])
-    expect(() => exec.apply({ type: 'memory.add', text: 'x' }, SCOPE)).toThrow('记忆满了')
+    await expect(exec.apply({ type: 'memory.add', text: 'x' }, SCOPE)).rejects.toThrow('记忆满了')
     // M1：来源由写入口写明（AI 在对话里提议、用户点头）
     expect(memory.add).toHaveBeenCalledWith('x', { source: 'agent' })
-    expect(() => exec.apply({ type: 'knowledge.add', name: 'a', text: 'b' }, SCOPE)).toThrow('同名资料')
-    expect(() => exec.apply({ type: 'skill.add', name: 'a', text: 'b' }, SCOPE)).toThrow('技能正文太长')
+    await expect(exec.apply({ type: 'knowledge.add', name: 'a', text: 'b' }, SCOPE)).rejects.toThrow(
+      '同名资料',
+    )
+    await expect(exec.apply({ type: 'skill.add', name: 'a', text: 'b' }, SCOPE)).rejects.toThrow(
+      '技能正文太长',
+    )
   })
 
-  it('context.read 委托 App 级读取器，原样返回', () => {
+  it('context.read 委托 App 级读取器，原样返回', async () => {
     const { deps, contextReader } = makeDeps()
-    const out = createActionExec(deps).apply({ type: 'context.read', moduleId: 'todo' }, SCOPE)
+    const out = await createActionExec(deps).apply({ type: 'context.read', moduleId: 'todo' }, SCOPE)
     expect(out.value).toBe('读到 todo')
     expect(contextReader.read).toHaveBeenCalledWith({ type: 'context.read', moduleId: 'todo' })
   })
 
-  it('task.current：有本轮 task id 时只认 id（actTaskId 优先），不被同会话新任务顶替', () => {
+  it('task.current：有本轮 task id 时只认 id（actTaskId 优先），不被同会话新任务顶替', async () => {
     const { deps } = makeDeps()
     const exec = createActionExec(deps)
     // 没有本轮 id（自动续轮）：才按会话回落
-    expect(exec.apply({ type: 'task.current' }, SCOPE).value).toContain('做周报')
+    expect((await exec.apply({ type: 'task.current' }, SCOPE)).value).toContain('做周报')
     expect(
-      exec.apply(
-        { type: 'task.current' },
-        { conversationId: null, taskId: 't2', actTaskId: null },
+      (
+        await exec.apply(
+          { type: 'task.current' },
+          { conversationId: null, taskId: 't2', actTaskId: null },
+        )
       ).value,
     ).toContain('做月报')
     // 有 actTaskId 时它优先：即使会话已指向别的任务，也只读这一条
     expect(
-      exec.apply(
-        { type: 'task.current' },
-        { conversationId: 'c2', taskId: 't2', actTaskId: 't1' },
+      (
+        await exec.apply(
+          { type: 'task.current' },
+          { conversationId: 'c2', taskId: 't2', actTaskId: 't1' },
+        )
       ).value,
     ).toContain('做周报')
     // id 指向的任务被删：如实说没了，绝不改读同会话新建的那条
-    const missing = exec.apply(
-      { type: 'task.current' },
-      { conversationId: 'c1', taskId: 'gone', actTaskId: null },
+    const missing = (
+      await exec.apply(
+        { type: 'task.current' },
+        { conversationId: 'c1', taskId: 'gone', actTaskId: null },
+      )
     ).value
     expect(missing).toContain('任务已不存在')
     expect(missing).not.toContain('做周报')
   })
 
-  it('task.plan：有本轮 id 时只认 id；旧任务被删不写进同会话新任务', () => {
+  it('task.plan：有本轮 id 时只认 id；旧任务被删不写进同会话新任务', async () => {
     const { deps, tasks } = makeDeps()
     const exec = createActionExec(deps)
-    const out = exec.apply(
+    const out = await exec.apply(
       { type: 'task.plan', steps: [{ title: '写提纲', status: 'doing' }] },
       SCOPE,
     )
@@ -276,27 +290,27 @@ describe('B1 actionExec：唯一写入口', () => {
     expect(tasks.setPlan).toHaveBeenCalledWith('t1', [{ title: '写提纲', status: 'doing' }])
 
     tasks.setPlan.mockClear()
-    expect(() =>
+    await expect(
       exec.apply(
         { type: 'task.plan', steps: [{ title: '不该落到新任务' }] },
         { conversationId: 'c1', taskId: 'gone', actTaskId: null },
       ),
-    ).toThrow('任务已不存在')
+    ).rejects.toThrow('任务已不存在')
     expect(tasks.setPlan).not.toHaveBeenCalled()
 
     // id 优先于会话：会话 c2 也写 t1
-    exec.apply(
+    await exec.apply(
       { type: 'task.plan', steps: [{ title: 'id 优先' }] },
       { conversationId: 'c2', taskId: 't1', actTaskId: null },
     )
     expect(tasks.setPlan).toHaveBeenCalledWith('t1', [{ title: 'id 优先' }])
 
-    expect(() =>
+    await expect(
       exec.apply(
         { type: 'task.plan', steps: [{ title: 'x' }] },
         { conversationId: 'none', taskId: null, actTaskId: null },
       ),
-    ).toThrow('计划无处可放')
+    ).rejects.toThrow('计划无处可放')
   })
 })
 

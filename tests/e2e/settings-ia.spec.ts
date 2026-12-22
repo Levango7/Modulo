@@ -434,6 +434,16 @@ describe.skipIf(skip)('首启一屏（2026-11-05 PR-C：三步向导收成一屏
     const left = (await disk(page, 'modulo.memory.v1')) ?? ''
     expect(left).not.toContain('用户偏好四象限')
     expect(left).toContain('回答先给结论')
+    const calls = await page.evaluate(
+      () =>
+        (window as unknown as { __STUB_CALLS__?: { cmd: string; args: Record<string, unknown> }[] })
+          .__STUB_CALLS__ ?? [],
+    )
+    expect(calls.some((c) => c.cmd === 'memory_remove' && c.args.id === 'm1'), '删除走 memory_remove').toBe(true)
+    expect(
+      calls.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.memory.v1'),
+      '删除不应回落 write_doc',
+    ).toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 })

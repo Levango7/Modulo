@@ -1109,6 +1109,15 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
       () => (localStorage.getItem('modulo.__stubdoc.modulo.memory.v1') ?? '').includes('我偏好三栏'),
       { timeout: 10000 },
     )
+    const afterEdit = await calls(page)
+    expect(
+      afterEdit.some(
+        (c) =>
+          c.cmd === 'memory_edit' &&
+          String(c.args.text) === '我偏好三栏' &&
+          typeof c.args.id === 'string',
+      ),
+    ).toBe(true)
 
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.())
     await page.keyboard.down('Control')
@@ -1121,6 +1130,7 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
       },
       { timeout: 10000 },
     )
+    expect((await calls(page)).some((c) => c.cmd === 'memory_replace'), '撤销回填走 memory_replace').toBe(true)
 
     await page.keyboard.down('Control')
     await page.keyboard.down('Shift')
@@ -1131,6 +1141,11 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
       () => (localStorage.getItem('modulo.__stubdoc.modulo.memory.v1') ?? '').includes('我偏好三栏'),
       { timeout: 10000 },
     )
+    const allCalls = await calls(page)
+    expect(
+      allCalls.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.memory.v1'),
+      '整条链路不应回落 write_doc',
+    ).toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 
@@ -2639,6 +2654,21 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
       () => (localStorage.getItem('modulo.__stubdoc.modulo.memory.v1') ?? '').includes('用户偏好四象限'),
       { timeout: 10000 },
     )
+    // F-36：桌面端记忆写入走 Rust 命令（memory_add），不再经通用 write_doc 落 memory 键
+    const memCalls = await calls(page)
+    expect(
+      memCalls.some(
+        (c) =>
+          c.cmd === 'memory_add' &&
+          c.args.text === '用户偏好四象限' &&
+          c.args.source === 'agent',
+      ),
+      '桌面端应经 memory_add 落盘',
+    ).toBe(true)
+    expect(
+      memCalls.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.memory.v1'),
+      'memory 落盘不应再经 write_doc',
+    ).toBe(false)
     // v1.2 的自动续轮（第二次请求）里，system 块已经带着这条记忆 —— 两笔天然衔上
     await page.waitForFunction(
       () =>

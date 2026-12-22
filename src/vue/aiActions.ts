@@ -1024,18 +1024,20 @@ export interface ApplyOutcome {
   target?: ArtifactTarget
 }
 
-/** 写入口的函数形状（裸字符串 / undefined = 没有目标信息） */
-export type ApplyActionFn = (a: AiAction) => ApplyOutcome | string | void | undefined
+/** 写入口的函数形状（裸字符串 / undefined = 没有目标信息）；F-36 起允许返回 Promise */
+export type ApplyActionFn = (
+  a: AiAction,
+) => ApplyOutcome | string | void | undefined | Promise<ApplyOutcome | string | void | undefined>
 
 /**
- * 执行一步。**不抛** —— 异常在这里转成 `ok:false`，调用方据此继续或中止。
+ * 执行一步。**不抛** —— 异常（含 Promise 拒绝）在这里转成 `ok:false`，调用方据此继续或中止。
  *
  * 拆出来是为了"逐条可观察"：每一步要能单独回写时间线一行状态，
  * 而 `runActions` 自述是"一口气跑完、没有可观察的单步窗口"。
  */
-export function runOneAction(a: AiAction, apply: ApplyActionFn): OneAction {
+export async function runOneAction(a: AiAction, apply: ApplyActionFn): Promise<OneAction> {
   try {
-    const out = apply(a)
+    const out = await apply(a)
     // F-21：写入口给出结构化结果时把目标一并带出；裸字符串保持旧语义
     if (out !== null && typeof out === 'object') {
       return { ok: true, value: out.value, ...(out.target ? { target: out.target } : {}) }
@@ -1053,12 +1055,12 @@ export function runOneAction(a: AiAction, apply: ApplyActionFn): OneAction {
  * 见 `undoHint`）。
  *
  * 只是 `runOneAction` 的循环外壳：`done` / `values` 的口径与单步那份**同一个判断**，
- * 不在这里另算一遍。
+ * 不在这里另算一遍。F-36：写入口可异步（记忆域 Rust 命令），整批按 await 串行。
  */
-export function runActions(actions: readonly AiAction[], apply: ApplyActionFn): RunResult {
+export async function runActions(actions: readonly AiAction[], apply: ApplyActionFn): Promise<RunResult> {
   const values: (string | undefined)[] = []
   for (let i = 0; i < actions.length; i++) {
-    const one = runOneAction(actions[i], apply)
+    const one = await runOneAction(actions[i], apply)
     if (!one.ok) return { ok: false, done: i, error: one.error, values }
     values.push(one.value)
   }

@@ -547,7 +547,7 @@ function actsHead(t: Turn): string {
  * `cardData` 的写进内容历史 ⇒ **卡片改动 Ctrl+Z 撤得掉**；记忆 / 资料 / 技能的新增不进
  * 撤销栈，提示里要说真话（`actionsNote` → `undoHint`）。往哪写在那里，"能不能做"在纯层。
  */
-function runActs(i: number): void {
+async function runActs(i: number): Promise<void> {
   const t = turns.value[i]
   // `busy` 门：新轮流式期间旧提议块不许点（否则执行/记账会与正在跑的 run 交叠）
   if (!t?.actions?.length || t.actionsState !== 'pending' || busy.value) return
@@ -585,14 +585,14 @@ function runActs(i: number): void {
   // 整批「照做」属于同一条任务；actTaskId 固定为本轮 task id，逐条动作共用
   const actionTaskId = turnTaskId ?? planTaskId ?? null
   const writeScope = foreground.actionScope(actionTaskId)
-  const tracedApply = (a: AiAction): ApplyOutcome | void => {
+  const tracedApply = async (a: AiAction): Promise<ApplyOutcome | void> => {
     const from = Date.now()
     let ok = false
     let failure: string | null = null
     let target: ApplyOutcome['target']
     let readOut: string | undefined
     try {
-      const out = actionExec.apply(a, writeScope)
+      const out = await actionExec.apply(a, writeScope)
       ok = true
       target = out.target
       readOut = out.value
@@ -648,7 +648,7 @@ function runActs(i: number): void {
       }
     }
   }
-  const r = runActions(t.actions, tracedApply)
+  const r = await runActions(t.actions, tracedApply)
   const note = actionsNote(t.actions, r)
   const actSteps = actStepStatuses(t.actions, r)
   // 计划逐步写回：**状态来自同一份 `actSteps`**（不另算一遍），计划的一段对应批次的一段

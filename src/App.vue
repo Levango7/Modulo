@@ -68,7 +68,7 @@ import {
 } from './vue/artifactPanel'
 import { createAiSessions } from './vue/useAiSessions'
 import { createKnowledge } from './vue/useKnowledge'
-import { createMemory } from './vue/useMemory'
+import { createMemory, createMemoryRemote } from './vue/useMemory'
 import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
 import { createTaskQueue } from './vue/useTaskQueue'
@@ -701,9 +701,10 @@ const taskResume = ref<TaskResumeRequest | null>(null)
 provide('taskResume', taskResume)
 /**
  * 「AI 记忆」的共享状态（第十五笔）：dock 注入 system 块、设置面板列它删它 —— 两处同一份。
- * 与资料同一形状（构造时读档、变更落盘）；见 §12.73。
+ * F-36：桌面端写路径走 Rust 命令（Rust 校验 + 原子落盘），web 端仍走 storage 适配器；
+ * 两端的读写接口同一份异步 `MemoryApi`。见 §12.73 / §12.182。
  */
-const memory = createMemory(storage)
+const memory = isDesktop ? createMemoryRemote(storage) : createMemory(storage)
 provide('memory', memory)
 /**
  * 「技能」的共享状态（PR-F3 生态位第三格）：左栏列它、聊天里 `@` 它 —— 两处同一份。
@@ -734,7 +735,7 @@ contentHistory.setExtra({
   snapshot: snapshotLibraries,
   restore: (s) => {
     const snap = s as LibrarySnapshot
-    memory.replaceAll(snap.memory)
+    void memory.replaceAll(snap.memory)
     knowledge.replaceAll(snap.docs)
     skills.replaceAll(snap.skills)
   },
@@ -1090,13 +1091,13 @@ function artifactEditValue(t: ArtifactTarget): string | null {
   }
   return null
 }
-function artifactEditSave(t: ArtifactTarget, text: string): string | null {
+async function artifactEditSave(t: ArtifactTarget, text: string): Promise<string | null> {
   // F-28：库内编辑不进 cardData 的 deep watch，改之前先拍快照、成功后登记一步外部改动
   if (t.kind === 'memory' || t.kind === 'knowledge' || t.kind === 'skill') {
     const before = contentHistory.extraSnapshot()
     const err =
       t.kind === 'memory'
-        ? memory.edit(t.id, text).join('；')
+        ? (await memory.edit(t.id, text)).join('；')
         : t.kind === 'knowledge'
           ? knowledge.editText(t.id, text).join('；')
           : skills.editText(t.id, text).join('；')
