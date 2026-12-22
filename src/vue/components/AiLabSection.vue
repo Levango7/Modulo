@@ -91,7 +91,7 @@ function askRemove(id: string): void {
     pendingRemove.value = id
     return
   }
-  memory.remove(id)
+  void memory.remove(id)
   pendingRemove.value = null
 }
 const providers = ref<AiProvider[]>(parseAiDoc(storage.get(AI_DOC_KEY)))

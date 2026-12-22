@@ -11,6 +11,25 @@
 
 ## 未发布
 
+### F-36 本地写路径下沉 v1：AI 记忆域 Rust 命令（2026-12-22）
+
+- 判据④「本地 JS 写路径下沉 Rust」首刀：新增 `src-tauri/src/ai/memory.rs`，把
+  `modulo.memory.v1` 的 `memory_add` / `memory_edit` / `memory_remove` /
+  `memory_replace` 四条命令下沉到 Rust（40 条上限 / 200 字上限 / 折叠空白判重 / 来源枚举
+  / 同一套拒收文案；`storage::write_doc_raw` 原子写；拒收不写盘），前端只保留镜像。
+- `MemoryApi` 改为异步；`useMemory.ts` 新增 `createMemoryRemote(storage, bridge)`
+  （桌面端四条字面 invoke；web / 单测仍用 `createMemory` 本地实现）；`App.vue` 按
+  `isDesktop` 选择；`actionExec.apply` / `runOneAction` / `runActions` 异步化，
+  ChatDock 按批 await，任务页改记忆与 AI 实验室删除适配异步；`lib.rs` 注册四条命令，
+  `tauri-stub.js` 以同形 `{entries, rejected}` 实现并写同一 stub 文档。
+- 测试：Rust `ai::memory` +4（Rust 278 → 282）；TS `aiMemory` +2（remote bridge）；
+  既有 3 条 E2E 加强为断言真调用 `memory_add/edit/replace/remove` 且不再经 `write_doc`
+  落 memory 键（E2E 条数 255 不变）。
+- 边界：仅 AI 记忆域且仅桌面端；卡片 / 资料 / 技能 / 版面 / 设置 / 任务账本等仍在 TS；
+  审批语义未变；通用 `write_doc` 仍保留给备份 / 恢复 / 其它域；判据④仍为部分成立。
+- 单测 3322 → 3324 / 178 文件（+2）、JS 837.2 → 838.22 kB、CSS 214.48 kB 不变、
+  Rust 278 → 282（+4）。
+
 ### F-35 MCP 子进程作业对象收容（OS 层进程树约束 v1，2026-12-22）
 
 - 新增 `ai/mcp/containment.rs`：Windows 上用 Job Object（`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）

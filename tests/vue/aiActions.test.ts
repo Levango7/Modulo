@@ -186,20 +186,20 @@ describe('AI 动作：提议怎么执行（首败即停）', () => {
     { type: 'todo.add', text: '三条' },
   ]
 
-  it('全部成功：done 数对上、调用顺序就是提议顺序、无产出时 values 占位 undefined', () => {
+  it('全部成功：done 数对上、调用顺序就是提议顺序、无产出时 values 占位 undefined', async () => {
     const seen: string[] = []
-    const r = runActions(acts, (a) => void seen.push(a.type === 'todo.add' ? a.text : a.type))
+    const r = await runActions(acts, (a) => void seen.push(a.type === 'todo.add' ? a.text : a.type))
     expect(r).toEqual({ ok: true, done: 3, values: [undefined, undefined, undefined] })
     expect(seen).toEqual(['一条', '两条', '三条'])
   })
 
-  it('读类动作的产出进 values，并原样进回喂文本（写动作没有产出 = 成功）', () => {
+  it('读类动作的产出进 values，并原样进回喂文本（写动作没有产出 = 成功）', async () => {
     const planned: AiAction[] = [
       { type: 'context.read', moduleId: 'todo' },
       { type: 'todo.add', text: '买牛奶' },
       { type: 'context.read' },
     ]
-    const r = runActions(planned, (a) => {
+    const r = await runActions(planned, (a) => {
       if (a.type === 'context.read') return a.moduleId ? '未完成：交周报' : '待办、便签'
     })
     expect(r.ok).toBe(true)
@@ -211,9 +211,9 @@ describe('AI 动作：提议怎么执行（首败即停）', () => {
     expect(lines[2]).toBe('看一眼版面清单：待办、便签')
   })
 
-  it('第二个抛：第一个不回滚、第三个不再跑，错误带出来', () => {
+  it('第二个抛：第一个不回滚、第三个不再跑，错误带出来', async () => {
     const seen: string[] = []
-    const r = runActions(acts, (a) => {
+    const r = await runActions(acts, (a) => {
       const t = a.type === 'todo.add' ? a.text : ''
       if (t === '两条') throw new Error('盘子满了')
       seen.push(t)
@@ -694,45 +694,45 @@ describe('F4c-1：单步执行与整体执行是同一份判断', () => {
     }
 
   /** 手工按 `runOneAction` 拼一遍 —— 规格要求 runActions 就是这段循环 */
-  const stepwise = (list: readonly AiAction[], apply: (a: AiAction) => string | void | undefined) => {
+  const stepwise = async (list: readonly AiAction[], apply: (a: AiAction) => string | void | undefined) => {
     const values: (string | undefined)[] = []
     for (let i = 0; i < list.length; i++) {
-      const one = runOneAction(list[i], apply)
+      const one = await runOneAction(list[i], apply)
       if (!one.ok) return { ok: false as const, done: i, error: one.error, values }
       values.push(one.value)
     }
     return { ok: true as const, done: list.length, values }
   }
 
-  it('全成功：runActions 与「依次 runOneAction」逐字段相等', () => {
-    expect(runActions(acts, applyOf())).toEqual(stepwise(acts, applyOf()))
-    expect(runActions(acts, applyOf())).toEqual({ ok: true, done: 3, values: ['ok:a', 'ok:b', 'ok:c'] })
+  it('全成功：runActions 与「依次 runOneAction」逐字段相等', async () => {
+    expect(await runActions(acts, applyOf())).toEqual(await stepwise(acts, applyOf()))
+    expect(await runActions(acts, applyOf())).toEqual({ ok: true, done: 3, values: ['ok:a', 'ok:b', 'ok:c'] })
   })
 
-  it('第 2 个抛错：两条路同为 done=1、error 同一句、values 只到失败之前', () => {
-    const whole = runActions(acts, applyOf('b'))
-    expect(whole).toEqual(stepwise(acts, applyOf('b')))
+  it('第 2 个抛错：两条路同为 done=1、error 同一句、values 只到失败之前', async () => {
+    const whole = await runActions(acts, applyOf('b'))
+    expect(whole).toEqual(await stepwise(acts, applyOf('b')))
     expect(whole.ok).toBe(false)
     expect(whole.done).toBe(1)
     expect(whole.values).toEqual(['ok:a'])
     expect(whole.error).toContain('盘子满了')
   })
 
-  it('runOneAction 抛错 → {ok:false,error}，自己**不抛**', () => {
-    const one = runOneAction(acts[0], () => {
+  it('runOneAction 抛错 → {ok:false,error}，自己**不抛**', async () => {
+    const one = await runOneAction(acts[0], () => {
       throw new Error('盘子满了')
     })
     expect(one).toStrictEqual({ ok: false, error: 'Error: 盘子满了' })
-    expect(() =>
+    await expect(
       runOneAction(acts[0], () => {
         throw new Error('x')
       }),
-    ).not.toThrow()
+    ).resolves.toMatchObject({ ok: false })
   })
 
-  it('runOneAction 成功：没产出 ⇒ value 是 undefined；有产出 ⇒ 原样带出', () => {
-    expect(runOneAction(acts[0], () => undefined)).toStrictEqual({ ok: true, value: undefined })
-    expect(runOneAction(acts[0], () => '看到三条待办')).toStrictEqual({ ok: true, value: '看到三条待办' })
+  it('runOneAction 成功：没产出 ⇒ value 是 undefined；有产出 ⇒ 原样带出', async () => {
+    expect(await runOneAction(acts[0], () => undefined)).toStrictEqual({ ok: true, value: undefined })
+    expect(await runOneAction(acts[0], () => '看到三条待办')).toStrictEqual({ ok: true, value: '看到三条待办' })
   })
 })
 

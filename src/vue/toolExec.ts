@@ -228,7 +228,7 @@ export function createToolExecutor(deps: ToolRunnerDeps): ToolRunner {
       if ('bad' in one) {
         return out({ id: step.id, name: step.name, ok: false, result: null, error: one.bad, truncated: false })
       }
-      const run = applyOne(one)
+      const run = await applyOne(one)
       if (!run.ok) {
         return out({ id: step.id, name: step.name, ok: false, result: null, error: run.error, truncated: false })
       }

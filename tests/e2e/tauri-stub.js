@@ -132,6 +132,20 @@
     }
   }
   const aiHistSave = (list) => localStorage.setItem(AI_HIST, JSON.stringify(list))
+  /** F-36：AI 记忆域 Rust 写命令的桩（与 ai::memory 同形的 `{entries, rejected}`） */
+  const MEMORY_STUB_KEY = 'modulo.__stubdoc.modulo.memory.v1'
+  const memoryStubLoad = () => {
+    try {
+      const d = JSON.parse(localStorage.getItem(MEMORY_STUB_KEY) ?? '{}')
+      return Array.isArray(d.entries) ? d.entries : []
+    } catch {
+      return []
+    }
+  }
+  const memoryStubSave = (entries) =>
+    localStorage.setItem(MEMORY_STUB_KEY, JSON.stringify({ schemaVersion: 1, entries }))
+  const memorySame = (a, b) =>
+    String(a ?? '').replace(/\s+/g, ' ').trim() === String(b ?? '').replace(/\s+/g, ' ').trim()
   /** convId → 推帧函数：挂着不结束的流，等 ai_chat_cancel 来收尾 */
   const aiPending = new Map()
   /** MCP 确认记录：**只在内存**（Rust `McpState.confirmed` 同生命周期，刷新即清） */
@@ -509,6 +523,72 @@
           }
         }
         return Promise.resolve({ totalTokens, sinceTokens, knownMessages, unknownMessages })
+      }
+      // —— F-36：AI 记忆域写路径下沉 Rust（memory_add / edit / remove / replace）。
+      //    形状照 `ai::memory::MemoryResult`；落盘到同一 `modulo.__stubdoc.modulo.memory.v1`，
+      //    既有 E2E 对盘上内容的断言继续成立。
+      case 'memory_add': {
+        const entries = memoryStubLoad()
+        const text = String(args?.text ?? '').trim()
+        const rejected = []
+        if (!text) rejected.push('要记的事是空的')
+        else if (text.length > 200) rejected.push('这一条太长（上限 200 字）—— 超长不截断，请你精简后再说一次')
+        else if (entries.some((e) => memorySame(e.text, text))) rejected.push('这条已经记过了')
+        else if (entries.length >= 40) rejected.push('最多记 40 条 —— 先去设置里删掉几条旧记忆')
+        if (!rejected.length) {
+          const base = 'm' + Date.now().toString(36)
+          let id = base
+          let n = 1
+          while (entries.some((e) => e.id === id)) id = `${base}-${n++}`
+          const source = args?.source === 'agent' || args?.source === 'manual' ? args.source : undefined
+          entries.push({ id, text, at: Math.floor(Date.now() / 1000), ...(source ? { source } : {}) })
+          memoryStubSave(entries)
+        }
+        return Promise.resolve({ entries, rejected })
+      }
+      case 'memory_edit': {
+        const entries = memoryStubLoad()
+        const id = String(args?.id ?? '')
+        const text = String(args?.text ?? '').trim()
+        const idx = entries.findIndex((e) => e.id === id)
+        const rejected = []
+        if (idx < 0) rejected.push('这条记忆已经不在了（可能刚被删）')
+        else if (!text) rejected.push('要记的事是空的')
+        else if (text.length > 200) rejected.push('这一条太长（上限 200 字）—— 超长不截断，请你精简后再说一次')
+        else if (entries.some((e, i) => i !== idx && memorySame(e.text, text))) rejected.push('这条已经记过了')
+        if (!rejected.length) {
+          entries[idx] = { ...entries[idx], text }
+          memoryStubSave(entries)
+        }
+        return Promise.resolve({ entries, rejected })
+      }
+      case 'memory_remove': {
+        const id = String(args?.id ?? '')
+        const entries = memoryStubLoad().filter((e) => e.id !== id)
+        memoryStubSave(entries)
+        return Promise.resolve({ entries, rejected: [] })
+      }
+      case 'memory_replace': {
+        const list = Array.isArray(args?.entries) ? args.entries : []
+        const seen = new Set()
+        const entries = []
+        for (const it of list) {
+          if (!it || typeof it !== 'object') continue
+          const id = typeof it.id === 'string' ? it.id : ''
+          const text = typeof it.text === 'string' ? it.text.trim() : ''
+          if (!id || !text || seen.has(id)) continue
+          seen.add(id)
+          const source = it.source === 'agent' || it.source === 'manual' ? it.source : undefined
+          entries.push({
+            id,
+            text,
+            at: typeof it.at === 'number' && Number.isFinite(it.at) ? it.at : 0,
+            ...(source ? { source } : {}),
+          })
+          if (entries.length >= 40) break
+        }
+        memoryStubSave(entries)
+        return Promise.resolve({ entries, rejected: [] })
       }
       // —— MCP 三条命令（J1 执行半）。形状照 Rust `ai::mcp::client` 的 serde camelCase
       //    逐字段一致（`ToolOut` / `ToolsOut` / `CallOut`），**报错文案照 Rust 的两句**

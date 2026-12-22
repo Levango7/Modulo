@@ -65,7 +65,7 @@ const artifactTarget = inject<{
 const artifactEdit = inject<{
   canEdit: (t: ArtifactTarget) => boolean
   value: (t: ArtifactTarget) => string | null
-  save: (t: ArtifactTarget, text: string) => string | null
+  save: (t: ArtifactTarget, text: string) => string | null | Promise<string | null>
 } | null>('artifactEdit', null)
 
 const list = computed(() => api?.tasks.value ?? [])
@@ -130,9 +130,9 @@ function cancelEditArtifact(): void {
   editError.value = null
 }
 
-function saveEditArtifact(a: TaskArtifact): void {
+async function saveEditArtifact(a: TaskArtifact): Promise<void> {
   if (!a.target || !artifactEdit) return
-  const err = artifactEdit.save(a.target, editDraft.value)
+  const err = await artifactEdit.save(a.target, editDraft.value)
   if (err) {
     editError.value = err
     return

@@ -73,8 +73,8 @@ export interface ActionExecDeps {
 export interface ActionExecApi {
   /** 动作 / 工具调用共用的校验上下文 */
   actionCtx(): ActionContext
-  /** 唯一写入口（提议「照做」逐条走它；原生工具经 `runStep` 也走它） */
-  apply(a: AiAction, scope: ActionScope): ApplyOutcome
+  /** 唯一写入口（提议「照做」逐条走它；原生工具经 `runStep` 也走它）；F-36 起异步 */
+  apply(a: AiAction, scope: ActionScope): Promise<ApplyOutcome>
   /** 一步工具调用：判定 → 审批 → 执行 → 结算全在 `toolExec` 里 */
   runStep(step: ToolStepLike, ask: ToolAsk, scope: ActionToolScope): Promise<ToolResult>
 }
@@ -98,7 +98,7 @@ function idsOf(list: readonly { id: string }[]): Set<string> {
  * 目标 id 只从**本次写入的真实返回 / 前后差**里取：拿不到就空着（例如数据在、
  * 那张卡已不在版面上），绝不按标签或顺序猜一个。
  */
-function applyAction(deps: ActionExecDeps, a: AiAction, scope: ActionScope): ApplyOutcome {
+async function applyAction(deps: ActionExecDeps, a: AiAction, scope: ActionScope): Promise<ApplyOutcome> {
   // 多实例定点：instanceId 先解析成板上那个 item 的 (module, instance)，找不到就如实报错
   const instId = 'instanceId' in a ? a.instanceId : undefined
   const inst = instId ? deps.store.doc.value.items.find((it) => it.id === instId) : undefined
@@ -179,7 +179,7 @@ function applyAction(deps: ActionExecDeps, a: AiAction, scope: ActionScope): App
   if (a.type === 'memory.add') {
     // M1：来源由写入口写明（对话里 AI 提议、用户点头）；旧入口不传 = 未记录
     const before = idsOf(deps.memory.entries.value)
-    const rejected = deps.memory.add(a.text, { source: 'agent' })
+    const rejected = await deps.memory.add(a.text, { source: 'agent' })
     if (rejected.length) throw new Error(rejected.join('；'))
     // 判重拒收在上面就抛了；走到这里必然新增了一条，差分拿得到它的 id
     const id = addedIdOf(before, deps.memory.entries.value)
