@@ -67,7 +67,7 @@ import {
   type ArtifactView,
 } from './vue/artifactPanel'
 import { createAiSessions } from './vue/useAiSessions'
-import { createKnowledge } from './vue/useKnowledge'
+import { createKnowledge, createKnowledgeRemote } from './vue/useKnowledge'
 import { createMemory, createMemoryRemote } from './vue/useMemory'
 import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
@@ -82,7 +82,7 @@ import { excerptWithSkills, type Skill } from './vue/skills'
 import type { MemoryEntry } from './vue/aiMemory'
 import { toolSpecs } from './vue/aiActions'
 import type { ArtifactTarget, TaskResumeRequest } from './vue/tasks'
-import { createSkills } from './vue/useSkills'
+import { createSkills, createSkillsRemote } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
 import { createMcp } from './vue/useMcp'
 import { createMcpExecution } from './vue/useMcpExecution'
@@ -636,10 +636,10 @@ const aiSessions = createAiSessions()
 provide('aiSessions', aiSessions)
 /**
  * 「资料」的共享状态（PR-F1 知识库第一格）：栏里列它、聊天里 `@` 它 —— 两处同一份。
- * 落盘走同一个 `storage`（与卡片数据、AI 配置一条闸门），所以它是本机数据，
- * 跟着备份/同步那套走，不另开通道。
+ * F-37：桌面端写路径走 Rust 命令（`knowledge_*`，Rust 校验 + 原子落盘），web 端走 storage
+ * 适配器；两端共用异步 `KnowledgeApi`。见 §12.183。
  */
-const knowledge = createKnowledge(storage)
+const knowledge = isDesktop ? createKnowledgeRemote(storage) : createKnowledge(storage)
 provide('knowledge', knowledge)
 /**
  * 「任务账本」的共享状态（C3）：对话坞建任务 / 结算，任务页读它 —— 两处同一份。
@@ -708,10 +708,9 @@ const memory = isDesktop ? createMemoryRemote(storage) : createMemory(storage)
 provide('memory', memory)
 /**
  * 「技能」的共享状态（PR-F3 生态位第三格）：左栏列它、聊天里 `@` 它 —— 两处同一份。
- * 与资料 / 定时任务走同一条 `storage` 闸门，落盘键登记进 `DATA_KEYS`；
- * 没有执行体、没有自动跑，只是一份本地提示词模板清单（§12.68）。
+ * F-37：桌面端写路径走 Rust 命令（`skills_*`），web 端走 storage 适配器；共用异步 `SkillsApi`。
  */
-const skills = createSkills(storage)
+const skills = isDesktop ? createSkillsRemote(storage) : createSkills(storage)
 provide('skills', skills)
 /**
  * F-28：把记忆 / 资料 / 技能接进同一条内容撤销栈 —— 任务页直接改这三类库，Ctrl+Z 也能退回去。
@@ -736,8 +735,8 @@ contentHistory.setExtra({
   restore: (s) => {
     const snap = s as LibrarySnapshot
     void memory.replaceAll(snap.memory)
-    knowledge.replaceAll(snap.docs)
-    skills.replaceAll(snap.skills)
+    void knowledge.replaceAll(snap.docs)
+    void skills.replaceAll(snap.skills)
   },
 })
 /**
@@ -1095,12 +1094,13 @@ async function artifactEditSave(t: ArtifactTarget, text: string): Promise<string
   // F-28：库内编辑不进 cardData 的 deep watch，改之前先拍快照、成功后登记一步外部改动
   if (t.kind === 'memory' || t.kind === 'knowledge' || t.kind === 'skill') {
     const before = contentHistory.extraSnapshot()
-    const err =
+    const err = (
       t.kind === 'memory'
-        ? (await memory.edit(t.id, text)).join('；')
+        ? await memory.edit(t.id, text)
         : t.kind === 'knowledge'
-          ? knowledge.editText(t.id, text).join('；')
-          : skills.editText(t.id, text).join('；')
+          ? await knowledge.editText(t.id, text)
+          : await skills.editText(t.id, text)
+    ).join('；')
     if (!err) contentHistory.recordExternal(before)
     return err || null
   }

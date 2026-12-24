@@ -188,7 +188,7 @@ async function applyAction(deps: ActionExecDeps, a: AiAction, scope: ActionScope
   if (a.type === 'knowledge.add') {
     // 走资料自己的入库闸门；拒收理由逐条回给回喂那条消息
     const before = idsOf(deps.knowledge.docs.value)
-    const rejected = deps.knowledge.add([{ name: a.name, text: a.text }])
+    const rejected = await deps.knowledge.add([{ name: a.name, text: a.text }])
     if (rejected.length) throw new Error(rejected.join('；'))
     const id = addedIdOf(before, deps.knowledge.docs.value)
     return id ? { target: { kind: 'knowledge', id } } : {}
@@ -196,7 +196,7 @@ async function applyAction(deps: ActionExecDeps, a: AiAction, scope: ActionScope
   if (a.type === 'skill.add') {
     // 同款：技能闸门在 addSkills 里
     const before = idsOf(deps.skills.skills.value)
-    const rejected = deps.skills.add([{ name: a.name, text: a.text }])
+    const rejected = await deps.skills.add([{ name: a.name, text: a.text }])
     if (rejected.length) throw new Error(rejected.join('；'))
     const id = addedIdOf(before, deps.skills.skills.value)
     return id ? { target: { kind: 'skill', id } } : {}

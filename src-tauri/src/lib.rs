@@ -413,6 +413,18 @@ pub fn run() {
             ai::memory::memory_edit,
             ai::memory::memory_remove,
             ai::memory::memory_replace,
+            // F-37：资料域 / 技能域写路径下沉 Rust（add / edit / remove / clear / replace）；
+            // 调用点全在 `src/vue/useKnowledge.ts` / `useSkills.ts`（桌面）。
+            ai::knowledge::knowledge_add,
+            ai::knowledge::knowledge_edit,
+            ai::knowledge::knowledge_remove,
+            ai::knowledge::knowledge_clear,
+            ai::knowledge::knowledge_replace,
+            ai::skills::skills_add,
+            ai::skills::skills_edit,
+            ai::skills::skills_remove,
+            ai::skills::skills_clear,
+            ai::skills::skills_replace,
             // J1 执行半：注册与前端调用点同笔。三条 MCP 命令的调用点全在
             // `src/vue/useMcpExecution.ts`（字面 invoke —— `scripts/cmd-surface.mjs` 只认字面），
             // 由对话坞的 agent 循环经它列清单 / 调工具 / 记确认。

@@ -2141,6 +2141,13 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     await input!.uploadFile(file)
     await page.waitForSelector('[data-doc]', { timeout: 10000 })
     expect(await text(page, '[data-doc]')).toContain('验收清单.md')
+    // F-37：桌面端资料写入走 Rust 命令（knowledge_add），不再经 write_doc 落 knowledge 键
+    const kCalls = await calls(page)
+    expect(kCalls.some((c) => c.cmd === 'knowledge_add'), '导入应经 knowledge_add').toBe(true)
+    expect(
+      kCalls.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.knowledge.v1'),
+      '资料落盘不应再经 write_doc',
+    ).toBe(false)
 
     // **唯一宿主**断言（reviewer I-3，2026-11-29）：资料在 DOM 里只能有一份。
     // 会话栏若还留着资料节，它用 v-show 隐藏 —— `querySelector` 照样命中那一枚隐藏副本，
@@ -2193,6 +2200,11 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(await exists(page, '[data-doc]'), '第一次点击不删').toBe(true)
     await click(page, '[aria-label^="移除资料"]')
     await page.waitForFunction(() => !document.querySelector('[data-doc]'), { timeout: 5000 })
+    expect((await calls(page)).some((c) => c.cmd === 'knowledge_remove'), '移除走 knowledge_remove').toBe(true)
+    expect(
+      (await calls(page)).some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.knowledge.v1'),
+      '移除不应回落 write_doc',
+    ).toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -2696,6 +2708,13 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     await click(page, '[data-skill-submit]')
     await page.waitForSelector('[data-skill]', { timeout: 10000 })
     expect(await text(page, '[data-skill]')).toContain('周报助手')
+    // F-37：桌面端技能写入走 Rust 命令（skills_add），不再经 write_doc 落 skills 键
+    const sCalls = await calls(page)
+    expect(sCalls.some((c) => c.cmd === 'skills_add'), '存技能应经 skills_add').toBe(true)
+    expect(
+      sCalls.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.skills.v1'),
+      '技能落盘不应再经 write_doc',
+    ).toBe(false)
 
     // 点开看到的就是 @ 选中时展开的那一段全文（不是摘录、不是另一种样子）
     await click(page, '[data-skill]')
@@ -2741,6 +2760,11 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(await exists(page, '[data-skill]'), '第一次点击不删').toBe(true)
     await click(page, '[aria-label^="移除技能"]')
     await page.waitForFunction(() => !document.querySelector('[data-skill]'), { timeout: 5000 })
+    expect((await calls(page)).some((c) => c.cmd === 'skills_remove'), '移除走 skills_remove').toBe(true)
+    expect(
+      (await calls(page)).some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.skills.v1'),
+      '技能移除不应回落 write_doc',
+    ).toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -3041,6 +3065,17 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
       },
       { timeout: 15000 },
     )
+    // F-37：两条 AI 写入也走 Rust 域命令，不再经 write_doc
+    const cmdCalls = await calls(page)
+    expect(cmdCalls.some((c) => c.cmd === 'knowledge_add')).toBe(true)
+    expect(cmdCalls.some((c) => c.cmd === 'skills_add')).toBe(true)
+    expect(
+      cmdCalls.some(
+        (c) =>
+          c.cmd === 'write_doc' &&
+          (c.args.name === 'modulo.knowledge.v1' || c.args.name === 'modulo.skills.v1'),
+      ),
+    ).toBe(false)
     // 刷新还在：从盘上读回来并**列出来**（不是只在内存里）。
     // 资料住在知识库页、技能住在会话栏 —— 两处分别断言，别让一处去等另一处的 DOM。
     await page.reload({ waitUntil: 'domcontentloaded' })

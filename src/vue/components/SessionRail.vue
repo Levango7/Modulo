@@ -162,8 +162,8 @@ function startSkillAdd(): void {
   skillNotice.value = null
 }
 
-function submitSkill(): void {
-  const why = skills.add([{ name: skillName.value, text: skillText.value }])
+async function submitSkill(): Promise<void> {
+  const why = await skills.add([{ name: skillName.value, text: skillText.value }])
   skillNotice.value = why.length ? why.join('；') : null
   if (!why.length) {
     skillName.value = ''
@@ -184,7 +184,7 @@ function dropSkill(id: string): void {
   }
   confirmSkill.value = null
   if (openSkill.value === id) openSkill.value = null
-  skills.remove(id)
+  void skills.remove(id)
 }
 
 /** 两步删除：第一次点只标记，第二次点同一行才真删（与坞原历史面板同一手法） */
