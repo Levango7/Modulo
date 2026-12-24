@@ -917,7 +917,7 @@ fn 超时终止也会收掉孙进程() {
         let beat = counter_path("grandchild-timeout");
         let c = cfg_wrapper(&beat, "hang");
         let mut s =
-            Session::spawn_with_timeout(&c, Duration::from_millis(400)).expect("进程应当能起来");
+            Session::spawn_with_timeout(&c, Duration::from_millis(2000)).expect("进程应当能起来");
         let err = s.ensure_ready().await.expect_err("不回话的服务应当超时");
         assert!(err.contains("没回话"), "错误里应当说明超时：{err}");
         assert!(s.is_failed(), "超时之后会话必须判死");

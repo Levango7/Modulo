@@ -11,6 +11,27 @@
 
 ## 未发布
 
+### F-37 本地写路径下沉 v2：资料域 + 技能域 Rust 命令（2026-12-24）
+
+- 新增 `src-tauri/src/ai/knowledge.rs` 与 `ai/skills.rs`：`knowledge_add/edit/remove/clear/replace`
+  与 `skills_add/edit/remove/clear/replace` 十条 Rust 命令（资料 12 份 / 200 名 / 20000 字截断；
+  技能 12 条 / 40 名 / 正文 1200 码点且 1200 UTF-16 双闸门；CRLF / NUL / 非 UTF-8 / 同名拒收；
+  拒收文案与 TS 纯层逐字一致；`storage::write_doc_raw` 原子写；add 仅新增时写、edit 仅成功
+  时写、remove/clear/replace 无条件写）。
+- `KnowledgeApi` / `SkillsApi` 异步化；`useKnowledge.ts` / `useSkills.ts` 新增
+  `createKnowledgeRemote` / `createSkillsRemote` 与字面 invoke bridge（桌面端权威镜像；
+  部分入库 + 拒收时仍同步权威列表；bridge 抛错不脏镜像）；`App.vue` 按 `isDesktop` 选择；
+  `actionExec`、`KnowledgePanel`、`SessionRail`、任务页编辑适配异步；`lib.rs` 注册 10 条命令；
+  `tauri-stub.js` 同形实现并写同一 stub 文档。
+- 测试：Rust `ai::knowledge` +4、`ai::skills` +4（Rust 282 → 290）；TS `useKnowledge` /
+  `useSkills` 各 +3（单测 3324 → 3330 / 178 文件）；既有 E2E 加强为断言
+  `knowledge_add/skills_add/knowledge_remove/skills_remove` 真被调用且不经 `write_doc`。
+  顺手把 F-35 超时收容测试注入超时 400ms → 2000ms（并行全量跑下 cmd wrapper 启动偶发慢）。
+- 边界：仍只覆盖桌面端记忆 / 资料 / 技能三个纯文本域；卡片 / 版面 / 设置 / 任务账本仍在 TS；
+  web 端仍走 localStorage JS；审批语义未变；通用 `write_doc` 仍保留；判据④仍为部分成立。
+- 单测 3324 → 3330 / 178 文件（+6）、E2E 255 不变、覆盖 95.26% → 95.28%、JS 838.22 → 840.2 kB、
+  CSS 214.48 kB 不变、Rust 282 → 290（+8）。
+
 ### F-36 本地写路径下沉 v1：AI 记忆域 Rust 命令（2026-12-22）
 
 - 判据④「本地 JS 写路径下沉 Rust」首刀：新增 `src-tauri/src/ai/memory.rs`，把
