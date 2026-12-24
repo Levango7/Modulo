@@ -243,8 +243,10 @@ schema 预留 `owner` / `revision` / `externalRunId`：一旦节点执行，任�
    作首个垂直切片（`modulo.memory.v1` 的 add / edit / remove / replace 由 Rust 命令校验
    并原子落盘，前端异步镜像；见 `ARCHITECTURE.md` §12.182）；**F-37（2026-12-24）** 续做
    资料域 + 技能域（`modulo.knowledge.v1` / `modulo.skills.v1` 的 add / edit / remove / clear /
-   replace 下沉 Rust，见 §12.183）；卡片 / 版面 / 设置 / 任务账本等其余域仍在 TS，属独立迁移，
-   不改变审批语义，也不宣称判据④成立。）
+   replace 下沉 Rust，见 §12.183）；**F-38（2026-12-25）** 续做 MCP 配置域
+   （`modulo.mcp.v1` 的 add / update / remove / toggle / gate 下沉 Rust，见 §12.184）；
+   卡片 / 版面 / AI 设置 / 任务账本等其余域仍在 TS，属独立迁移，不改变审批语义，也不宣称
+   判据④成立。）
 2. **本机文件 / 命令 / 网页工具**：做不做、由谁执行（MCP server / 新 Rust 网关 / 节点）、
    根目录与白名单怎么授权。（**默认不做**，等 C2 与边界裁决。）
 3. **审批粒度**：逐次 / 按工具会话级 / 按 server 级？（**默认逐次**适用于写与外部，

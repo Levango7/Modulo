@@ -159,9 +159,14 @@ const calls = (page: Page): Promise<WireCall[]> =>
       (window as unknown as { __STUB_CALLS__?: WireCall[] }).__STUB_CALLS__ ?? [],
   )
 
-/** 只看这份配置文档的 write_doc：启动时版面/同步/备份各自会写别的键，与 MCP 无关 */
+/** 只看这份配置文档的 write_doc：启动时版面/同步/备份各自会写别的键，与 MCP 无关。
+ *  F-38 起桌面端走 `mcp_config_*` 命令，配置文档不该再经通用 `write_doc` 落盘。 */
 const mcpWrites = async (page: Page): Promise<WireCall[]> =>
   (await calls(page)).filter((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.mcp.v1')
+
+/** F-38：MCP 配置域 Rust 命令调用记录 */
+const mcpConfigCalls = async (page: Page): Promise<WireCall[]> =>
+  (await calls(page)).filter((c) => c.cmd.startsWith('mcp_config_'))
 
 interface Doc {
   version: number
@@ -192,13 +197,17 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
     expect(await text(page, '[data-mcp="s1"] [data-mcp-command]')).toBe('npx -y "--root C:\\My Docs" extra')
     expect(await has(page, '[data-mcp-form]'), '保存成功表单要收起').toBe(false)
 
-    // write_doc 经串行队列在微任务里才真的 invoke，所以等命令出现而不是点完立刻读
+    // F-38：配置命令经 IPC 异步返回，等命令出现而不是点完立刻读
     await page.waitForFunction(
       () =>
-        (window as unknown as { __STUB_CALLS__?: { cmd: string; args: { name?: string } }[] })
-          .__STUB_CALLS__?.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.mcp.v1') === true,
+        (window as unknown as { __STUB_CALLS__?: { cmd: string }[] })
+          .__STUB_CALLS__?.some((c) => c.cmd === 'mcp_config_add') === true,
       { timeout: 10000 },
     )
+    expect(
+      (await mcpWrites(page)).length,
+      '配置文档必须走 mcp_config_add，不再经通用 write_doc',
+    ).toBe(0)
     const doc = await saved(page)
     expect(doc.gate).toBe(true)
     expect(doc.servers).toHaveLength(1)
@@ -222,6 +231,7 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
     const errs: string[] = []
     const page = await open(errs)
     const before = (await mcpWrites(page)).length
+    const beforeCalls = (await mcpConfigCalls(page)).length
 
     const bads: { label: string; field: 'name' | 'command' | 'args'; value: string; want: string }[] = [
       { label: '名字含 LF', field: 'name', value: '名\n字', want: '名字里不能有换行或 NUL' },
@@ -254,6 +264,10 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
     }
 
     expect((await mcpWrites(page)).length, '所有非法输入一次盘都不该写').toBe(before)
+    expect(
+      (await mcpConfigCalls(page)).length,
+      '每次保存都要真的走到 Rust 配置命令（拒收由 Rust 判定）',
+    ).toBe(beforeCalls + bads.length)
     expect((await saved(page)).servers).toEqual([])
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
@@ -296,7 +310,8 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
     const doc = await saved(page)
     expect(doc.servers).toHaveLength(1)
     expect(doc.servers[0]).toEqual(second)
-    expect((await mcpWrites(page)).length).toBeGreaterThan(0)
+    expect((await mcpConfigCalls(page)).some((c) => c.cmd === 'mcp_config_remove'), '真删走配置命令').toBe(true)
+    expect((await mcpWrites(page)).length, '不再经通用 write_doc 落配置文档').toBe(0)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -347,6 +362,10 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
     const back = await saved(page)
     expect(back.gate).toBe(true)
     expect(back.servers[0].enabled).toBe(true)
+    const cmds = (await mcpConfigCalls(page)).map((c) => c.cmd)
+    expect(cmds.filter((c) => c === 'mcp_config_gate').length).toBeGreaterThanOrEqual(1)
+    expect(cmds.filter((c) => c === 'mcp_config_toggle').length).toBeGreaterThanOrEqual(1)
+    expect((await mcpWrites(page)).length, '不再经通用 write_doc 落配置文档').toBe(0)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 

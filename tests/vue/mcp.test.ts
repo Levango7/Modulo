@@ -379,32 +379,32 @@ describe('useMcp：落盘与读档', () => {
     expect(mcp.servers.value.map((s) => s.name)).toEqual(['种下的'])
   })
 
-  it('add 成功即落盘，读回来是同一个列表', () => {
+  it('add 成功即落盘，读回来是同一个列表', async () => {
     const storage = memoryStorage()
     const mcp = createMcp(storage)
-    expect(mcp.add(draft())).toBeNull()
+    expect(await mcp.add(draft())).toBeNull()
     const raw = storage.get(MCP_DOC_KEY)
     expect(raw).toBeTruthy()
     expect(parseServers(raw).map((s) => s.name)).toEqual(['文件'])
   })
 
-  it('add 失败返回要念给用户的那句话，且不落盘', () => {
+  it('add 失败返回要念给用户的那句话，且不落盘', async () => {
     const storage = memoryStorage()
     const mcp = createMcp(storage)
-    const err = mcp.add(draft({ name: '' }))
+    const err = await mcp.add(draft({ name: '' }))
     expect(err).toContain('起个名字')
     expect(storage.get(MCP_DOC_KEY)).toBeNull()
   })
 
-  it('update / toggle / remove 都会落盘', () => {
+  it('update / toggle / remove 都会落盘', async () => {
     const storage = memoryStorage()
     const mcp = createMcp(storage)
-    mcp.add(draft())
-    expect(mcp.update('s1', draft({ name: '改名了' }))).toBeNull()
+    await mcp.add(draft())
+    expect(await mcp.update('s1', draft({ name: '改名了' }))).toBeNull()
     expect(parseServers(storage.get(MCP_DOC_KEY))[0]!.name).toBe('改名了')
-    mcp.toggle('s1', false)
+    await mcp.toggle('s1', false)
     expect(parseServers(storage.get(MCP_DOC_KEY))[0]!.enabled).toBe(false)
-    mcp.remove('s1')
+    await mcp.remove('s1')
     expect(parseServers(storage.get(MCP_DOC_KEY))).toEqual([])
   })
 })

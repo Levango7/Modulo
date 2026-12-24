@@ -23,6 +23,7 @@
 
 pub mod allow;
 pub mod client;
+pub mod config;
 mod containment;
 pub mod limits;
 pub mod policy;

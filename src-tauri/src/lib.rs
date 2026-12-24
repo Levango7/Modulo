@@ -431,6 +431,13 @@ pub fn run() {
             ai::mcp::client::mcp_list_tools,
             ai::mcp::client::mcp_call,
             ai::mcp::client::mcp_confirm,
+            // F-38：MCP 配置域写路径下沉 Rust（add / update / remove / toggle / gate）；
+            // 调用点全在 `src/vue/useMcp.ts`（桌面），同口径校验 + 原子落盘。
+            ai::mcp::config::mcp_config_add,
+            ai::mcp::config::mcp_config_update,
+            ai::mcp::config::mcp_config_remove,
+            ai::mcp::config::mcp_config_toggle,
+            ai::mcp::config::mcp_config_gate,
             // 一次性摘要（F-12 三期，2026-10-30）：调用点是对话坞的「摘要」动作，
             // 传 style='plain'；会议速记走的是 Rust 内部直接调用同一条实现（不经 IPC）。
             ai::openai_compat::ai_summarize,

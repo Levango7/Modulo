@@ -11,6 +11,24 @@
 
 ## 未发布
 
+### F-38 本地写路径下沉 v3：MCP 配置域 Rust 命令（2026-12-25）
+
+- 新增 `src-tauri/src/ai/mcp/config.rs`（+ `config_tests.rs`）：`mcp_config_add/update/remove/toggle/gate`
+  五条 Rust 命令，统一返回 `{servers, gate, error}`（拒收理由为同一句人话且不写盘）；`pure.rs` 的
+  `point_count` / `has_control` / `next_id` 升为 `pub(crate)` 复用；参数切分 / 三格字段校验 / 上限 /
+  id 最小空位 / gate 推导与 `mcpCore.ts` / `mcpDoc.ts` 逐字同口径；`storage::write_doc_raw` 原子写。
+- `McpApi` 五法异步化；`useMcp.ts` 新增 `createMcpRemote` 与字面 invoke bridge
+  （`mcp_config_*`；权威镜像 servers / gate；error 原样回传、抛错不脏镜像、坏响应兜底）；
+  `App.vue` 按 `isDesktop` 选择；`McpSection` / `LoomSection` 适配 await；`lib.rs` 注册 5 条命令；
+  `tauri-stub.js` 同形实现写同一 stub 文档。
+- 测试：Rust `ai::mcp::config` +3（290 → 293）；TS `useMcp` +7（3330 → 3333 / 178 文件，`useMcp.ts`
+  分支覆盖保持 100%）；MCP 配置面 / 执行半 / 对话坞消费 22 条 E2E 全绿，配置面用例加强为断言
+  `mcp_config_*` 真被调用、非法输入也走到 Rust 命令判定且不经 `write_doc` 落 `modulo.mcp.v1`。
+- 边界：只覆盖 MCP 配置文档；执行链 `mcp_confirm / mcp_list_tools / mcp_call` 行为与审批语义未变；
+  卡片 / 版面 / AI 设置 / 任务账本仍在 TS；web 仍走 localStorage；通用 `write_doc` 保留；判据④仍部分成立。
+- 单测 3330 → 3333 / 178 文件（+3）、E2E 255 不变、覆盖 95.28% → 95.30%、JS 840.2 → 841.38 kB、
+  CSS 214.48 kB 不变、Rust 290 → 293（+3）。
+
 ### F-37 本地写路径下沉 v2：资料域 + 技能域 Rust 命令（2026-12-24）
 
 - 新增 `src-tauri/src/ai/knowledge.rs` 与 `ai/skills.rs`：`knowledge_add/edit/remove/clear/replace`
