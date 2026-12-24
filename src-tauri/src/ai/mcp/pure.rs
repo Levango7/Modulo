@@ -26,14 +26,14 @@ pub struct ServerCfg {
 }
 
 /// 码点计数。尺子只用 `.count()`（本仓为 `chars().take().collect()` 栽过 0xC0000139）。
-fn point_count(s: &str) -> usize {
+pub(crate) fn point_count(s: &str) -> usize {
     s.chars().count()
 }
 
 /// 换行 / 回车 / NUL / U+2028（行分隔符）/ U+2029（段分隔符）一律拒收：命令要交给进程执行，
 /// 静默改写 argv 比报错更危险。U+2028/U+2029 在 JS 的 `\s` 里算行终止符，但 splitArgs 只认
 /// 空格/制表 —— 不放行会让「编辑→保存」往返静默改写 argv，且 Rust spawn 侧会原样传，跨层分叉。
-fn has_control(s: &str) -> bool {
+pub(crate) fn has_control(s: &str) -> bool {
     s.chars()
         .any(|c| c == '\n' || c == '\r' || c == '\0' || c == '\u{2028}' || c == '\u{2029}')
 }
@@ -45,7 +45,7 @@ fn valid_id(s: &str) -> bool {
 }
 
 /// 取最小空位：`s1`、`s2`……删了再加不会一路涨。
-fn next_id(taken: &[ServerCfg]) -> String {
+pub(crate) fn next_id(taken: &[ServerCfg]) -> String {
     let mut n = 1usize;
     while taken.iter().any(|x| x.id == format!("s{n}")) {
         n += 1;

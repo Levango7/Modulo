@@ -232,6 +232,108 @@
   }
   const skillsStubSave = (skills) =>
     localStorage.setItem(SKILLS_STUB_KEY, JSON.stringify({ schemaVersion: 1, skills }))
+  /** F-38：MCP 配置域 Rust 写命令的桩（与 ai::mcp::config 同形 `{servers, gate, error}`） */
+  const MCP_STUB_KEY = 'modulo.__stubdoc.modulo.mcp.v1'
+  const mcpStubHasControl = (s) => /[\n\r\0\u2028\u2029]/.test(s)
+  const mcpStubSplit = (text) => {
+    const out = []
+    let cur = ''
+    let quoted = false
+    let started = false
+    for (const ch of String(text ?? '')) {
+      if (ch === '"') {
+        quoted = !quoted
+        started = true
+        continue
+      }
+      if (!quoted && (ch === ' ' || ch === '\t')) {
+        if (started) {
+          out.push(cur)
+          cur = ''
+          started = false
+        }
+        continue
+      }
+      cur += ch
+      started = true
+    }
+    if (quoted) return { ok: false, error: '参数里的双引号没有配对' }
+    if (started) out.push(cur)
+    return { ok: true, args: out }
+  }
+  const mcpStubCheck = (name, command, args) => {
+    const nameTrim = String(name ?? '').trim()
+    if (!nameTrim) return { ok: false, error: '给它起个名字，方便在列表里认出来' }
+    if (mcpStubHasControl(nameTrim)) return { ok: false, error: '名字里不能有换行或 NUL' }
+    const nameLen = stubPoints(nameTrim)
+    if (nameLen > 40) return { ok: false, error: `名字最多 40 个字（现在 ${nameLen} 个）` }
+    const cmdTrim = String(command ?? '').trim()
+    if (!cmdTrim) return { ok: false, error: '命令不能为空，比如 npx' }
+    if (mcpStubHasControl(cmdTrim)) return { ok: false, error: '命令里不能有换行或 NUL' }
+    if (cmdTrim.includes('"')) return { ok: false, error: '命令里不能有双引号' }
+    if (cmdTrim.includes('\u3000')) return { ok: false, error: '命令里有全角空格，换成半角空格' }
+    const cmdLen = stubPoints(cmdTrim)
+    if (cmdLen > 260) return { ok: false, error: `命令最多 260 个字（现在 ${cmdLen} 个）` }
+    if (args.length > 12) return { ok: false, error: `参数最多 12 个（现在 ${args.length} 个）` }
+    for (let i = 0; i < args.length; i += 1) {
+      const a = args[i]
+      if (mcpStubHasControl(a)) return { ok: false, error: `第 ${i + 1} 个参数里有换行或 NUL` }
+      if (a.includes('"')) return { ok: false, error: `第 ${i + 1} 个参数里有双引号，这一层不支持转义` }
+      if (a.includes('\u3000')) return { ok: false, error: `第 ${i + 1} 个参数里有全角空格，换成半角空格` }
+      if (stubPoints(a) > 260) return { ok: false, error: `第 ${i + 1} 个参数太长（最多 260 个字）` }
+    }
+    return { ok: true, value: { name: nameTrim, command: cmdTrim, args: args.slice() } }
+  }
+  const mcpStubNextId = (list) => {
+    let n = 1
+    while (list.some((s) => s.id === `s${n}`)) n += 1
+    return `s${n}`
+  }
+  const mcpStubClean = (row, taken) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return null
+    if (typeof row.name !== 'string' || typeof row.command !== 'string') return null
+    if (!Array.isArray(row.args) || row.args.some((a) => typeof a !== 'string')) return null
+    const checked = mcpStubCheck(row.name, row.command, row.args)
+    if (!checked.ok) return null
+    const id =
+      typeof row.id === 'string' && /^s[1-9][0-9]*$/.test(row.id) && !taken.some((s) => s.id === row.id)
+        ? row.id
+        : mcpStubNextId(taken)
+    return { id, enabled: row.enabled === true, ...checked.value }
+  }
+  const mcpStubLoad = () => {
+    let data = null
+    try {
+      data = JSON.parse(localStorage.getItem(MCP_STUB_KEY) ?? 'null')
+    } catch {
+      data = null
+    }
+    const rows = Array.isArray(data)
+      ? data
+      : data && typeof data === 'object' && Array.isArray(data.servers)
+        ? data.servers
+        : []
+    const servers = []
+    for (const row of rows) {
+      if (servers.length >= 8) break
+      const clean = mcpStubClean(row, servers)
+      if (clean) servers.push(clean)
+    }
+    const explicit =
+      data && typeof data === 'object' && !Array.isArray(data) && typeof data.gate === 'boolean'
+        ? data.gate
+        : null
+    const gate = explicit !== null ? explicit : servers.some((s) => s.enabled)
+    return { servers, gate }
+  }
+  const mcpStubSave = (servers, gate) =>
+    localStorage.setItem(MCP_STUB_KEY, JSON.stringify({ version: 1, gate, servers }))
+  const mcpStubResult = (servers, gate, error) => ({ servers, gate, error: error ?? null })
+  const mcpStubDraft = (draft) => {
+    const split = mcpStubSplit(draft?.args)
+    if (!split.ok) return { ok: false, error: split.error }
+    return mcpStubCheck(draft?.name, draft?.command, split.args)
+  }
   /** convId → 推帧函数：挂着不结束的流，等 ai_chat_cancel 来收尾 */
   const aiPending = new Map()
   /** MCP 确认记录：**只在内存**（Rust `McpState.confirmed` 同生命周期，刷新即清） */
@@ -841,6 +943,51 @@
         const skills = skillStubClean(list)
         skillsStubSave(skills)
         return Promise.resolve({ skills, rejected: [] })
+      }
+      // —— F-38 MCP 配置域写命令（与 ai::mcp::config 同形 `{servers, gate, error}`）——
+      case 'mcp_config_add': {
+        const doc = mcpStubLoad()
+        if (doc.servers.length >= 8) {
+          return Promise.resolve(mcpStubResult(doc.servers, doc.gate, '最多 8 个服务，先删一个再加'))
+        }
+        const checked = mcpStubDraft(args?.draft)
+        if (!checked.ok) return Promise.resolve(mcpStubResult(doc.servers, doc.gate, checked.error))
+        const next = doc.servers.concat({ id: mcpStubNextId(doc.servers), enabled: true, ...checked.value })
+        mcpStubSave(next, doc.gate)
+        return Promise.resolve(mcpStubResult(next, doc.gate))
+      }
+      case 'mcp_config_update': {
+        const doc = mcpStubLoad()
+        const id = String(args?.id ?? '')
+        if (!doc.servers.some((s) => s.id === id)) {
+          return Promise.resolve(mcpStubResult(doc.servers, doc.gate, '这条服务已经不在了，刷新一下列表'))
+        }
+        const checked = mcpStubDraft(args?.draft)
+        if (!checked.ok) return Promise.resolve(mcpStubResult(doc.servers, doc.gate, checked.error))
+        const next = doc.servers.map((s) => (s.id === id ? { ...s, ...checked.value } : s))
+        mcpStubSave(next, doc.gate)
+        return Promise.resolve(mcpStubResult(next, doc.gate))
+      }
+      case 'mcp_config_remove': {
+        const doc = mcpStubLoad()
+        const id = String(args?.id ?? '')
+        const next = doc.servers.filter((s) => s.id !== id)
+        mcpStubSave(next, doc.gate)
+        return Promise.resolve(mcpStubResult(next, doc.gate))
+      }
+      case 'mcp_config_toggle': {
+        const doc = mcpStubLoad()
+        const id = String(args?.id ?? '')
+        const enabled = args?.enabled === true
+        const next = doc.servers.map((s) => (s.id === id ? { ...s, enabled } : s))
+        mcpStubSave(next, doc.gate)
+        return Promise.resolve(mcpStubResult(next, doc.gate))
+      }
+      case 'mcp_config_gate': {
+        const doc = mcpStubLoad()
+        const gate = args?.enabled === true
+        mcpStubSave(doc.servers, gate)
+        return Promise.resolve(mcpStubResult(doc.servers, gate))
       }
       // —— MCP 三条命令（J1 执行半）。形状照 Rust `ai::mcp::client` 的 serde camelCase
       //    逐字段一致（`ToolOut` / `ToolsOut` / `CallOut`），**报错文案照 Rust 的两句**

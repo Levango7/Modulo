@@ -134,12 +134,12 @@ function forgetRow(id: string): void {
   confirmError.value = dropKey(confirmError.value, id)
 }
 
-function submit(): void {
+async function submit(): Promise<void> {
   const f = form.value
   if (!f) return
   // 变更前的快照：只有"连法"变了才清（见 forgetRow 头注释）
   const before = f.id === null ? null : (servers.value.find((s) => s.id === f.id) ?? null)
-  const err = f.id === null ? add(f.draft) : update(f.id, f.draft)
+  const err = f.id === null ? await add(f.draft) : await update(f.id, f.draft)
   if (err) {
     error.value = err
     return
@@ -152,13 +152,13 @@ function submit(): void {
   error.value = null
 }
 
-function removeOne(id: string): void {
+async function removeOne(id: string): Promise<void> {
   if (confirmDelete.value !== id) {
     confirmDelete.value = id
     return
   }
   confirmDelete.value = null
-  remove(id)
+  await remove(id)
   // 条目没了：确认态与清单缓存都失去归属，留着只会让「已允许」挂在一个不存在的服务上
   forgetRow(id)
   // 正在编辑的那条被删掉了：表单必须跟着收，否则「保存」会打在一个已经不存在的 id 上
@@ -173,9 +173,9 @@ function removeOne(id: string): void {
  * 启停：顺手把「确认删除」撤掉，免得它跨操作一直挂着、下一次点击就成了误删。
  * 这里 `enabled` **一定**变了（调用点传的是 `!s.enabled`），所以无条件 forget —— 对应上述第 3 条。
  */
-function toggleOne(s: McpServer): void {
+async function toggleOne(s: McpServer): Promise<void> {
   confirmDelete.value = null
-  toggle(s.id, !s.enabled)
+  await toggle(s.id, !s.enabled)
   forgetRow(s.id)
 }
 

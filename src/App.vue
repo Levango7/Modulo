@@ -84,7 +84,7 @@ import { toolSpecs } from './vue/aiActions'
 import type { ArtifactTarget, TaskResumeRequest } from './vue/tasks'
 import { createSkills, createSkillsRemote } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
-import { createMcp } from './vue/useMcp'
+import { createMcp, createMcpRemote } from './vue/useMcp'
 import { createMcpExecution } from './vue/useMcpExecution'
 import { AI_DOC_KEY, parseAiAutoCorrect, parseAiBudget, parseAiDoc } from './vue/aiSettings'
 import type { GlobalUsageStats } from './vue/tokenBudget'
@@ -797,7 +797,7 @@ provide('workflow', workflow)
  * `McpState.confirmed` 没有查询命令、重启即清），因此它也必须单例 —— 每个组件各持一份，
  * 就会各自以为"已确认"而 Rust 那边只认其中一次的记录。
  */
-const mcp = createMcp(storage)
+const mcp = isDesktop ? createMcpRemote(storage) : createMcp(storage)
 provide('mcp', mcp)
 const mcpExecution = createMcpExecution()
 provide('mcpExecution', mcpExecution)
