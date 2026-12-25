@@ -27,11 +27,14 @@ export const DESKTOP_FETCH_TIMEOUT_MS = 10000
 export const AI_SUMMARIZE_TIMEOUT_MS = 120000
 export const AI_PROBE_TIMEOUT_MS = 3000
 export const AI_CONNECT_TIMEOUT_MS = 5000
+export const AI_STREAM_IDLE_TIMEOUT_MS = 120000
+export const AI_RETRY_BASE_MS = 500
 export const MAX_URL_LENGTH = 300
 export const MAX_HTTP_BODY_BYTES = 1048576
 export const MAX_FEED_BODY_BYTES = 262144
 export const MCP_CALL_TIMEOUT_MS = 30000
-export const MCP_MAX_ROUNDS = 4
+export const MCP_MAX_ROUNDS = 12
+export const AI_RETRY_MAX = 2
 
 /**
  * 允许外连的源清单（生产 CSP 的 `connect-src`）。

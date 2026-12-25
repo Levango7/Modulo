@@ -23,8 +23,8 @@ use super::keys;
 // E3：消息与附件两个类型搬进 protocol（纯函数的家）—— 命令签名与线上字段一字不变，
 // 这里只是把它们重新导出，`ai::openai_compat::Msg` 的老路径继续可用。
 use super::protocol::{
-    compose_messages, humanize_connect, humanize_status, validate_base_url, BASE_NOT_ALLOWED,
-    CONNECT_FAILED, HTTP_CLIENT_FAILED, READ_STREAM_FAILED,
+    compose_messages, humanize_connect, humanize_status, retry_delay_ms, should_retry_status,
+    validate_base_url, BASE_NOT_ALLOWED, CONNECT_FAILED, HTTP_CLIENT_FAILED, READ_STREAM_FAILED,
 };
 pub use super::protocol::{Attachment, Msg};
 use super::request::chat_body;
@@ -32,7 +32,8 @@ use super::settings::{load_provider, load_settings, ProviderCfg, ProviderView};
 use super::sse::parse_sse_data_line;
 use super::tools::ToolCallAccumulator;
 
-/// 一次性摘要的整体超时；流式对话不设整体超时（长对话合法），只有连接超时。
+/// 一次性摘要的整体超时；流式对话不设整体超时（长对话合法），只有连接超时 + 流空闲超时
+/// （`ai_stream_idle()`：两次新块之间最长 120s，挂住的连接不会让 turn 永远 busy）。
 ///
 /// 数字不再写在这里：来自仓库根 `net-policy.json` 的 `timeouts.aiSummarizeMs`
 /// （见 `net_policy.rs`）。前端此前没有这一档的对应常量 —— 三档超时只在 Rust 侧，
@@ -56,6 +57,9 @@ fn new_conversation_id() -> String {
 
 /// TLS provider：进程内装一次。updater 等可能先装——Err（已装）忽略
 fn ensure_crypto_provider() {
+    // rustls 0.23.50+ 弃用 ring::default_provider（无后量子算法），但本仓 Cargo.toml 的
+    // rustls features 是 ["ring","tls12"]；换 aws-lc-rs 另立一刀，这里先显式保留 ring。
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
@@ -159,6 +163,7 @@ pub async fn ai_chat(
     let base = cfg.base_url.clone();
     let model = cfg.model.clone();
     let usage_stream = cfg.usage_stream;
+    let max_output_tokens = cfg.max_output_tokens;
     let task_conv = conv_id.clone();
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -167,10 +172,7 @@ pub async fn ai_chat(
         // C12 起 upsert 内部按「最后一个 user 起的尾部」增量合并，不会覆盖更早原文。
         // **附件正文不进历史**：历史是给人回看的，8k 字贴进气泡只会把列表拖慢；
         // 思考等级同理 —— 它是这一轮的说话方式，不是这段对话的内容（§12.65 如实记）。
-        let mut full: Vec<(String, String)> = messages
-            .iter()
-            .map(|m| (m.role.clone(), m.content.clone()))
-            .collect();
+        let mut full = history_view(&messages);
         // 真正发出去的那一份：需要时在最前面并入/插入一条 system
         let outgoing = compose_messages(messages, thinking.as_deref(), &attachments);
         // 第一条就是轮次：时间线要先有"第 n 轮"这一行，再谈里面发生了什么。
@@ -185,6 +187,7 @@ pub async fn ai_chat(
             outgoing,
             tools.as_deref(),
             usage_stream,
+            max_output_tokens,
             &token,
             &sink,
         )
@@ -246,6 +249,24 @@ pub fn ai_chat_cancel(conversation_id: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 标准工具消息（2026-12-21）落历史时的展示形投影：
+/// - `role:"tool"` → `user` + 「（工具结果）」前缀 —— `turnsFromHistory` 只认 user/assistant，
+///   且 `merge_messages` 用「最后一个 user」当追加边界；不折的话工具续轮的边界会错位到最初提问，
+///   把整段对话再追加一遍；
+/// - `assistant.tool_calls` 只留 content 原文（历史气泡没有工具调用块）。
+fn history_view(messages: &[Msg]) -> Vec<(String, String)> {
+    messages
+        .iter()
+        .map(|m| {
+            if m.role == "tool" {
+                ("user".to_string(), format!("（工具结果）{}", m.content))
+            } else {
+                (m.role.clone(), m.content.clone())
+            }
+        })
+        .collect()
+}
+
 /// 一轮流式对话的产出。`used_tools` 决定 `Done{reason}` 是 `tool` 还是 `stop`。
 struct ChatOutcome {
     reply: String,
@@ -263,6 +284,7 @@ async fn run_chat(
     messages: Vec<Msg>,
     tools: Option<&[ToolSpec]>,
     include_usage: bool,
+    max_tokens: Option<u32>,
     token: &CancellationToken,
     sink: &Channel<AiEvent>,
 ) -> Result<ChatOutcome, String> {
@@ -275,31 +297,49 @@ async fn run_chat(
         .build()
         .map_err(|_| HTTP_CLIENT_FAILED.to_string())?;
     // 请求体在 request.rs 组装（`tools` 的线形状与"没有就不发"都由那边保证）
-    let body = chat_body(model, &messages, true, tools, include_usage);
-    let mut req = client
-        .post(format!("{}/chat/completions", base.trim_end_matches('/')))
-        .json(&body);
-    if let Some(k) = &key {
-        req = req.bearer_auth(k);
-    }
-    let resp = token
-        .run_until_cancelled(req.send())
-        .await
-        .ok_or_else(|| "已中止".to_string())?
-        .map_err(|e| {
-            if e.is_connect() {
-                humanize_connect(base)
-            } else if e.is_timeout() {
-                "模型服务连接超时，稍后再试".into()
-            } else {
-                // reqwest 的 Display 可能拼出完整 URL（含主机 / 查询串）—— 只给稳定人话
-                CONNECT_FAILED.into()
-            }
-        })?;
-    if !resp.status().is_success() {
-        return Err(humanize_status(resp.status().as_u16()));
-    }
-    let mut resp = resp;
+    let body = chat_body(model, &messages, true, tools, include_usage, max_tokens);
+    // 429 / 5xx **只在读流之前**退避重试（P1-3）：读流中途重试会把已经发出的工具调用重放一遍，
+    // 那是比"失败一次"更坏的结局，所以传输层与流内错误一律不重试。
+    let retry_max = crate::net_policy::ai_retry_max();
+    let retry_base_ms = crate::net_policy::ai_retry_base_ms();
+    let mut attempt = 0u32;
+    let mut resp = loop {
+        let mut req = client
+            .post(format!("{}/chat/completions", base.trim_end_matches('/')))
+            .json(&body);
+        if let Some(k) = &key {
+            req = req.bearer_auth(k);
+        }
+        let resp = token
+            .run_until_cancelled(req.send())
+            .await
+            .ok_or_else(|| "已中止".to_string())?
+            .map_err(|e| {
+                if e.is_connect() {
+                    humanize_connect(base)
+                } else if e.is_timeout() {
+                    "模型服务连接超时，稍后再试".into()
+                } else {
+                    // reqwest 的 Display 可能拼出完整 URL（含主机 / 查询串）—— 只给稳定人话
+                    CONNECT_FAILED.into()
+                }
+            })?;
+        let status = resp.status().as_u16();
+        if (200..300).contains(&status) {
+            break resp;
+        }
+        if attempt < retry_max && should_retry_status(status) {
+            let wait = retry_delay_ms(retry_base_ms, attempt);
+            token
+                .run_until_cancelled(tokio::time::sleep(Duration::from_millis(wait)))
+                .await
+                .ok_or_else(|| "已中止".to_string())?;
+            attempt += 1;
+            continue;
+        }
+        return Err(humanize_status(status));
+    };
+    let stream_idle = crate::net_policy::ai_stream_idle();
     // **字节缓冲**：SSE 按 \n 切行后才做 UTF-8 解码——中文多字节字符可能被
     // 网络分块从中间劈开，直接对 chunk 做 lossy 会出替换符
     let mut buf: Vec<u8> = Vec::new();
@@ -312,11 +352,20 @@ async fn run_chat(
     // F-32：流尾 usage chunk（可能在 [DONE] 之前，也可能与正文同帧）
     let mut usage: Option<Usage> = None;
     'stream: loop {
-        let bytes = token
-            .run_until_cancelled(resp.chunk())
+        // 空闲读超时只包住"等下一块"：整场对话不设总超时（长回答合法），但挂了不能永远 busy
+        let bytes = match tokio::time::timeout(stream_idle, token.run_until_cancelled(resp.chunk()))
             .await
-            .ok_or_else(|| "已中止".to_string())?
-            .map_err(|_| READ_STREAM_FAILED.to_string())?;
+        {
+            Err(_) => {
+                return Err(format!(
+                    "模型服务连续 {} 秒没有返回新内容，已停止（可重试）",
+                    stream_idle.as_secs()
+                ))
+            }
+            Ok(None) => return Err("已中止".to_string()),
+            Ok(Some(Err(_))) => return Err(READ_STREAM_FAILED.to_string()),
+            Ok(Some(Ok(bytes))) => bytes,
+        };
         let Some(bytes) = bytes else { break 'stream }; // 流正常收尾（无 [DONE] 也算完）
         buf.extend_from_slice(&bytes);
         while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
@@ -386,10 +435,14 @@ pub async fn ai_summarize(
         Msg {
             role: "system".into(),
             content: system.into(),
+            tool_calls: None,
+            tool_call_id: None,
         },
         Msg {
             role: "user".into(),
             content: text,
+            tool_calls: None,
+            tool_call_id: None,
         },
     ];
     let client = reqwest::Client::builder()
@@ -397,7 +450,7 @@ pub async fn ai_summarize(
         .build()
         .map_err(|_| HTTP_CLIENT_FAILED.to_string())?;
     // 摘要永远不带 tools（它不是 agent 循环的一环），`None` 保证请求体里没这个字段
-    let body = chat_body(&cfg.model, &messages, false, None, false);
+    let body = chat_body(&cfg.model, &messages, false, None, false, None);
     let mut req = client
         .post(format!(
             "{}/chat/completions",

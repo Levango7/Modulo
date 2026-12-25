@@ -43,14 +43,26 @@ import { KNOWLEDGE_EXCERPT_MAX } from './knowledge'
 // 都定义在 `skills.ts`，别挪进来 —— 挪进来就是 `aiChat ↔ skills` 成环。
 import { SKILL_TEXT_MAX } from './skills'
 import { HISTORY_CHARS_DEFAULT, HISTORY_TURNS_BASE, historyCharsOf, historyMaxFor } from './historyPolicy'
+import { isActionResult } from './actionResult'
 import { normalizeUsage, type TokenUsage } from './tokenBudget'
 
 export type ChatRole = 'user' | 'assistant'
 
 /** 发给 Rust 的一条消息（与 `ai/openai_compat.rs` 的 `Msg` 逐字段一致） */
+/** 2026-12-21 标准工具消息：assistant 发起的工具调用（OpenAI 线形状） */
+export interface OutgoingToolCall {
+  id: string
+  type: 'function'
+  function: { name: string; arguments: string }
+}
+
 export interface OutgoingMsg {
-  role: ChatRole | 'system'
+  role: ChatRole | 'system' | 'tool'
   content: string
+  /** 只在标准工具消息里出现：这一轮 assistant 发起的工具调用 */
+  tool_calls?: OutgoingToolCall[]
+  /** 只在标准工具消息里出现：role:'tool' 对应的 call id */
+  tool_call_id?: string
 }
 
 /** 界面上的一个气泡。`status` 只在这里有 —— 后端不关心流式到哪了 */
@@ -1190,6 +1202,12 @@ export function buildMessages(
    * 当完整历史，追加尾消息会污染 transcript；状态块本身已有标签隔离。
    */
   agentStatus: string | null = null,
+  /**
+   * 原生 tool-calling 已开启：本轮工具清单已随请求下发，就不再同时注入 `@@act` 文字协议说明。
+   * 两套协议并存会让模型左右互搏，也白付约 2800 字符的 system 开销（2026-12-20 审计）。
+   * 缺省 false = 老调用点 / 不支持工具的服务照旧走 `@@act`。
+   */
+  toolsEnabled: boolean = false,
 ): OutgoingMsg[] {
   // C12：共享纯函数边界自己再夹一次，别把“上限”留给调用方纪律（Infinity / 超大值兜底）
   const budget = historyCharsOf({ historyChars: historyBudget })
@@ -1198,10 +1216,94 @@ export function buildMessages(
   // 能力说明（第十二笔「AI 动手」）：**每次都带** —— 模型得一直知道"可以动手"，
   // 不然只有引用了卡片那几轮才想得起来摆卡。仍只有一条 system（块 / 记忆 / 摘要 / 说明 /
   // 状态栏拼在一起）。
-  const sys = [block, memoryBlock(memory), compacted.summary, actionPrompt(), sourcePolicy(), agentStatus]
+  const sys = [
+    block,
+    memoryBlock(memory),
+    compacted.summary,
+    toolsEnabled ? null : actionPrompt(),
+    sourcePolicy(),
+    agentStatus,
+  ]
     .filter((s): s is string => !!s)
     .join('\n\n')
   return [{ role: 'system', content: sys }, ...compacted.kept]
+}
+
+/**
+ * 2026-12-21 标准工具消息协议：把 kept 历史里**每一轮**「工具结果的合成 user 消息」投成
+ * `assistant(tool_calls)` → `role: "tool"` 的 OpenAI 标准形状（不只最近一轮）。
+ *
+ * 只在 supportsTools 的 provider 上用（`streamTurn` 的 buildFor 里 gate）；普通对话 / 老协议 /
+ * 不支持工具的 provider 逐字不变。
+ * 对齐办法：buildMessages 的 kept 是 done turns 的后缀（`compactHistory`）—— 按 done 的顺序
+ * 把每条 kept 消息映射回 turns 的下标，再向前找最近的带 `tools.steps` 的 assistant。
+ * 找不到对应轮 / 不是合成工具结果 → 该条原样保留；一条都没改 → 返回原数组。
+ */
+export function applyNativeToolProtocol(
+  messages: readonly OutgoingMsg[],
+  turns: readonly (ChatTurn & { tools?: ToolState })[],
+): OutgoingMsg[] {
+  if (!messages.length) return messages as OutgoingMsg[]
+  const hasSystem = messages[0]?.role === 'system'
+  const kept = hasSystem ? messages.slice(1) : messages
+  const doneIdx: number[] = []
+  for (let i = 0; i < turns.length; i++) {
+    const t = turns[i]!
+    if (t.status === 'done' && t.content.trim() !== '') doneIdx.push(i)
+  }
+  const offset = doneIdx.length - kept.length
+  if (offset < 0) return messages as OutgoingMsg[]
+  const out: OutgoingMsg[] = hasSystem ? [messages[0]!] : []
+  let changed = false
+  for (let k = 0; k < kept.length; k++) {
+    const m = kept[k]!
+    if (m.role === 'user' && isActionResult(m.content)) {
+      const turnIndex = doneIdx[offset + k]!
+      let asstIdx = -1
+      for (let j = turnIndex - 1; j >= 0; j--) {
+        const t = turns[j]
+        if (t?.role === 'assistant' && t.tools && t.tools.steps.length) {
+          asstIdx = j
+          break
+        }
+      }
+      if (asstIdx >= 0) {
+        const asst = turns[asstIdx]!
+        const steps = asst.tools!.steps
+        const prev = out[out.length - 1]
+        if (prev && prev.role === 'assistant') out.pop()
+        out.push({
+          role: 'assistant',
+          content: asst.content,
+          tool_calls: steps.map((s) => ({
+            id: s.id,
+            type: 'function' as const,
+            function: { name: s.name, arguments: JSON.stringify(s.args ?? {}) || '{}' },
+          })),
+        })
+        for (const s of steps) {
+          out.push({
+            role: 'tool',
+            tool_call_id: s.id,
+            // 与合成 user 回灌同一套行文 / 来源标记（S1：MCP 外部内容必须带来源）
+            content: toolResultLine({
+              id: s.id,
+              name: s.name,
+              ok: s.step === 'ok',
+              result: s.result,
+              error: s.error,
+              truncated: false,
+              ...(s.source ? { source: s.source } : {}),
+            }),
+          })
+        }
+        changed = true
+        continue
+      }
+    }
+    out.push(m)
+  }
+  return changed ? out : (messages as OutgoingMsg[])
 }
 
 /** 历史详情 → 气泡。只认 user/assistant：system 是拼给模型的，不该出现在界面里 */

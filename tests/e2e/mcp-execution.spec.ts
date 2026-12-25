@@ -296,7 +296,7 @@ describe.skipIf(skip)('对话坞消费 MCP 工具（J1 执行半）', () => {
     expect(called, '一次调用 = 一条 mcp_call').toHaveLength(1)
     expect(called[0].args).toMatchObject({ serverId: 's1', tool: TOOL, args: { text: '你好' } })
 
-    // 续跑：第 2 次 ai_chat，round 是 2，且工具结果以 user 消息回灌
+    // 续跑：第 2 次 ai_chat，round 是 2，且工具结果以标准 role:'tool' 消息回灌
     await page.waitForFunction(
       () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 2,
       { timeout: 15000 },
@@ -308,7 +308,7 @@ describe.skipIf(skip)('对话坞消费 MCP 工具（J1 执行半）', () => {
       () => (window as unknown as { __STUB_AI_LAST_MSGS__?: { role: string; content: string }[] }).__STUB_AI_LAST_MSGS__ ?? [],
     )
     const back = lastMsgs.at(-1)
-    expect(back?.role, '工具结果是合成的 user 消息').toBe('user')
+    expect(back?.role, '工具结果是标准 role:tool 消息').toBe('tool')
     expect(back?.content, '回灌消息带 MCP 来源').toContain('【来源：MCP 外部】')
 
     // ★ 清单：本地内置工具**原样在前**（保序）+ 这个 MCP 工具随后（只加不减、不重排）
@@ -325,11 +325,12 @@ describe.skipIf(skip)('对话坞消费 MCP 工具（J1 执行半）', () => {
     // 清单只算一次：第 2 轮复用的是本轮缓存，没有再拉一遍清单（拉一遍就要再起一个子进程）
     expect(seen.filter((c) => c.cmd === 'mcp_list_tools'), '一轮只拉一次清单').toHaveLength(1)
 
-    // 回灌：第 2 轮的消息里多了一条 user（那条带着标记的工具结果）
+    // 回灌：第 2 轮走标准工具消息协议 —— user 仍只有最初那条；工具结果是 role:'tool'
     const roles = await page.evaluate(
       () => (window as unknown as { __STUB_AI_LAST_ROLES__?: string[] }).__STUB_AI_LAST_ROLES__ ?? [],
     )
-    expect(roles.filter((r) => r === 'user')).toHaveLength(2)
+    expect(roles.filter((r) => r === 'user')).toHaveLength(1)
+    expect(roles.at(-1), '最后一条是标准工具消息（不是合成的 user）').toBe('tool')
     expect(await exists(page, '[data-chat-tool-note]'), '工具结果渲染成小条（不是用户气泡）').toBe(true)
 
     // 第 2 轮收尾：等的是**最后那条**助手气泡（第 1 轮那条正文是空的 —— 它只有工具行），

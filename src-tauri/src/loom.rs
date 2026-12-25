@@ -161,6 +161,8 @@ pub async fn loom_runtime_download(
     }
     fs::create_dir_all(&staging).map_err(|e| format!("建解压临时目录失败：{e}"))?;
 
+    // rustls 0.23.50+ 弃用 ring::default_provider（无后量子算法）；本仓选的是 ring feature，先显式保留。
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))

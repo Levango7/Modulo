@@ -2,6 +2,8 @@
 
 > **会替你干活的桌面工作台。** 对 AI 说一句话，它把事办了；产出不是一闪而过的聊天记录——是一屏随时在跑的东西。
 
+> 现状与边界（能做什么 / 不能做什么 / 验证现状，一页）先看 [docs/STATUS.md](docs/STATUS.md)。
+
 ## 三句话认识它
 
 | | |
@@ -80,12 +82,13 @@ E2E（Playwright）：`npm run test:e2e`。发布与签名口径见
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/PRODUCT.md](docs/PRODUCT.md) | 产品定义：定位、人物画像、非目标与成功指标（v0.1 提案） |
+| [docs/STATUS.md](docs/STATUS.md) | **现状正本**：现在能做什么 / 不能做什么 / 验证现状（一页，先读） |
+| [docs/PRODUCT.md](docs/PRODUCT.md) | 产品定位正本：定位、人物画像、非目标与成功指标（旧状态表以 STATUS 为准） |
 | [docs/design/](docs/design/README.md) | 设计四件套：信息架构、设计系统、功能规格（含验收判据） |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构与选型：投影模型、五条不变量、历史栈、渲染层取舍 |
 | [docs/CARD-CATALOG.md](docs/CARD-CATALOG.md) | 卡片目录：55 种卡的形态矩阵与交付状态 <!-- facts --> |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 参与开发：环境、测试、提交口径 |
-| [docs/AGENT-COORD.md](docs/AGENT-COORD.md) | 多 agent 并行时的作业面协调约定（含 junction 陷阱说明） |
+| [docs/AGENT-COORD.md](docs/AGENT-COORD.md) | 多 agent 并行时的作业面协调约定（给协作者，不是入门材料） |
 
 ## 许可
 

@@ -15,15 +15,23 @@ import type { AiProvider } from '../../src/vue/aiSettings'
 import type { ToolResult } from '../../src/vue/aiChat'
 import type { ToolSpecLite } from '../../src/vue/aiActions'
 import { createTasks } from '../../src/vue/useTasks'
+import { toolCallSigKey } from '../../src/vue/tasks'
 import { memoryStorage } from '../../src/vue/store'
 
-const provider = (supportsTools = false, historyChars?: number): AiProvider => ({
+const provider = (
+  supportsTools = false,
+  historyChars?: number,
+  contextWindow?: number,
+  maxOutputTokens?: number,
+): AiProvider => ({
   id: 'p1',
   kind: 'openai-compatible',
   baseUrl: 'http://127.0.0.1:1234',
   model: 'm',
   supportsTools,
   ...(historyChars !== undefined ? { historyChars } : {}),
+  ...(contextWindow !== undefined ? { contextWindow } : {}),
+  ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
 })
 
 const tool = (name = 'todo_add'): ToolSpecLite => ({
@@ -50,6 +58,8 @@ function make(
   over: {
     supportsTools?: boolean
     historyChars?: number
+    contextWindow?: number
+    maxOutputTokens?: number
     script?: (call: number) => AiEvent[]
     late?: boolean
     /** 流内模拟用户按停止（done 仍会到达）：核验必须跳过 */
@@ -119,7 +129,9 @@ function make(
     stoppable: run.stoppable,
     notice: run.notice,
     conversationId: ref<string | null>(null),
-    providers: computed(() => [provider(over.supportsTools, over.historyChars)]),
+    providers: computed(() => [
+      provider(over.supportsTools, over.historyChars, over.contextWindow, over.maxOutputTokens),
+    ]),
     autoCorrect: () => over.autoCorrect === true,
     providerId: ref('p1'),
     thinking: ref('off'),
@@ -225,6 +237,99 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(h.requests[1]!.messages.at(-1)?.content).not.toContain('【来源：MCP 外部】')
   })
 
+  it('原生工具通道：请求 system 不再同时带 @@act 文字协议；文字通道仍带', async () => {
+    const native = make({ supportsTools: true })
+    await native.api.runTurn('你好', [], [])
+    expect(native.calls).toHaveLength(1)
+    expect(native.requests[0]!.messages[0]!.content).not.toContain('@@act')
+    const textual = make({ supportsTools: false })
+    await textual.api.runTurn('你好', [], [])
+    expect(textual.requests[0]!.messages[0]!.content).toContain('@@act')
+  })
+
+  it('F-34 用量：done.usage 累计进任务总用量、经 usageSeen 通知宿主；气泡照常收尾', async () => {
+    const seen: unknown[] = []
+    const h = make({
+      withTasks: true,
+      script: () => [
+        { t: 'text', delta: 'hi' },
+        { t: 'done', reason: 'stop', usage: { promptTokens: 100, completionTokens: 20, totalTokens: 120 } },
+      ],
+    })
+    h.deps.usageSeen = (u) => seen.push(u)
+    await h.api.runTurn('你好', [], [])
+    const task = h.tasks!.tasks.value[0]!
+    expect(task.usage).toEqual({ totalTokens: 120 })
+    expect(seen).toEqual([{ promptTokens: 100, completionTokens: 20, totalTokens: 120 }])
+    expect(h.turns.value.at(-1)?.content).toBe('hi')
+    expect(h.turns.value.at(-1)?.status).toBe('done')
+  })
+
+  it('F-34 用量：工具续轮的 done.usage 也累计到同一条任务（两轮合计）', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'todo_add', args: { text: '买牛奶' } },
+              { t: 'done', reason: 'tool', usage: { promptTokens: 10, completionTokens: 2, totalTokens: 12 } },
+            ]
+          : [
+              { t: 'text', delta: '加好了' },
+              { t: 'done', reason: 'stop', usage: { promptTokens: 20, completionTokens: 4, totalTokens: 24 } },
+            ],
+    })
+    await h.api.runTurn('加一条', [], [])
+    await vi.waitFor(() => expect(h.calls).toHaveLength(2), { timeout: 2000 })
+    await vi.waitFor(() => expect(h.turns.value.at(-1)?.status).toBe('done'))
+    const task = h.tasks!.tasks.value[0]!
+    expect(task.runs).toHaveLength(1)
+    expect(task.usage).toEqual({ totalTokens: 36 })
+  })
+
+  it('上下文预算 v2：配了 contextWindow，超长历史被 token-aware 裁剪后仍发送', async () => {
+    const h = make({ supportsTools: true, contextWindow: 4000, maxOutputTokens: 500 })
+    h.turns.value = Array.from({ length: 8 }, (_, i) => ({
+      role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `第${i}号 ` + '旧'.repeat(496),
+      status: 'done' as const,
+      error: null,
+    }))
+    await h.api.runTurn('新问题', [], [])
+    expect(h.calls).toHaveLength(1)
+    const req = h.requests[0]!
+    const totalChars = req.messages.reduce((n, m) => n + m.content.length, 0)
+    // 不裁剪时 8 条旧消息 ≈ 4000 字全在；裁剪后明显更小，但最新消息还在
+    expect(totalChars).toBeLessThan(3600)
+    expect(req.messages.at(-1)).toEqual({ role: 'user', content: '新问题' })
+    expect(h.turns.value.at(-1)?.status).toBe('done')
+  })
+
+  it('上下文预算 v2：最小档仍超 ⇒ 报错、零请求、turn error、busy 清掉', async () => {
+    const h = make({ supportsTools: true, contextWindow: 1200, maxOutputTokens: 1024 })
+    await h.api.runTurn('你好', [], [])
+    expect(h.calls).toHaveLength(0)
+    expect(h.requests).toHaveLength(0)
+    expect(h.turns.value.at(-1)?.status).toBe('error')
+    expect(h.turns.value.at(-1)?.error).toContain('上下文窗口')
+    expect(h.run.busy.value).toBe(false)
+  })
+
+  it('上下文预算 v2：没配 contextWindow ⇒ 不启用裁剪（历史原样保留，老行为）', async () => {
+    const h = make({ supportsTools: true, contextWindow: undefined })
+    h.turns.value = Array.from({ length: 8 }, (_, i) => ({
+      role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+      content: `第${i}号 ` + '旧'.repeat(496),
+      status: 'done' as const,
+      error: null,
+    }))
+    await h.api.runTurn('新问题', [], [])
+    const req = h.requests[0]!
+    expect(req.messages.length).toBe(10) // system + 8 条旧消息 + 新问题
+    expect(req.messages.reduce((n, m) => n + m.content.length, 0)).toBeGreaterThan(4000)
+  })
+
   it('F-21：工具写结果的真实目标随产物落账（目标 id 不从标签猜）', async () => {
     const h = make({
       supportsTools: true,
@@ -280,12 +385,18 @@ describe('C11.3 agentTurn：运行循环', () => {
             ]
           : [{ t: 'text', delta: '收到' }, { t: 'done', reason: 'stop' }],
     })
+    // 生产的 toolSourceOf 会按本轮下发表标 mcp；这个假 deps 原本固定 null，这里补上
+    h.deps.toolSource = () => 'mcp'
     await h.api.runTurn('问一下外部服务', [], [])
     await vi.waitFor(() => expect(h.calls).toHaveLength(2), { timeout: 2000 })
     const back = h.requests[1]!.messages.at(-1)!
-    expect(back.role, '工具结果是合成的 user 消息').toBe('user')
+    expect(back.role, '标准工具消息：role=tool').toBe('tool')
+    expect(back.tool_call_id).toBe('x1')
     expect(back.content).toContain('【来源：MCP 外部】')
     expect(back.content).toContain('回声：你好')
+    const call = h.requests[1]!.messages.at(-2)!
+    expect(call.role).toBe('assistant')
+    expect(call.tool_calls?.[0]).toMatchObject({ id: 'x1', type: 'function' })
   })
 
   it('F-23 v2：结果摘要给内置与 MCP 成功工具；无来源不落账', async () => {
@@ -706,14 +817,14 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(h.run.notice.value).toContain('完成前核验未通过')
   })
 
-  it('F-20 轮次预算：原轮已到第 3 轮 ⇒ 不留「工具轮 + 最终答复轮」两格，不补', async () => {
+  it('F-20 轮次预算：原轮已到第 11 轮（12 轮上限）⇒ 不留「工具轮 + 最终答复轮」两格，不补', async () => {
     const h = make({
       withTasks: true,
       supportsTools: true,
       autoCorrect: true,
       onBeginTask: (tasks, id) => tasks.declareAcceptance(id, { kind: 'tool', tool: 'todo_add' }),
       script: (n) =>
-        n < 2
+        n < 10
           ? [
               { t: 'toolStart', id: `x${n}`, name: 'context_read', args: {} },
               { t: 'done', reason: 'tool' },
@@ -726,8 +837,84 @@ describe('C11.3 agentTurn：运行循环', () => {
     await h.api.runTurn('先看版面，再加一条待办：周五交周报', [], [])
     await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('failed'))
     const task = h.tasks!.tasks.value[0]!
-    expect(h.calls, '第 3 轮失败后不补').toHaveLength(3)
+    expect(h.calls, '第 11 轮失败后不补').toHaveLength(11)
     expect(task.correctionUsed).toBeUndefined()
+  })
+
+  it('Loop v2：用满 12 轮工具 → 再发一次不带工具的收尾总结；任务记 failed、提示含上限与继续任务', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      script: (n) =>
+        n < 12
+          ? [
+              { t: 'toolStart', id: `x${n}`, name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'text', delta: '总结：做了 xx，还差 yy。' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    await h.api.runTurn('把这件事做完', [], [])
+    await vi.waitFor(() => expect(h.calls).toHaveLength(13), { timeout: 4000 })
+    await vi.waitFor(() => expect(h.turns.value.at(-1)?.status).toBe('done'), { timeout: 4000 })
+    expect(h.requests).toHaveLength(13)
+    expect(h.requests[11]).toHaveProperty('tools')
+    expect(h.requests[12]).not.toHaveProperty('tools')
+    expect(h.requests[12]!.messages.at(-1)!.content).toContain('工具轮次已达到上限')
+    expect(h.turns.value.at(-1)?.content).toContain('总结')
+    expect(h.run.notice.value).toContain('上限')
+    expect(h.run.notice.value).toContain('继续任务')
+    expect(h.settle).toHaveBeenCalledWith('failed')
+    expect(h.tasks!.tasks.value[0]!.status).toBe('failed')
+    expect(h.tasks!.tasks.value[0]!.runs[0]!.rounds).toBe(13)
+    expect(h.run.busy.value).toBe(false)
+  })
+
+  it('Loop v2 幂等：同一条流重复的 done{tool} 只交棒一次 —— 工具只执行一次', async () => {
+    const h = make({
+      supportsTools: true,
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'text', delta: '好了' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    await h.api.runTurn('看看版面', [], [])
+    await vi.waitFor(() => expect(h.turns.value.at(-1)?.status).toBe('done'))
+    expect(h.runStep).toHaveBeenCalledTimes(1)
+    expect(h.calls).toHaveLength(2)
+  })
+
+  it('Loop v2 幂等：本运行已成功执行过的 (round,id) 再次出现 → 不再 runStep，回灌「幂等跳过」', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      onBeginTask: (tasks, id) => tasks.markToolCall(id, 1, 'x1'),
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [
+              { t: 'text', delta: '跳过了' },
+              { t: 'done', reason: 'stop' },
+            ],
+    })
+    await h.api.runTurn('看看版面', [], [])
+    await vi.waitFor(() => expect(h.turns.value.at(-1)?.status).toBe('done'))
+    expect(h.runStep).not.toHaveBeenCalled()
+    expect(h.calls).toHaveLength(2)
+    expect(h.requests[1]!.messages.at(-1)!.content).toContain('幂等')
+    expect(h.tasks!.tasks.value[0]!.runs[0]!.executedCalls).toEqual(['1:x1'])
   })
 
   it('F-20 provider 在间隙被换掉 ⇒ 不静默换模型补跑，清 busy 并失败', async () => {
@@ -749,5 +936,102 @@ describe('C11.3 agentTurn：运行循环', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('Loop v2 checkpoint：工具续轮前落账「下一轮 + 待回灌结果」，请求受理 / 完成后清除', async () => {
+    let mid: { round: number; pending: string[] } | null = null
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      script: (n) => {
+        if (n === 1) {
+          const run = h.tasks!.tasks.value[0]!.runs[0]!
+          mid = run.checkpoint ? { round: run.checkpoint.round, pending: run.checkpoint.pending } : null
+        }
+        return n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '看完了' }, { t: 'done', reason: 'stop' }]
+      },
+    })
+    await h.api.runTurn('看一眼', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    expect(mid).not.toBeNull()
+    expect(mid!.round).toBe(2)
+    expect(mid!.pending).toHaveLength(1)
+    expect(mid!.pending[0]).toContain('看一眼卡片')
+    expect(h.tasks!.tasks.value[0]!.runs[0]!.checkpoint).toBeUndefined()
+  })
+
+  it('Loop v2 checkpoint 恢复：上一 run 有 checkpoint ⇒ 新 run 首条 user 文本带「checkpoint 恢复」+ pending', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      onBeginTask: (tasks, id) => {
+        tasks.saveCheckpoint(id, { round: 2, pending: ['调用「看一眼卡片」：ok'], at: 1 })
+        tasks.reopen(id)
+      },
+      script: () => [{ t: 'text', delta: '接着做' }, { t: 'done', reason: 'stop' }],
+    })
+    await h.api.runTurn('继续做完', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    const first = h.requests[0]!.messages.at(-1)!
+    expect(first.role).toBe('user')
+    expect(first.content).toContain('checkpoint 恢复')
+    expect(first.content).toContain('调用「看一眼卡片」：ok')
+    expect(first.content).toContain('继续做完')
+    expect(h.tasks!.tasks.value[0]!.runs[0]!.checkpoint).toBeDefined()
+    expect(h.tasks!.tasks.value[0]!.runs[1]!.checkpoint).toBeUndefined()
+  })
+
+  it('Loop v2 跨 run 幂等：恢复时继承上一 run 的 executedCalls → 同 (round,id) 重放不再 runStep', async () => {
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      onBeginTask: (tasks, id) => {
+        tasks.saveCheckpoint(id, { round: 2, pending: ['调用「看一眼卡片」：ok'], at: 1 })
+        tasks.markToolCall(id, 1, 'x1')
+        tasks.reopen(id)
+      },
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'x1', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '跳过了' }, { t: 'done', reason: 'stop' }],
+    })
+    await h.api.runTurn('继续', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    expect(h.runStep).not.toHaveBeenCalled()
+    expect(h.calls).toHaveLength(2)
+    expect(h.tasks!.tasks.value[0]!.runs[1]!.executedCalls).toEqual(['1:x1'])
+  })
+
+  it('Loop v2 语义级幂等：上一 run 同名同参数（sig: 键）已成功过 → 新 id 同调用也跳过 runStep', async () => {
+    const sig = toolCallSigKey('context_read', {})
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      onBeginTask: (tasks, id) => {
+        tasks.saveCheckpoint(id, { round: 2, pending: ['调用「看一眼卡片」：ok'], at: 1 })
+        tasks.markToolSignature(id, sig)
+        tasks.reopen(id)
+      },
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'brand_new_id', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '跳过了' }, { t: 'done', reason: 'stop' }],
+    })
+    await h.api.runTurn('继续', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    expect(h.runStep).not.toHaveBeenCalled()
+    expect(h.calls).toHaveLength(2)
+    expect(h.tasks!.tasks.value[0]!.runs[1]!.executedCalls).toContain(sig)
   })
 })

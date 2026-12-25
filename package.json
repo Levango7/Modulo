@@ -23,6 +23,7 @@
     "verify": "npm run typecheck && npm run cover:engine && npm run build && npm run test:e2e",
     "drag:budget": "node scripts/drag-budget.mjs",
     "docs:check": "node scripts/docs-check.mjs",
+    "sbom": "node scripts/sbom.mjs",
     "models:check": "node scripts/model-checksum-check.mjs",
     "desktop:probe": "node scripts/desktop-probe.mjs",
     "release:gate": "node scripts/release-gate.mjs",
@@ -34,7 +35,7 @@
     "typecheck": "vue-tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.e2e.json"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.12.1",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^24.13.3",
     "@vitejs/plugin-vue": "^6.0.8",
     "@vitest/coverage-v8": "^5.0.3",
@@ -48,10 +49,10 @@
   },
   "dependencies": {
     "@levango7/engine": "*",
-    "@tauri-apps/api": "^2.12.1",
-    "@tauri-apps/plugin-notification": "^2.7.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-notification": "^2.8.1",
     "@tauri-apps/plugin-process": "^2.4.0",
-    "@tauri-apps/plugin-updater": "^2.13.1",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "lucide-vue-next": "^0.577.0"
   }
 }

@@ -215,6 +215,35 @@ describe('C4：recordTool 落盘', () => {
   })
 })
 
+describe('调度统一：startShell 任务壳（runs: []）', () => {
+  it('建一条 running 的 task 但 runs 为空；reopen 后才有第一条 run；落盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.startShell('工作流：周报')
+    expect(t.goal).toBe('工作流：周报')
+    expect(t.runs).toEqual([])
+    expect(a.tasks.value[0]!.status).toBe('running')
+    a.reopen(t.id)
+    expect(a.tasks.value[0]!.runs).toHaveLength(1)
+    expect(createTasks(storage, at(200)).tasks.value[0]!.runs).toHaveLength(1)
+  })
+})
+
+describe('调度统一：labelRun 落盘', () => {
+  it('给最近一次 run 贴标签并落盘；重复 / 找不到不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('整理')
+    a.labelRun(t.id, '第 1 步 · 搜一搜')
+    expect(a.tasks.value[0]!.runs[0]!.label).toBe('第 1 步 · 搜一搜')
+    expect(createTasks(storage, at(200)).tasks.value[0]!.runs[0]!.label).toBe('第 1 步 · 搜一搜')
+    const before = storage.get(TASKS_DOC_KEY)
+    a.labelRun(t.id, '第 1 步 · 搜一搜')
+    a.labelRun('missing', 'x')
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})
+
 describe('C4：recordToolForTask（done 先于会话 id 的时序）', () => {
   it('会话还没挂上时按 task id 记，重开读得到', () => {
     const storage = memoryStorage()
@@ -421,6 +450,90 @@ describe('F-28：addCorrection 追加式更正落盘', () => {
     expect(a.addCorrection('nope', aid, 'x')).toBe(false)
     expect(a.addCorrection(t.id, 'a99', 'x')).toBe(false)
     expect(a.addCorrection(t.id, aid, '   ')).toBe(false)
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})
+
+describe('Loop v2：recordRound 落盘', () => {
+  it('记录轮次并落盘；重开读得回；不写小 / 找不到任务不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('整理')
+    a.recordRound(t.id, 2)
+    expect(a.tasks.value[0]!.runs[0]!.rounds).toBe(2)
+    expect(createTasks(storage, at(200)).tasks.value[0]!.runs[0]!.rounds).toBe(2)
+    const before = storage.get(TASKS_DOC_KEY)
+    a.recordRound(t.id, 1)
+    a.recordRound('missing', 3)
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})
+
+describe('Loop v2：markToolCall 幂等键落盘', () => {
+  it('记录并落盘；重开读得回；重复 / 找不到任务不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('整理')
+    a.markToolCall(t.id, 1, 'call_1')
+    expect(a.tasks.value[0]!.runs[0]!.executedCalls).toEqual(['1:call_1'])
+    expect(createTasks(storage, at(200)).tasks.value[0]!.runs[0]!.executedCalls).toEqual(['1:call_1'])
+    const before = storage.get(TASKS_DOC_KEY)
+    a.markToolCall(t.id, 1, 'call_1')
+    a.markToolCall('missing', 1, 'call_2')
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})
+
+describe('Loop v2 checkpoint 落盘', () => {
+  it('saveCheckpoint / clearCheckpoint 落盘重开读得回；重复 / 找不到任务不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('整理')
+    a.saveCheckpoint(t.id, { round: 2, pending: ['调用「x」：ok'], at: 50 })
+    expect(a.tasks.value[0]!.runs[0]!.checkpoint!.round).toBe(2)
+    expect(createTasks(storage, at(200)).tasks.value[0]!.runs[0]!.checkpoint!.pending).toEqual([
+      '调用「x」：ok',
+    ])
+    const before = storage.get(TASKS_DOC_KEY)
+    a.saveCheckpoint('missing', { round: 2, pending: ['x'], at: 50 })
+    a.clearCheckpoint('missing')
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+    a.clearCheckpoint(t.id)
+    expect(a.tasks.value[0]!.runs[0]!.checkpoint).toBeUndefined()
+    const cleared = storage.get(TASKS_DOC_KEY)
+    a.clearCheckpoint(t.id)
+    expect(storage.get(TASKS_DOC_KEY)).toBe(cleared)
+  })
+})
+
+describe('Loop v2 跨 run 幂等继承落盘', () => {
+  it('inheritExecuted 把上一 run 的键并进最新 run 并落盘；重复 / 找不到不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('整理')
+    a.markToolCall(t.id, 1, 'x1')
+    a.reopen(t.id)
+    a.inheritExecuted(t.id)
+    expect(a.tasks.value[0]!.runs[1]!.executedCalls).toEqual(['1:x1'])
+    expect(createTasks(storage, at(200)).tasks.value[0]!.runs[1]!.executedCalls).toEqual(['1:x1'])
+    const before = storage.get(TASKS_DOC_KEY)
+    a.inheritExecuted(t.id)
+    a.inheritExecuted('missing')
+    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})
+
+describe('Loop v2 语义级幂等键落盘', () => {
+  it('markToolSignature 记 sig: 键并落盘；重复 / 找不到不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('整理')
+    a.markToolSignature(t.id, 'sig:x#abc')
+    expect(a.tasks.value[0]!.runs[0]!.executedCalls).toEqual(['sig:x#abc'])
+    expect(createTasks(storage, at(200)).tasks.value[0]!.runs[0]!.executedCalls).toEqual(['sig:x#abc'])
+    const before = storage.get(TASKS_DOC_KEY)
+    a.markToolSignature(t.id, 'sig:x#abc')
+    a.markToolSignature('missing', 'sig:y#def')
     expect(storage.get(TASKS_DOC_KEY)).toBe(before)
   })
 })

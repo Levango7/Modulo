@@ -73,6 +73,8 @@ pub fn checked_endpoint(url: &str) -> Result<(), String> {
 
 fn client() -> Result<reqwest::Client, String> {
     // TLS provider：进程内装一次，已装（updater 可能先装）则忽略
+    // rustls 0.23.50+ 弃用 ring::default_provider（无后量子算法）；本仓选的是 ring feature，先显式保留。
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
         .timeout(Duration::from_millis(u64::from(

@@ -71,6 +71,12 @@ import { createKnowledge, createKnowledgeRemote } from './vue/useKnowledge'
 import { createMemory, createMemoryRemote } from './vue/useMemory'
 import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
+import {
+  createScheduledRunner,
+  pendingScheduledApprovals,
+  startScheduledApprovalTimeout,
+  type ScheduledRunAgent,
+} from './vue/scheduledAgent'
 import { createTaskQueue, createTaskQueueRemote } from './vue/useTaskQueue'
 import { createAgentRuntime } from './vue/agentRuntime'
 import type { ReadToolSpec } from './vue/agentLane'
@@ -653,6 +659,7 @@ provide('knowledge', knowledge)
  */
 const tasks = createTasks(storage)
 provide('tasks', tasks)
+/** v3：本地月用量台账（App 级一份；agentTurn 的 usage 事件写、设置页 / 任务页读）。 */
 /** C10：串行任务队列（App 级一份；ChatDock 负责执行，App 只持有数据）。 */
 const taskQueue = isDesktop ? createTaskQueueRemote(storage) : createTaskQueue(storage)
 provide('taskQueue', taskQueue)
@@ -777,11 +784,25 @@ const aiBrief = (): string =>
  * `providers` 读启动时 hydrate 的 ai-settings 镜像（与坞同一份，零 IO）；
  * `canRun` 门着网页版 —— ai_chat 是 Tauri IPC，网页没有这条通道（与坞同一条边界）。
  */
+/**
+ * 调度统一第 2 小步（2026-12-21）：cron / workflow 的 agent runner 占位 ——
+ * 真正的后台宿主在下方 agentForeground 的依赖齐全后创建并回填；在那之前被调用就如实报未就绪。
+ */
+let scheduledRun: ScheduledRunAgent | null = null
+const runScheduled: ScheduledRunAgent = (prompt, providerId) =>
+  scheduledRun
+    ? scheduledRun(prompt, providerId)
+    : Promise.resolve({ text: '', error: '后台调度器尚未就绪', conversationId: null })
+
 const cron = createCron({
   storage,
   providers: () => aiSettings.providers.value,
   canRun: () => isDesktop,
   brief: aiBrief,
+  // 调度统一第一刀（2026-12-21）：定时任务的每次执行也在任务账本落一条（同一条 tasks）
+  tasks,
+  // 调度统一第 2 小步：走后台 agent 宿主（agentTurn runTurn），不再直连 ai_chat
+  runAgent: runScheduled,
 })
 provide('cron', cron)
 /**
@@ -792,6 +813,10 @@ provide('cron', cron)
 const workflow = createWorkflow({
   storage,
   providers: () => aiSettings.providers.value,
+  // ????? 2 ?????????? agent ???????? host ? providers?
+  runAgent: runScheduled,
+  // ?????2026-12-21???? workflow = ????????? run?
+  tasks,
 })
 provide('workflow', workflow)
 /**
@@ -1230,6 +1255,71 @@ const agentForeground = createAgentForeground({
 })
 provide('agentForeground', agentForeground)
 /**
+ * 调度统一第 2 小步：**后台 agent 宿主** —— 同一个 createAgentForeground 工厂、独立的
+ * turns / run / busy / providerId / 会话，共用 App 的 tasks / actionExec / mcp。
+ * taskQueue 为 null（后台队列由 createScheduledRunner 串行管，不混前台队列）。
+ * 工具已启用（provider 原样）；**后台写工具的审批在任务页展示**（App provide 的
+ * scheduledApprovals → 任务页「后台运行等你同意」），用户点了 allow / deny 才 resolve。
+ */
+const scheduledSessions = createAiSessions()
+const scheduledHost = createAgentForeground({
+  sessions: scheduledSessions,
+  tasks,
+  taskQueue: null,
+  overlayOpen: null,
+  providers: () => {
+    void aiSettingsVersion.value
+    return aiSettings.providers.value
+  },
+  autoCorrect: () => {
+    void aiSettingsVersion.value
+    return aiSettings.autoCorrect.value
+  },
+  budgetConfig: () => {
+    void aiSettingsVersion.value
+    return aiSettings.budget.value
+  },
+  usageStats: async (since) => invoke<GlobalUsageStats>('ai_usage_stats', { since }),
+  memoryEntries: memory.entries,
+  excerptOf: (c) =>
+    excerptWithSkills(
+      skills.skills.value,
+      excerptWithDocs(knowledge.docs.value, (x) => excerptFor(x, cardDataApi.state)),
+    )(c),
+  actionExec,
+  mcp,
+  mcpExec: mcpExecution,
+  taskResume: null,
+})
+/** 前后台并发策略（2026-12-21）：后台 job 起跑前先等前台空闲（前台优先；不抢占在跑的后台） */
+const foregroundIdle = (): Promise<void> =>
+  new Promise((resolve) => {
+    if (!agentForeground.busy.value) return resolve()
+    const stop = watch(agentForeground.busy, (busy) => {
+      if (!busy) {
+        stop()
+        resolve()
+      }
+    })
+  })
+const scheduledRunner = createScheduledRunner(scheduledHost, { waitUntilIdle: foregroundIdle })
+scheduledRun = (prompt, providerId) => scheduledRunner.run(prompt, providerId)
+/** 后台写工具不再自动拒绝：任务页列出 `step === 'pending'` 的后台工具，用户点了才走。 */
+const scheduledApprovals = computed(() => pendingScheduledApprovals(scheduledHost.turns.value))
+provide('scheduledApprovals', {
+  list: scheduledApprovals,
+  resolve: (id: string, ok: boolean) => scheduledHost.resolveApproval(id, ok),
+})
+// 后台审批没人点 → 5 分钟后按拒绝收尾（否则后台队列会永远挂着）
+startScheduledApprovalTimeout(scheduledHost)
+/**
+ * 审批角标：前台对话里的挂起 + 后台（定时 / 工作流）的挂起 —— 两者都算「有工具等你点头」；
+ * 后台的待审批在任务页「后台运行等你同意」里处理。
+ */
+const approvalBadgeCount = computed(
+  () => agentForeground.run.approvalCount.value + scheduledApprovals.value.length,
+)
+/**
  * B2b：任务页「查看会话」只需要知道「这是不是正在跑的同一条」，不需要整个宿主 API
  * （宿主控件面仍只给 ChatDock）。给一个只读窄口，避免 TaskPanel 拿到 runTurn/审批面。
  */
@@ -1272,7 +1362,7 @@ const onGlobalKey = useGlobalKeys({
       :page="activePage"
       :folded="sidebarCollapsed"
       :fold-toggleable="sidebarFoldToggleable"
-      :task-badge="agentForeground.run.approvalCount.value"
+      :task-badge="approvalBadgeCount"
       @select="onSelectPage"
       @toggle-fold="onToggleSidebarFold"
     />
@@ -1410,7 +1500,7 @@ const onGlobalKey = useGlobalKeys({
     <AppDock
       v-if="dockShown"
       :page="activePage"
-      :task-badge="isNarrow ? agentForeground.run.approvalCount.value : 0"
+      :task-badge="isNarrow ? approvalBadgeCount : 0"
       @select="onSelectPage"
       @more="moreOpen = true"
     />

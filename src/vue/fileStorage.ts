@@ -108,6 +108,8 @@ export const DATA_KEYS: readonly string[] = [
   TASKS_DOC_KEY,
   // C10 串行任务队列：只存还没开始的任务；漏登记的症状是"排了队、重启就没了"。
   TASK_QUEUE_DOC_KEY,
+  // 本地用量台账（v3）：按月的 token 累计 + 月预算。漏登记的症状是「重开就归零」。
+  // 与任务账本同一条取舍：不进备份/同步（显式清单）。
 ]
 
 

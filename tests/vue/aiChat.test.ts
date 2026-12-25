@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { toolResultText } from '../../src/vue/actionResult'
 import {
   addFiles,
   applyEvent,
+  applyNativeToolProtocol,
   applyToolEvent,
   attachFile,
   ATTACH_CHARS_MAX,
@@ -642,6 +644,17 @@ describe('组装请求', () => {
     expect(out).toHaveLength(2)
   })
 
+  it('原生工具通道：toolsEnabled 时不再同时注入 @@act 文字协议（工具定义只在 tools 里）', () => {
+    const toolsOn = buildMessages([turn()], [], () => '', [], 8000, null, true)
+    expect(toolsOn[0].content).not.toContain('@@act')
+    expect(toolsOn[0].content).not.toContain('@@plan')
+    // 来源边界与走哪条工具通道无关：仍在每次请求的 system 里
+    expect(toolsOn[0].content).toContain('【来源：MCP 外部】')
+    // 文字通道 / 老调用点（没有第七参）保持旧行为 —— 能力说明不能两边都消失
+    expect(buildMessages([turn()], [], () => '', [], 8000, null, false)[0].content).toContain('@@act')
+    expect(buildMessages([turn()], [], () => '')[0].content).toContain('@@act')
+  })
+
   it('引用块有预算：超了要明说被截断，不能静默变成"就这些"', () => {
     const block = contextBlock([choice()], () => 'x'.repeat(5000))!
     expect(block.length).toBeLessThanOrEqual(2000 + '（引用内容过长，已截断）'.length + 1)
@@ -1183,7 +1196,160 @@ describe('坞该不该出现', () => {
     expect(canShowDock({ ...base, settingsOpen: true })).toBe(false)
     expect(canShowDock({ ...base, templatesOpen: true })).toBe(false)
     expect(canShowDock({ ...base, paletteOpen: true })).toBe(false)
-    expect(canShowDock({ ...base, onboardingOpen: true })).toBe(false)
+  expect(canShowDock({ ...base, onboardingOpen: true })).toBe(false)
+  })
+})
+
+describe('标准工具消息协议 applyNativeToolProtocol（2026-12-21）', () => {
+  const step = (over: Record<string, unknown> = {}) => ({
+    id: 'call_1',
+    name: 'todo_add',
+    label: '',
+    round: 1,
+    step: 'ok',
+    result: '已加',
+    error: null,
+    args: { text: '买菜' },
+    ...over,
+  })
+  const asst = (content: string, steps: unknown[]) => ({
+    role: 'assistant',
+    content,
+    status: 'done',
+    error: null,
+    tools: { round: 1, steps },
+  })
+  const syn = { role: 'user', content: toolResultText(['x']), status: 'done', error: null }
+  const proj = (m: unknown[], t: unknown[]) =>
+    applyNativeToolProtocol(m as never, t as never)
+
+  it('合成 user → assistant(tool_calls) + role tool；前一条 assistant 文本并进同一条', () => {
+    const turns = [
+      { role: 'user', content: '加个待办', status: 'done', error: null },
+      asst('我来加', [step()]),
+      syn,
+      { role: 'assistant', content: '', status: 'streaming', error: null },
+    ]
+    const messages = [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: '加个待办' },
+      { role: 'assistant', content: '我来加' },
+      { role: 'user', content: syn.content },
+    ]
+    expect(proj(messages, turns)).toEqual([
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: '加个待办' },
+      {
+        role: 'assistant',
+        content: '我来加',
+        tool_calls: [
+          { id: 'call_1', type: 'function', function: { name: 'todo_add', arguments: '{"text":"买菜"}' } },
+        ],
+      },
+      { role: 'tool', tool_call_id: 'call_1', content: '调用「加一条待办」：已加' },
+    ])
+  })
+
+  it('assistant 文本不在 messages 时也补 tool_calls；失败步给 error；args 缺失 arguments 用 {}', () => {
+    const turns = [
+      { role: 'user', content: 'x', status: 'done', error: null },
+      asst('', [step({ id: 'c2', step: 'fail', result: null, error: '没权限', args: undefined })]),
+      syn,
+      { role: 'assistant', content: '', status: 'streaming', error: null },
+    ]
+    const out = proj(
+      [{ role: 'user', content: 'x' }, { role: 'user', content: syn.content }],
+      turns,
+    ) as unknown as Array<Record<string, unknown>>
+    expect(out[1]).toEqual({
+      role: 'assistant',
+      content: '',
+      tool_calls: [{ id: 'c2', type: 'function', function: { name: 'todo_add', arguments: '{}' } }],
+    })
+    expect(out[2]).toMatchObject({ role: 'tool', tool_call_id: 'c2' })
+    expect(out[2]!.content).toContain('没权限')
+  })
+
+  it('防御：空 messages / 末条不是合成 user / turns 对不上 / 没有带工具的 assistant → 原样', () => {
+    expect(proj([], [])).toEqual([])
+    const m = [{ role: 'user', content: '普通话' }]
+    expect(proj(m, [])).toBe(m)
+    const m2 = [{ role: 'user', content: syn.content }]
+    expect(proj(m2, [{ role: 'user', content: 'x', status: 'done', error: null }])).toBe(m2)
+    const m3 = [{ role: 'user', content: syn.content }]
+    expect(
+      proj(m3, [
+        { role: 'user', content: syn.content, status: 'done', error: null },
+        { role: 'assistant', content: '', status: 'streaming', error: null },
+      ]),
+    ).toBe(m3)
+  })
+
+  it('跳过没有工具的 assistant（tools 无 / steps 空 / 非 assistant），找到带工具的那条', () => {
+    const turns = [
+      asst('我来加', [step()]),
+      { role: 'assistant', content: '无工具', status: 'done', error: null },
+      { role: 'user', content: '等' },
+      asst('空 steps', []),
+      syn,
+      { role: 'assistant', content: '', status: 'streaming', error: null },
+    ]
+    const out = proj([{ role: 'user', content: 'x' }, { role: 'user', content: syn.content }], turns) as unknown as Array<
+      Record<string, unknown>
+    >
+    expect(out.some((m) => m.role === 'assistant' && Array.isArray(m.tool_calls))).toBe(true)
+  })
+
+  it('args 序列化不了（JSON.stringify → undefined）时 arguments 兜底 "{}"', () => {
+    const turns = [
+      { role: 'user', content: 'x', status: 'done', error: null },
+      asst('', [step({ args: () => 1 })]),
+      syn,
+      { role: 'assistant', content: '', status: 'streaming', error: null },
+    ]
+    const out = proj([{ role: 'user', content: 'x' }, { role: 'user', content: syn.content }], turns) as unknown as Array<{
+      tool_calls?: Array<{ function: { arguments: string } }>
+    }>
+    expect(out[1]!.tool_calls![0]!.function.arguments).toBe('{}')
+  })
+
+  it('全部工具轮都投成标准形状（不只最近一轮）', () => {
+    const syn1 = { ...syn, content: toolResultText(['第一轮']) }
+    const syn2 = { ...syn, content: toolResultText(['第二轮']) }
+    const turns = [
+      { role: 'user', content: '目标', status: 'done', error: null },
+      asst('先加', [step({ id: 'a1', name: 'todo_add', args: { text: 'A' } })]),
+      syn1,
+      asst('再看', [step({ id: 'b1', name: 'context_read', result: '清单', args: {} })]),
+      syn2,
+      { role: 'assistant', content: '', status: 'streaming', error: null },
+    ]
+    const messages = [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: '目标' },
+      { role: 'assistant', content: '先加' },
+      { role: 'user', content: syn1.content },
+      { role: 'assistant', content: '再看' },
+      { role: 'user', content: syn2.content },
+    ]
+    const out = proj(messages, turns) as unknown as Array<Record<string, any>>
+    expect(out.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'assistant', 'tool'])
+    expect(out[2]!.content).toBe('先加')
+    expect(out[2]!.tool_calls[0]).toMatchObject({ id: 'a1', type: 'function', function: { name: 'todo_add' } })
+    expect(out[3]).toMatchObject({ role: 'tool', tool_call_id: 'a1' })
+    expect(out[4]!.content).toBe('再看')
+    expect(out[4]!.tool_calls[0]).toMatchObject({ id: 'b1' })
+    expect(out[5]).toMatchObject({ role: 'tool', tool_call_id: 'b1' })
+    expect(out[5]!.content).toContain('清单')
+  })
+
+  it('前一条 assistant 文本被预算裁掉 / kept 首条就是合成 user → 仍补 assistant(tool_calls)', () => {
+    const turns = [asst('被裁掉', [step()]), syn, { role: 'assistant', content: '', status: 'streaming', error: null }]
+    const out = proj([{ role: 'user', content: syn.content }], turns) as unknown as Array<Record<string, any>>
+    expect(out).toHaveLength(2)
+    expect(out[0]).toMatchObject({ role: 'assistant', content: '被裁掉' })
+    expect(out[0]!.tool_calls[0]).toMatchObject({ id: 'call_1' })
+    expect(out[1]).toMatchObject({ role: 'tool', tool_call_id: 'call_1' })
   })
 })
 

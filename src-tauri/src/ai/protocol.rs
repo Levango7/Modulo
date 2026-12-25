@@ -8,6 +8,7 @@
 //! 一个子功能，留在这里会把本文件继续撑大。
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 // ---- URL 白名单（契约 ai_chat notes：https，或 localhost/127.0.0.1 的 http）----
 
@@ -125,6 +126,13 @@ pub(crate) const READ_STREAM_FAILED: &str = "读模型响应失败，连接中�
 pub struct Msg {
     pub role: String,
     pub content: String,
+    /// 2026-12-21 标准工具消息：assistant 发起的工具调用（OpenAI 线形状 `[{id,type,function}]`）。
+    /// 没有就**不序列化** → 老请求体逐字不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<Value>,
+    /// 2026-12-21 标准工具消息：`role: "tool"` 时对应的 call id。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
 }
 
 /// composer「添加文件」带上来的一份附件：文件名 + 正文。
@@ -247,9 +255,23 @@ pub(crate) fn compose_messages(
         Msg {
             role: "system".to_string(),
             content: head,
+            tool_calls: None,
+            tool_call_id: None,
         },
     );
     messages
+}
+
+/// 429 / 5xx 才值得在**还没开始读流**时重试；其余状态码直接人话报错。
+pub(crate) fn should_retry_status(status: u16) -> bool {
+    status == 429 || (500..=599).contains(&status)
+}
+
+/// 第 `attempt` 次重试前等多久（attempt 从 0 起）：`base_ms * 2^attempt`，指数项封顶 2^10。
+/// 返回毫秒；`base_ms` 来自 `net_policy::ai_retry_base_ms()`（500ms）。
+pub(crate) fn retry_delay_ms(base_ms: u64, attempt: u32) -> u64 {
+    let mult = 1u64 << attempt.min(10);
+    base_ms.saturating_mul(mult)
 }
 
 #[cfg(test)]
@@ -500,6 +522,8 @@ mod tests {
         let user = || Msg {
             role: "user".into(),
             content: "看这张".into(),
+            tool_calls: None,
+            tool_call_id: None,
         };
         // 原本没有 system：插一条，原有消息顺序不动
         let plain = compose_messages(vec![user()], Some("high"), &[]);
@@ -512,6 +536,8 @@ mod tests {
                 Msg {
                     role: "system".into(),
                     content: "卡片内容".into(),
+                    tool_calls: None,
+                    tool_call_id: None,
                 },
                 user(),
             ],
@@ -530,5 +556,19 @@ mod tests {
         let untouched = compose_messages(vec![user()], None, &[]);
         assert_eq!(untouched.len(), 1);
         assert_eq!(untouched[0].role, "user");
+    }
+
+    #[test]
+    fn 重试只认429与5xx_退避指数封顶() {
+        assert!(!should_retry_status(200));
+        assert!(!should_retry_status(400));
+        assert!(!should_retry_status(600));
+        assert!(should_retry_status(429));
+        assert!(should_retry_status(500));
+        assert!(should_retry_status(599));
+        assert_eq!(retry_delay_ms(500, 0), 500);
+        assert_eq!(retry_delay_ms(500, 1), 1000);
+        assert_eq!(retry_delay_ms(500, 2), 2000);
+        assert_eq!(retry_delay_ms(500, 60), 500 * 1024);
     }
 }

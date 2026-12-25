@@ -32,6 +32,10 @@ pub(crate) struct ProviderCfg {
     /// 前端可关掉以兼容不认该字段的服务商 —— 关掉后用量会记未知。
     #[serde(default = "default_true")]
     pub usage_stream: bool,
+    /// 上下文预算 v2（2026-12-20）：单次回答上限（tokens）。配了才在请求体里带 `max_tokens`，
+    /// 同时前端把它当作窗口里的输出预留。缺省 None = 不设（老行为）
+    #[serde(default)]
+    pub max_output_tokens: Option<u32>,
 }
 
 fn default_true() -> bool {

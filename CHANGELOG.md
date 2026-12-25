@@ -100,6 +100,476 @@
 - 单测 3324 → 3330 / 178 文件（+6）、E2E 255 不变、覆盖 95.26% → 95.28%、JS 838.22 → 840.2 kB、
   CSS 214.48 kB 不变、Rust 282 → 290（+8）。
 
+
+### 审计 P2-6（八）：CI 三跑 —— Tauri npm 包对齐 Rust crate minor + Rust 单测数更新（2026-12-22）
+
+- 三跑（run 51080082464）：audit ✅、clippy ✅、`cargo test` **280 passed** ✅、E2E **249 条全过** ✅
+  （3 条旧断言已修）；只剩两处：
+  - verify 的 docs-check：事实行认领 Rust 单测 276 条，实跑 **280** → facts 改 280（single 来源还在
+    `src-tauri/src` 的 `#[test]` 计数：本审计给协议/历史/工具加了 4 条）。
+  - desktop 的 `tauri build` 被 Tauri CLI 的 **npm / Rust 版本配对检查**拦下（cargo update 把 Rust
+    crate 推到新 minor）：tauri Rust 2.13.1 ↔ @tauri-apps/api 2.12.1；tauri-plugin-updater
+    2.14.1 ↔ plugin-updater 2.13.1；tauri-plugin-notification 2.8.1 ↔ plugin-notification 2.7.0。
+    → npm 升到 **@tauri-apps/api 2.13.0 / plugin-updater 2.14.1 / plugin-notification 2.8.1 /
+    cli 2.13.1**（plugin-process 仍 2.4.0，未被点名）。
+- `npm install`：`npm audit` 仍 **0 vulnerabilities**；`npm run typecheck` ✅、`npm run build` ✅
+  （JS 体积仍 835.20 kB，facts 一致）；`docs-check` 本地通过。
+
+### 审计 P2-6（七）：CI 二跑 —— 修 history 单测 + 3 条 E2E 旧断言（2026-12-22）
+
+- 二跑（run 50925049196）：audit ✅、coord-gate ✅、clippy ✅、CodeQL ✅；verify 红在 E2E 3 条；
+  desktop 红在 `cargo test` 1 条（279 passed / 1 failed）。
+- `parse_history`：`{"x":1}` 被 `#[serde(default)]` 吞成 `Some(空历史)` → 先要求是「带
+  `conversations` 数组的 JSON 对象」再严格解析 / 逐条抢救；修
+  `parse_坏一条不影响其余_坏档不整体失败`。
+- E2E 三条是 Loop v2 标准工具消息协议后的旧断言：
+  - chat-dock F4c-1：不再期待 2 条 `user`；`user` 仍 1 条，最后一条是 `tool`；
+  - chat-dock 工作流：`messages[0]` 现在是 `system`（@@act 说明）→ 按 `role:'user'` 找提示词；
+  - mcp-execution：工具结果 `role` `user` → `tool`，roles 断言同步。
+- 本地：`npm run typecheck`（含 tsc e2e）✅、history.rs rustfmt ✅；E2E 本机未跑（无 Chrome），
+  以 CI 三跑为准。
+
+### 审计 P2-6（六）：CI 首跑反馈 —— 修 7 条 clippy + 协调板逃生阀（2026-12-22）
+
+- push 后首跑：`audit` job ✅（cargo audit 0 vulnerabilities）、CodeQL ✅；`verify` 卡在协调板门禁
+  （新分支 push 的 `COORD_BASE` 是零 → 判据 2 把全分支改动当「本次提交」）；`desktop` 在
+  clippy 失败（Rust 1.100 新 lint / 新版 rustls 弃用，7 条）。
+- **sherpa-onnx 2.0.4 编译已过**（clippy 阶段所有依赖都编过，只有 modulo 自己的 lint 报错）。
+- 修 clippy：`rustls::crypto::ring::default_provider` 弃用 4 处（openai_compat / loom / meeting/asr /
+  webdav）→ 行上 `#[allow(deprecated)]` 并注（保留 ring feature，换 aws-lc-rs 另立一刀）；
+  `history.rs` `sort_by` → `sort_by_key(|a| Reverse(a.updated_at))`；`run_chat` 加
+  `#[allow(clippy::too_many_arguments)]`；`sse.rs` `.replace('\r'," ").replace('\n'," ")` →
+  `.replace(['\r', '\n'], " ")`。
+- 协调板：本分支提交信息加独立行 `no-coord-gate: 单 agent 审计整改分支 …`（按 AGENT-COORD.md 逃生阀）。
+
+### 审计 P2-6（五）：sherpa-onnx → 2.0.4（zip 2.6.1 → 9.10.0），真实漏洞归零（2026-12-22）
+
+- `Cargo.toml`：`sherpa-onnx = "=2.0.4"`（仍 `default-features=false, features=["shared"]`）；lock 升到
+  sherpa-onnx/sys 2.0.4、zip 9.10.0、zstd 0.14；Cargo.lock crates 637→620（移除 xz2）。
+- `.cargo/audit.toml` 删掉 zip 的 6 条 ignore；只剩 zbus_names / zvariant / zvariant_derive 3 条
+  unmaintained 警告。本机 cargo audit（0.23，--no-fetch）exit 0，无 vulnerabilities。
+- ci.yml：SHERPA_ONNX_VERSION 1.13.8→2.0.4，archive 换成 v2.0.4，sha256 → 895a0160…d15050
+  （GitHub release asset digest）。SBOM 重生成 767 组件（npm 148 / cargo 619）。
+- **未在本机编译**（只检查了 2.0.4 的符号还在）；API / 归档 7 文件是否兼容要等 CI Windows
+  desktop job；不兼容则回退本提交的 Cargo.toml / Cargo.lock / ci.yml 三处。E2E 本机未跑。
+- 推送前补验：重下 v2.0.4 归档 → sha256 一致、7 个文件与 CI 清单对上；源码对比确认所用
+  get_result() / add_punctuation() / 各 config 字段仍在（仍未编译）。
+
+### 审计 P2-6（四）：Rust 依赖升级（21→4 个包有公告）+ cargo audit 门禁接入（2026-12-22）
+
+- `cargo update`（cargo 1.98，255 个包，Cargo.lock 665→636 crates）：OSV 复扫 21 → **4 个包 / 9 条公告**。
+- 剩 9 条进 `src-tauri/.cargo/audit.toml` 的 ignore：zip 2.6.1 的 6 条（只来自 sherpa-onnx-sys
+  的构建期解压，修在 zip 9.x）、zbus_names / zvariant / zvariant_derive 的 3 条 unmaintained 警告。
+- 本机 cargo-audit 0.23 跑 `cd src-tauri && cargo audit`：带 ignore exit 0。
+- CI 新增 `audit` job（ubuntu，安装 cargo-audit 并跑 cargo audit）；CI job 4 → 5（ARCH facts 同步）。
+  SBOM 重新生成 812 → 784 组件（npm 148 / cargo 636）。
+- 仍缺：zip 9 / zbus 上游升级；本机未跑 cargo test/build（需 CI Windows）；E2E 本机未跑。
+
+### 审计 P2-6（三）：SBOM 生成 + cargo audit 现状（21 个 Rust 依赖包有公告，未修）（2026-12-22）
+
+- 新增 `scripts/sbom.mjs` + `npm run sbom`：从 npm lock + Cargo.lock 生成 CycloneDX 1.5
+  `sbom/modulo.cdx.json`（812 组件：npm 148 / cargo 664，purl 排序，serial 由内容哈希定）；ci.yml
+  verify job 生成并上传 `modulo-sbom` artifact。
+- cargo audit：本机装不上 cargo-audit（镜像 504 / rustc 旧）；改 OSV 扫 Cargo.lock → **21 个包命中
+  公告**（rustls / tokio / serde_json / zip / glib …）；`cargo update`（cargo 1.98）无变化 → 需跨
+  major 升 Tauri/gtk 链，另开一刀。**cargo audit 门禁暂未接**（会红）。
+
+### 审计 P2-6（二）：全量 npm audit 归零 + 门禁扩到全量（2026-12-21）
+
+- `npm audit fix`（只改 `package-lock.json`）：vite 8.3.1→8.4.5、puppeteer-core 25.12→25.19、
+  chromium-bidi 17.0.2→157.0.8090-0、ws 8.22→8.23.4、zod 3.25.76→4.6.7 等；`npm audit` **0 漏洞**。
+- ci.yml 的 npm audit 门禁从 `--omit=dev` 扩到**全量 `npm audit --audit-level=high`**。
+- 回归：typecheck / vitest 3368 通过 / 2 跳过 / build 绿；JS 体积 843.12→835.20 kB（ARCH facts 同步）；
+  docs-check 绿。**本机 E2E 未跑**（CI 跑）；cargo audit / SBOM 仍缺。
+
+### 审计 P2-3 / P2-4（一）：STATUS.md + 定位口径校正 + 文档入口（2026-12-21）
+
+- 新增 `docs/STATUS.md`（一页）：能做什么 / 不能做 & 边界 / 验证现状 / 读哪几篇；
+  「本地优先、通向通用 agent 的工作台」，不宣称已做成通用 agent。
+- README 顶部指向 STATUS；文档索引 STATUS 排第一、更新 PRODUCT / AGENT-COORD 描述。
+- PRODUCT 顶部加 2026-12-21 口径校正 + §1.1 现状口径；§1.2 旧判据表标已过期。
+- ARCHITECTURE 开头状态/定位改为长期设计文档（layout-first 是引擎层口径），指向 PRODUCT / STATUS。
+- 修 `docs:check`：ARCHITECTURE 两处旧 facts 行（12 处不符）重写为 2026-12-21 实测数字
+  （3370 条 / 181 文件 / E2E 249 / 覆盖 ≥95% / JS 843.12 kB / 55 种卡 / CI 4 job / Rust 276 条）。
+- 仍缺：旧状态表未重写（只标过期）；文档重复 / 大文档拆分未动。
+
+### 审计 P2-6（一）：Dependabot + CodeQL + 生产依赖 npm audit 门禁（2026-12-21）
+
+- 新增 `.github/dependabot.yml`（npm root / packages/engine、cargo src-tauri、github-actions，
+  weekly + minor/patch 分组）；新增 `.github/workflows/codeql.yml`（JS/TS CodeQL，push / PR /
+  每周 cron）；ci.yml verify job 加 `npm audit --omit=dev --audit-level=high` 门禁（本地 exit 0）。
+- 仍缺：全量 npm audit（dev 依赖 5 条待升级：vite / puppeteer-core / chromium-bidi / ws / zod）、
+  cargo audit、SBOM、desktop job 路径过滤。
+
+### 审计 P2-5（一）：核心 loop 覆盖率地板按实测抬高（2026-12-21）
+
+- `vitest.config.ts`：`agentTurn.ts` branches 60 → 90（实测 91.07%）、
+  `agentForeground.ts` 77 → 79（实测 79.68%）、`agentLane.ts` 81 → 83（实测 83.83%）；
+  注释同步「只升不降」。全量 `vitest run --coverage` exit 0。
+- 仍缺：无组件测试；E2E 3.7k 行单文件未拆；其它低地板未动。
+
+### 审计 P2-2：对话历史上限 + 坏档留档 + 逐条抢救（2026-12-21）
+
+- `ai/history.rs` 加上限：`MAX_CONVERSATIONS = 200`、`MAX_MESSAGES_PER_CONV = 500`、
+  `MAX_HISTORY_FILE_BYTES = 32 * 1024 * 1024`；`trim_doc`（对话留最新 200、每对话留最近 500
+  条）读档后与写前（clone）各夹一次。
+- `read_history`：先看 metadata 大小（>32 MiB → 改名 `history.corrupt-<ts>.json` 留档 → 空历史）；
+  `parse_history` 严格解析失败时逐条抢救能解析的 Conversation；顶层不是带 `conversations`
+  数组的 JSON → 留档 + 空历史。坏档不再让列表 / 删除 / upsert 全部失败。
+- 测试：history +2（trim / parse 容错）；本机无 tauri 编译环境，仅 rustfmt 通过，单测需 CI。
+- 边界：坏档留档无 UI 提示 / 恢复入口；trim 无摘要；写后 32 MiB 未硬拦。
+
+### 审计 P2-8 收口：单个工具 arguments 分片累计上限 64 KiB（2026-12-21）
+
+- `tools.rs`：`MAX_TOOL_ARGS_BYTES = 64 * 1024`；`slot.args.len() + frag.len()` 超限 →
+  `args_overflow` 置位、丢弃该片；`finish` 报协议错误「模型给的工具参数太大（单个工具调用超过
+  64 KiB），已拒收，没有执行任何工具」（优先于槽位 / JSON 解析错误）。
+- 不截断 JSON、不把半截参数当合法；测试 +1 → mini-crate 37 passed（2 个 net 桩失败照旧）。
+
+### 审计 P2-8：一次回复的工具调用槽位封顶 32（2026-12-21）
+
+- `ToolCallAccumulator`（tools.rs）：不同 `index` 的槽位最多 32 个；超出的 index 丢弃并置
+  `overflow`，`finish` 返回协议错误「模型一次返回了太多工具调用（超过 32 个），已拒收，没有执行
+  任何工具」→ 走既有 Error 路径（不执行半批）；已有槽位的分片不受影响。
+- 测试：tools +1；mini-crate 36 passed（2 个 net 桩 URL 用例照旧失败）；vitest 3368 / 2 跳过。
+- 仍缺：arguments 分片总字节上限未设；Rust 全量本地未编译。
+
+### Loop 后续：429 / 5xx 指数退避重试（P1-3 最后一条，2026-12-21）
+
+- `net-policy.json` 加 `timeouts.aiRetryBaseMs: 500`、`limits.aiRetryMax: 2`；生成产物加
+  `AI_RETRY_BASE_MS` / `AI_RETRY_MAX`；net-policy-check 65/65（含 4 条新 wired）。
+- `net_policy.rs` 加 `ai_retry_base_ms()` / `ai_retry_max()`；`protocol.rs` 加
+  `should_retry_status`（429 / 5xx）与 `retry_delay_ms`（base * 2^attempt，cap 10）+ 单测。
+- `openai_compat::run_chat`：send 放进重试循环（重建 req）；没开始读流时，429 / 5xx 最多重试 2 次
+  （等 500ms、1000ms，sleep 可被取消 → 「已中止」）；读流中出错 / 空闲超时不重试。
+- 边界：不重试传输层 Err；不解析 Retry-After；Rust 全量未本机编译（protocol mini-crate 35 passed
+  / 2 个 net 桩失败）。vitest 3368 / 2 跳过；typecheck / build 绿；E2E 未跑。
+
+### Loop 后续：流式空闲读超时（P1-3 尾巴，2026-12-21）
+
+- `net-policy.json` 加 `timeouts.aiStreamIdleMs: 120000`；生成产物加 `AI_STREAM_IDLE_TIMEOUT_MS`；
+  `net-policy-check` 同步断言（57/57）。`net_policy.rs` 加 `ai_stream_idle()`。
+- `openai_compat::run_chat` 每次等下一块用 `tokio::time::timeout(stream_idle, …resp.chunk())`：
+  超时 → 「模型服务连续 120 秒没有返回新内容，已停止（可重试）」；整场对话仍不设总超时。
+- 仍缺：429/5xx 退避重试未做；Rust 全量本机无法编译（仅 rustfmt + policy wired 检查）。
+- 验证：net-policy-check 57/57；vitest 3368 通过 / 2 跳过（3370 条）；typecheck / build 绿；E2E 未跑。
+
+### Loop v2 第 18 刀：标准工具消息协议补齐全部工具轮（2026-12-21）
+
+- 重写 `applyNativeToolProtocol`：kept 是 done turns 的后缀 → 用 `doneIdx` 映射回 turns 下标；
+  每条合成 `（工具结果）` user 消息都向前找最近的带 `tools.steps` 的 assistant，投成
+  `assistant(tool_calls)` + `role:"tool"`（不只最近一轮）；找不到的保留原样；一条没改返回原引用。
+- 依赖 kept 顺序与 turns 的映射（`offset = doneIdx.length - kept.length`，`<0` 原样返回）；
+  去掉旧的「只看末条」判据。
+- 边界：只在内存 turns 带 tools 时生效（刷新历史回填的没有 tools，仍是合成 user 文本）；
+  历史落盘仍无 tool_calls；E2E 未跑。
+- 测试：aiChat +2 → 单测 3366 → **3368 通过**（3370 条 / 181 文件）；aiChat 覆盖 100%。
+
+### Loop v2 第 17 刀：语义级幂等（同名同参数）—— 只对恢复继承来的 sig 键生效（2026-12-21）
+
+- `toolCallSigKey(name, args)`：canonical JSON（对象键排序）+ FNV-1a 32 位 base36 →
+  `sig:<name>#<hash>`；不可序列化 / 循环引用折成 `{}`。
+- `markToolSigExecuted` + `TasksApi.markToolSignature`：`sig:` 键并进最近 run 的 executedCalls
+  （同数组、同环形上限）→ 第 16 刀 `inheritExecutedCalls` 会带上。
+- `agentTurn`：成功工具调用记 sig 键；跳过判据 = 同 `round:id` 或 `inheritedSigs` 命中（仅恢复时
+  从上一 run 继承的 `sig:` 键）。**同 run 内重复同名同参数照常执行** —— 第 1 版误杀
+  `agentEval` round-limit 的 12 次 `context_read{}`，改 scoped 后绿。
+- 边界：只对上一 run 成功过的同名同参；更早 run 不带；32 位 hash；不可序列化参数折空参签名。
+- 测试：tasks +2、useTasks +1、agentTurn +1 → 单测 3362 → **3366 通过**（3368 条 / 181 文件）。
+
+### Loop v2 第 16 刀：跨 run 幂等继承（2026-12-21）
+
+- `inheritExecutedCalls(tasks, id)` + `TasksApi.inheritExecuted(taskId)`：恢复时把上一 run 的
+  `executedCalls` 并进最近一次 run（Set 去重 + 环形上限）；无上一 run / 无键 / 没新增 ⇒ 原引用。
+- `agentTurn.streamTurn`：`prevCheckpoint` 存在 → `deps.tasks?.inheritExecuted?.(turnTaskId)`。
+  之后 `runToolPhase` 的 `doneKeys` 命中继承键 → 同一 `round:id` 重放不再 runStep（走既有跳过）。
+- 边界：**只挡同 id 重放**（模型新起的 call id 不命中 → 语义级去重仍未做）；只继承紧邻上一 run；
+  旧 run 的 executedCalls / checkpoint 仍保留；E2E 未跑。
+- 测试：tasks +1、useTasks +1、agentTurn +1 → 单测 3359 → **3362 通过**（3364 条 / 181 文件）；
+  tasks 覆盖 100%；typecheck / build 绿。
+
+### Loop v2 第 15 刀：完整 checkpoint（二）—— 续任务时把待回灌结果带进新 run（2026-12-21）
+
+- 新增 `checkpointRestoreText(cp)`：一段「（checkpoint 恢复）…」user 文本，列出 pending 工具结果，
+  码点截 `TASK_RUN_CHECKPOINT_RESTORE_MAX = 12000`，超长标「…（已截断）」。
+- `agentTurn.streamTurn`：round 1 / origin user / `turnTask.runs[-2].checkpoint` 存在 →
+  首条 user 文本 = 原输入 + 恢复文本；其余轮不变。看 runs[-2] 因为 beginTask 的 reopen 追加了
+  最后一条 run（checkpoint 在前一条）。
+- 「继续任务」（resumePrompt 已带提示）发出去后，新 run 开头就能看到完整的 pending 工具结果。
+- 边界：不是回放 tool_calls 结构；**跨 run 幂等未做**（新 run executedCalls 为空，模型重调同一
+  工具会再执行）；只在首条 user 注入，仍要用户点继续并发；旧 checkpoint 不过期；E2E 未跑。
+- 测试：tasks +1、agentTurn +1 → 单测 3357 → **3359 通过**（3361 条 / 181 文件）；tasks 100% 覆盖。
+
+### Loop v2 第 14 刀：完整 checkpoint（一）—— 工具续轮前的中间态落账（2026-12-21）
+
+- `TaskRun.checkpoint?: { round, pending, at }`：工具已执行、结果没回灌的中间态（pending 是
+  `toolResultLine` 行文，≤20 条 × ≤8000 码点）；读档清洗；旧档没有 = 无。
+- `setRunCheckpoint` / `clearRunCheckpoint` + `TasksApi.saveCheckpoint` / `clearCheckpoint`。
+- `agentTurn`：runToolPhase 在续轮 `streamTurn` 前 save；请求受理后 clear；`settleTask` 结算时也清
+  （`settleStaleTask` 不清 → 崩溃后仍留 checkpoint）。
+- `resumePrompt` 追加「上次停在工具循环第 N 轮，有 M 条工具结果没回灌」；TaskPanel 显示
+  `data-run-checkpoint` 一行。
+- **没有自动恢复执行**：不把 pending 回灌到新 run，仅提示；旧 checkpoint 无过期清理；E2E 未跑。
+- 测试：tasks +3、useTasks +1、agentTurn +1 → 单测 3352 → **3357 通过**（3359 条 / 181 文件）；
+  tasks 100% 覆盖；typecheck / build 绿。
+
+### Loop v2 第 13 刀：标准工具消息协议（`assistant.tool_calls` + `role:"tool"`）（2026-12-21）
+
+- `OutgoingMsg` 加 `role:'tool'`、`tool_calls?`、`tool_call_id?`；`applyNativeToolProtocol(messages, turns)`
+  把合成 `（工具结果）` user 消息投成标准 `assistant(tool_calls)` → `role:'tool'`（content 复用
+  `toolResultLine`：MCP 来源标记照旧）；`streamTurn.buildFor` 在 supportsTools 时套用它
+  （普通轮 / 不支持工具 / wrapUp 不变）。
+- Rust `Msg` 加可选 `tool_calls: Option<Value>` / `tool_call_id: Option<String>`
+  （`skip_serializing_if` → 老请求体逐字不变）；7 处 Msg 字面量补 None。
+- 新增 `openai_compat::history_view`：落历史前把 `role:'tool'` 折成 user +「（工具结果）」前缀
+  （否则 `merge_messages` 的「最后一个 user」边界错位会重复追加）；assistant.tool_calls 只留原文。
+- 边界：只投最近一轮工具续轮（更早的仍是合成 user 文本）；历史落盘无 tool_calls（不可回放）；
+  Rust 全量未编译（mini-crate 34 过 / 2 个 net 桩失败；openai_compat 仅 rustfmt 过）；E2E 未跑。
+- 测试：aiChat +5、agentTurn 的 S1 用例改断标准协议并补 `toolSource` → 单测 3347 → **3352 通过**
+  （3354 条 / 181 文件）；aiChat 分支覆盖 100%。
+
+### Loop v2 第 12 刀：后台审批等待超时（2026-12-21）
+
+- `SCHEDULED_APPROVAL_TIMEOUT_MS = 5 * 60_000` + `startScheduledApprovalTimeout(host, ms?)`：
+  `watch(host.run.approvalCount)` 一有挂起审批就起 timer → 到点仍挂着 →
+  `host.run.flushApprovals()`（按拒绝收尾）+ notice「…已按拒绝收尾 —— 需要这次写操作请在对话里重新发出」；
+  期间用户允许 / 拒绝（count 回 0）→ 清 timer，不误伤；返回 `stop()`。
+- `App.vue` 对 `scheduledHost` 调 `startScheduledApprovalTimeout`（默认 5 分钟）。只作用于后台。
+- 测试：`scheduledAgent.test.ts` +1（fake timers 覆盖到点与按时 resolve 两条路）：
+  单测 3346 → **3347 通过**（3349 条 / 181 文件）。
+
+### Loop v2 第 11 刀：workflow 每步的 run 标的「第 N 步 · prompt」标签（2026-12-21）
+
+- `TaskRun.label?: string`：读档清洗（折空白、trim、截 `TASK_RUN_LABEL_MAX = 80` 码点，
+  非字符串 / 空丢字段不丢 run）。
+- `labelLastRun(tasks, id, label, at)` 纯函数 + `TasksApi.labelRun`：只贴最近一次 run，
+  空 / 找不到任务 / 没有 run / 标签没变 ⇒ 原引用。
+- `useWorkflow`：每步 `await runStep(...)` 后贴 `第 N 步 · <step.prompt>`（失败那步也贴）。
+- `TaskPanel` run 行显示 run label（`data-run-label`）。
+- 测试：tasks +2、useTasks +1、useWorkflow +1 → 单测 3342 → **3346 通过**
+  （3348 条 / 181 文件）；tasks / useTasks 覆盖保持 100%；typecheck / build / 覆盖率绿。
+- 仍缺：workflow.runs 与 task 的互链字段；旧 run 无 label。
+
+### Loop v2 第 10 刀：workflow 整条 = 一条 task（每步一条 run）（2026-12-21）
+
+- `TasksApi.startShell(goal)`：建 running 但 `runs: []` 的任务壳（第一步 reopen 才补 run）。
+- `scheduledAgent.ts`：`ScheduledRunOptions { taskId }` 第三参数；runOne 在 `reset()` 后
+  `host.armResume(taskId, null)` → agentTurn 的 beginTask 走 reopen → 同一条任务追加一条 run；
+  ScheduledHost Pick 加 `armResume`，ScheduledRunAgent 加第三参数。
+- `useWorkflow`：options `tasks?: TasksApi`；execute 开头 `startShell('工作流：' + flow.name)`，
+  每步 `runStep(..., flowTask?.id)`；失败时 `settle(flowTask.id, 'failed')`（已结算 no-op）。
+  `App.vue` 的 createWorkflow 传 tasks。
+- 边界：task.goal = `工作流：<flow name>`；workflow.runs 与 task 无互链字段；每步 run 的
+  rounds/executedCalls/usage 独立；无 stepId 落账；无 E2E。
+- 测试：useTasks +1、useWorkflow +2、scheduledAgent +1 → 单测 3338 → **3342 通过**
+  （3344 条 / 181 文件）；useTasks 覆盖保持 100%；typecheck / build / 覆盖率绿。
+
+### Loop v2 第 9 刀：前后台并发第一刀 —— 后台起跑前等前台空闲（2026-12-21）
+
+- `createScheduledRunner(host, opts?: { waitUntilIdle?: () => Promise<void> })`：drain 循环在
+  `runOne` 之前 `await waitUntilIdle()`（后台 job 起跑前先等前台空闲 = 前台优先）。
+  等的时候 `running=true`、`pending` 照旧；等待抛错 → 该 job `{ text:'', error, conversationId:null }`，
+  队列继续（不卡死）。
+- `App.vue`：`foregroundIdle()` 用 `watch(agentForeground.busy)` 等 front busy=false，
+  传给 `createScheduledRunner(scheduledHost, { waitUntilIdle: foregroundIdle })`。
+- 只管**起跑前**：后台跑起来后前台再发消息仍可并行（不抢占）；无超时 / 无优先级。
+- 测试：scheduledAgent +1；单测 3337 → **3338 通过**（3340 条 / 181 文件）。
+
+### Loop v2 第 8 刀：后台待审批也进侧栏 / 悬停角标（2026-12-21）
+
+- `App.vue`：`approvalBadgeCount = computed(() => agentForeground.run.approvalCount.value +
+  scheduledApprovals.value.length)`；AppSidebar / AppDock 的 `:task-badge` 都改用它。
+- 两处 badge 的 title 改为「对话里的去对话坞，后台（定时 / 工作流）的去任务页」。
+- 仍只能在任务页点允许 / 拒绝；没有单测改动（App 装配）；E2E 未跑。
+
+### Loop v2 第 7 刀：调度统一第 4 小步 —— 后台审批推给任务页（2026-12-21）
+
+- 删掉 `denyBackgroundApprovals`（第 6 刀的自动拒绝只是过渡）：后台写工具等用户真正点头。
+- `scheduledAgent.ts`：新增 `pendingScheduledApprovals(turns)`（纯函数：只收 `step==='pending'`
+  的后台工具步骤 → `{ id, name, argsHint, round }`）与 `ScheduledApprovalsApi`。
+- `App.vue`：`provide('scheduledApprovals', { list: computed(...scheduledHost.turns...),
+  resolve: (id, ok) => scheduledHost.resolveApproval(id, ok) })`。
+- `TaskPanel.vue`：顶部新增「后台运行等你同意」区块（`data-scheduled-approvals` /
+  `data-scheduled-approval` / `data-scheduled-allow` / `data-scheduled-deny`）；
+  允许 → 工具执行，拒绝 → TOOL_DENY_TEXT。任务页顶部说明改为「定时任务与工作流的运行也会
+  落在这里（同一个 agent 循环；后台写工具仍需你同意）」，E2E 旧断言同步。
+- 边界：只有任务页能看到（ChatDock 不显示；侧栏 badge 仍只数前台）；后台队列串行，审批
+  等待会挡住后面的后台任务；无等待超时；E2E 未跑。
+- 测试：`scheduledAgent.test.ts` auto-deny 用例换成 pendingScheduledApprovals 用例；
+  单测 3337 通过 / 2 跳过（3339 条 / 181 文件）。
+
+### 修复：desktop-probe spawn 失败用例在非 Windows 上误报（2026-12-21）
+
+- `tests/scripts/desktop-probe-spawn-failure.test.ts` 的第三例（「路径存在但不可执行 ⇒
+  EFTYPE ⇒ SPAWN-FAIL」）只在 Windows 成立：Windows 的 libuv 对非可执行文件**同步抛
+  EFTYPE**；POSIX 的 `execvp` 遇到 ENOEXEC 会把无 shebang 的文本交给 `/bin/sh`，既不抛也
+  不发 `'error'`，探针于是进入 30 秒等待（WSL 上表现为超时后只剩 STALE-NOTE 输出）。
+- 该用例改为 `it.skipIf(process.platform !== 'win32')`（加注释说明原因）；探针本身只测
+  Windows 桌面版（默认路径 / WebView2 / PowerShell），不在 Linux 改期望值凑绿。
+- 结果：WSL 全量 **3337 通过 / 0 失败 / 2 跳过（3339 条 / 181 文件）** —— 之前挂着的那条
+  `desktop-probe-spawn-failure` 不再红；`--coverage` 不再需要 `--exclude` 它，门禁仍绿。
+  Windows 上这条用例照旧运行。
+
+### Loop v2 第 6 刀：调度统一第 3 小步 —— 后台工具开启 + 审批按拒绝收尾（2026-12-21）
+
+- 后台宿主（cron / workflow 的 runAgent）**启用工具**：provider 原样，不再把 `supportsTools` 置 false；
+  只读工具直接跑，trace / 产物 / usage 记账走同一套 agentTurn。
+- 新增 `denyBackgroundApprovals(host)`：`watch(host.run.approvalCount)`，一有挂起审批就
+  `host.run.flushApprovals()` → 所有 waitApproval resolve `false`（复用 agentRun 既有「按拒绝收尾」，
+  不冒充用户允许）→ 工具执行器回喂 `TOOL_DENY_TEXT`。后台没有 ChatDock 审批按钮，所以写操作
+  一律被拒；**文案仍是「用户拒绝」的说法**（已知缺点）。
+- `App.vue`：后台 providers 不再映射 supportsTools；`scheduledHost` 创建后调 `denyBackgroundApprovals`。
+- 测试：`scheduledAgent.test.ts` +1（真 `createAgentRunControl`：挂起 → 自动 flush 成 false，再次挂起也拒）。
+  单测 3336 → **3337 通过**（3339 条 / 181 文件；含 probe 1 失败 1 跳过）；typecheck / build / 覆盖率绿。
+- 仍缺：审批推给 UI、拒绝文案参数化、workflow 每步的来源/链接、前后台并发策略、E2E。
+
+### Loop v2 第 5 刀：调度统一第 2 小步 —— 后台 agent 宿主 + 串行队列（2026-12-21）
+
+- 新增 `src/vue/scheduledAgent.ts`：`createScheduledRunner(host)`（FIFO，后台并发度 1），
+  每次 `reset()` → 设 `providerId` → `host.runTurn(prompt, [], [], 'user')` → 等 busy 回 false →
+  读最后 assistant → `{ text, error?, conversationId }`；抛错转 error、队列不卡；`pending`/`running`。
+- `useCron` / `useWorkflow` 新增 `runAgent` 注入：给了就走后台 agent 循环（不再直连 ai_chat；
+  cron 的建任务 / usage / settle 交给后台宿主，避免双记）；不给 = 旧路径 fallback。
+- `App.vue`：在 agentForeground 之后建**第二个 createAgentForeground 后台宿主**（独立
+  `createAiSessions()`、`taskQueue: null`，共用 tasks / usageLedger / actionExec / mcp 等），
+  接到 `createScheduledRunner`；cron / workflow 的 `runScheduled` 占位在宿主就绪后回填。
+- **后台暂不放工具**（providers 的 `supportsTools` 置 false）：写工具审批还没路由到后台。
+- 测试：scheduledAgent +4、useCron +2、useWorkflow +2 → 单测 3328 → **3336 通过**
+  （3338 条 / 181 文件；含环境相关 probe 1 失败 1 跳过）；typecheck / build / 覆盖率绿。
+- 未 E2E；workflow 每步是一次独立后台运行（独立 task）；与前台 run 不互斥。
+  设计：`docs/design/SCHEDULED-AGENT.md`、`LOOP-V2.md` 第 5 刀。
+
+### Loop v2 第 4 刀：调度统一第一小步 —— 定时执行落任务账本（2026-12-21）
+
+- `CronOptions.tasks?: TasksApi`（App 传同一份 App 级 tasks；不传 = 老行为零副作用）。
+- `useCron.execute`：选到 provider → `tasks.start(task.prompt)` 建任务；找不到 provider
+  也建一条并立即 `settle(failed)`；`usage` 事件 → `recordUsage(ledgerTask.id, ev.usage)`；
+  `invoke('ai_chat').then` → `attachRun(ledgerTask.id, convId)`；`settle()` 按成败把任务记
+  `failed` / `done`（`cron.runs` 照旧）。
+- `App.vue` 的 `createCron` 传入 `tasks`；`TaskPanel` 范围说明改为「定时任务的运行也会落在这里
+  （直连摘要通道，无工具循环）；工作流的运行暂未并进来」。
+- **仍未**把 cron 换成 agentTurn（仍直连 ai_chat、无 tools、不进队列、无 accept 核验）；
+  workflow 未并入；没有来源字段。
+- 测试：`useCron.test.ts` +2（建任务 / usage / attachRun / settle；无 provider / 错误帧 → failed）。
+  单测 3326 → **3328 通过**（3330 条 / 180 文件）。`useCron.ts` 分支 78.65%（地板 75）。
+  正本：`docs/design/LOOP-V2.md` 第 4 刀。
+
+### Loop v2 第 3 刀：工具调用幂等键（2026-12-21）
+
+- 新幂等键 `toolCallKey(round, id)` = `round:id`（id trim 最长 80 码点；空 / 坏 round ⇒ 空串）。
+- `TaskRun.executedCalls?: string[]`：本运行**成功执行**过的键，环形保留最近 120 条
+  （`TASK_RUN_EXECUTED_MAX`）；读档清洗：非字符串 / 空 / 超 160 码点丢弃、trim 去重。
+- 纯函数 `hasExecutedToolCall` / `markToolCallExecuted`（只增 / 去重 / 找不到任务、无 run、
+  空 key ⇒ 原引用）；`TasksApi.markToolCall` 落盘（变更才 commit）；失败不记账，允许重试。
+- `agentTurn`：
+  ① `streamTurn` 的 `toolHandedOff` —— 同一条流重复的 `done{tool}` 只交棒一次（修掉两次
+     `runToolPhase` 在第一个 await 前都读到同一批 running steps → 工具跑两遍的竞态）；
+  ② `runToolPhase` 开头从最近 run 的 `executedCalls` 建 `doneKeys`，命中 → 不调 `runStep`、
+     不写产物 / trace，回灌 `ToolResult{ok:true, result:'…按幂等跳过…'}` 并给时间线补 `toolEnd` ok；
+  ③ `r.ok` 且有 taskId → 记 `doneKeys` + `deps.tasks?.markToolCall?.(…)`。
+- 测试：tasks +5、useTasks +1、agentTurn +2（重复 done 只跑一次；预置幂等键命中 → runStep 不调用）；
+  agentForeground 假 TasksApi 补 `markToolCall`。单测 3318 → **3326 通过**（3328 条 / 180 文件）。
+- 不做：跨 run 幂等（继续任务是新 run）；不改 ToolTrace schema；不是跨进程去重事务。
+  设计：`docs/design/LOOP-V2.md` 第 3 刀。
+
+### Loop v2 第 2 刀：run.rounds 落账（2026-12-20）
+
+- `TaskRun.rounds?: number`：本次运行最后一次请求的 `round` 号（1 起；含收尾总结轮 MAX+1）。
+  读档只收 ≥1 的数、向下取整、钳到 `TASK_RUN_ROUNDS_MAX = 1,000,000`；坏值丢字段不丢 run。
+- `tasks.recordRunRound(tasks, id, round, at)` + `TasksApi.recordRound`：记到最近一次 run，
+  只增不减；找不到任务 / 没有 run / 非法轮次 / 没变大 → 同引用（不写盘）。
+- `agentTurn.streamTurn`：在真正 `agentStream.run(...)` 之前
+  `deps.tasks?.recordRound?.(turnTaskId, round)`（可选调用，老假对象不炸）；收尾总结轮也记。
+- TaskPanel run 行新增「最后请求：第 N 轮」（`data-run-rounds`）。
+- 测试：tasks +3、useTasks +1、agentForeground 假 TasksApi 补 `recordRound`、
+  agentTurn 收尾用例断言 `run.rounds = 13`：单测 3314 → **3318 通过**（3320 条 / 180 文件）。
+- 只是运行状态持久化的地基（读档可见 / 崩溃后也留得下跑到哪），**不是**完整 checkpoint：
+  还不存待回灌结果、不自动恢复执行、不影响判定。正本：`docs/design/LOOP-V2.md` 第 2 刀。
+
+### Loop v2 第 1 刀：轮次预算 12 + 到限收尾总结（2026-12-20）
+
+- `net-policy.json` 的 `limits.mcpMaxRounds` **4 → 12**（生成物 `MCP_MAX_ROUNDS = 12`；
+  说明文字同步）。仍是单源，`agentTurn` 只读生成值。
+- `agentStatus`：剩余工具轮次 ≤ 2 时追加一行「轮次提示」—— 不要再开新工具调用，先用文字
+  总结已完成 / 未完成 / 建议的下一步（用户可以点「继续任务」接着做）。
+- `agentTurn`：到限不再直接 `finishToolPhase('failed')` —— 先 `await streamTurn(WRAP_UP_PROMPT,
+  round + 1, ..., wrapUp=true)` 发**一次不带 tools 的收尾总结请求**（不 prepareTools、不计工具轮；
+  意外 `done{tool}` 直接收尾防无限循环）。收尾的 done **不算自然完成**：不写 verification、
+  不自动补轮，直接 failed；notice 写明「上限」与「继续任务」；队列暂停。
+  F-20 的 `round + 2 <= MAX_TOOL_ROUNDS` 自动补轮条件沿用（最后一轮后不会再补）。
+- 测试：agentTurn 轮次预算用例改到第 11 轮不补；新增「12 轮 → 第 13 次无 tools → failed + 提示」；
+  agentStatus 提示用例；E2E 上限用例（12 轮 + 12 次审批 + 第 13 次收尾，先等 busy 清掉再核账本）；
+  eval `round-limit` 用例（13 回合、`rounds: runLimit + 1`、`noticeHas: '继续任务'`）。
+- 单测：+2（agentStatus 1、agentTurn 1），3312 → **3314 通过**（3316 条 / 180 文件）；
+  eval 19/19 通过；`net-policy-check` 53/53 通过；typecheck / build / 覆盖率门禁绿。
+- 仍待（Loop v2 后续刀）：标准工具消息协议、工具幂等键、run 状态持久化、调度统一。
+  设计正本：`docs/design/LOOP-V2.md`。
+
+### 本地用量台账 v3：按月累计 + 月预算提示（2026-12-20）
+
+- 新纯模块 `src/vue/usageLedger.ts`（落盘键 `modulo.usage.v1`，已登记 `DATA_KEYS`）：
+  按**本地月份**分桶的 tokens 台账（prompt / completion / total / calls）+ 可选 `budgetTokens`
+  （10,000–1,000,000,000，缺省不设）。读档逐项清洗（坏月份键 / 坏桶丢、数字取整并钳到 1e12、
+  只留最近 12 个月），`addUsage` 跨月自动换桶并裁剪旧月；`budgetStateOf` 给出
+  `{used, budget, over, usedPercent}`（达到预算即 `over`，百分比封顶 100）。
+- 存储胶水 `src/vue/useUsageLedger.ts`（`createUsageLedger(storage, now?)`）：读档 / 落盘 /
+  `month` · `state` computed / `record` / `setBudget`（同值或非法返回 false 且不写盘）。
+- 接线：`agentTurn` 收到 `usage` 事件时在任务账本之外同时记入月台账 —— **没有任务 id 的
+  纯聊天也计**；`agentForeground` 透传 `usageLedger`；`App.vue` 建 App 级一份并
+  `provide('usageLedger')`。
+- 展示：设置 → 实验室「AI 模型服务」新增「本月用量」与「月预算（tokens）」输入
+  （`data-usage-month` / `data-usage-budget` / `data-usage-budget-state` / `data-usage-over`）；
+  任务页顶部显示「本月累计：… · 月预算 …」。超预算只给提示
+  「已超出本月预算（只提示，不拦截发送）」—— **不硬拦**。
+- 受测层新增 `usageLedger.ts` / `useUsageLedger.ts`（branches 100 地板）；新增
+  `tests/vue/usageLedger.test.ts` 10 条、`tests/vue/useUsageLedger.test.ts` 4 条、
+  `agentTurn` +1 条：单测 3297 → **3312 通过**（3314 条 / 180 文件）。
+- 不做：价格 / 金额（没有可信单价表不编账单）、硬拦截、历史回填、cron / workflow / summarize
+  的 usage；月台账与任务账本同取舍，不进备份 / 多端同步。正本：`docs/design/USAGE-LEDGER.md`。
+
+### 上下文预算 v2：contextWindow / maxOutputTokens / token-aware 裁剪（2026-12-20）
+
+- provider 新增两个可选数字（`ai-settings.v1`，留空 = 不启用）：`contextWindow`
+  （1024–2,000,000 tokens）与 `maxOutputTokens`（16–131,072，且须小于 contextWindow）。
+  读档 / 序列化 / 增改 / `checkDraft` 全走校验；老文档零变化。设置页「实验室」新增
+  两个输入框（`data-ai-context-window` / `data-ai-max-output-tokens`）。
+- 新纯模块 `src/vue/tokenBudget.ts`：`estimateTokens`（ASCII 4 字符 / token 向上取整、
+  非 ASCII 1 码点 / token、每消息 +4 —— **是估算不是 tokenizer**）；`estimateMessagesTokens`；
+  `outputReserveTokens`（没配 maxOutputTokens 时默认 1024）；`fitMessagesToWindow`
+  （在 contextWindow − 输出预留 − 工具 schema 估算内，对历史字符预算做二分）。
+- `agentTurn`：**配了 contextWindow 才启用**。buildMessages 闭包在 [0, historyChars] 内二分找
+  最大可容纳档；最小档（buildMessages 的 2000 字符下限）仍超 ⇒ 发请求**之前**抛错
+  （气泡 error、任务 failed、队列暂停，零请求），报错带估算 tokens / 可用预算 / 窗口与改法。
+  未配 contextWindow ⇒ 老行为逐字不变。
+- Rust：`ProviderCfg.max_output_tokens: Option<u32>` → `run_chat` → `chat_body(..., max_tokens)`；
+  只在 `Some(n>0)` 时写 `max_tokens`；`ai_summarize` 仍 None。旧请求体没有这个键。
+- 受测层新增 `src/vue/tokenBudget.ts`（branches 100 地板）；新增 `tests/vue/tokenBudget.test.ts` 7 条，
+  aiSettings +3、agentTurn +3；单测 3284 → **3297 通过**（3299 条 / 178 文件）。
+- 未做：真实 tokenizer、价格 / 月预算（v3）、上下文窗口自动识别、历史原文改写。
+  设计正本：`docs/design/TOKEN-BUDGET.md`。
+
+### 用量计量 v1：usage → 任务累计 → 任务页（2026-12-20）
+
+- 契约：`AiEvent` 新增 `usage` 事件
+  `{"t":"usage","usage":{"promptTokens":…,"completionTokens":…,"totalTokens":…}}`；
+  Rust `TokenUsage` 与 TS `TokenUsage` 同名同形，`events.rs` 黄金测试锁定。
+- Rust：SSE 解析 `usage`（`choices: []` 的独立末块也认，之前会被 `next()?` 丢掉）；缺 total 用
+  prompt + completion 补齐；`usage:{}` 不产帧；`run_chat` 把 usage 原样发成 `AiEvent::Usage`。
+- 请求：provider 新增可选 `streamUsage: true`（默认 false）→ `chat_body` 带
+  `stream_options: { include_usage: true }`；关闭时请求体逐字不变；`ai_summarize`（非流式）永不带。
+- 设置：实验室 provider 表单新增「流式用量（usage）」勾选（`data-ai-stream-usage`），
+  读写走 `aiSettings` 的清洗 / 序列化 / 增改路径。
+- 账本：`TaskRun.usage = {promptTokens, completionTokens, totalTokens, calls}`；`addRunUsage` 按
+  「最近一次 run」累计（多轮工具续轮 / 自纠补轮同 run 累加，`calls` +1），上限 `RUN_USAGE_MAX = 1e12`；
+  `parseTasksDoc` 清洗坏形状（丢字段不丢 run）；`taskUsageTotal` 跨 run 求和；`usageText` 人话。
+- 接线：`agentTurn` 收到 usage 事件 → `tasks.recordUsage(turnTaskId, usage)`（无任务时静默跳过；不动气泡）。
+- 展示：任务页 run 行显示「用量：…」（`data-run-usage`）、任务行显示「累计用量：…」（`data-task-usage`）；
+  无 usage 数据时不显示（不造 0）。
+- 单测：新增 9 条（aiChat 1 / tasks 4 / useTasks 1 / agentTurn 2 / aiSettings 1）：
+  3275 → 3284 通过（3286 条 / 177 文件）。
+- 未做（v1 明确非目标）：价格 / 预算 / 上下文窗口 / token-aware 压缩 / cached tokens / summarize usage。
+  设计正本：`docs/design/USAGE-ACCOUNTING.md`。
+
 ### F-36 本地写路径下沉 v1：AI 记忆域 Rust 命令（2026-12-22）
 
 - 判据④「本地 JS 写路径下沉 Rust」首刀：新增 `src-tauri/src/ai/memory.rs`，把

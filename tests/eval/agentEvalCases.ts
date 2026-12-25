@@ -345,19 +345,23 @@ export const EVAL_CASES: readonly EvalCase[] = [
   },
   {
     id: 'round-limit',
-    title: '工具轮次用尽：停手结算 failed，不冒充完成',
+    title: '工具轮次用尽：发一次不带工具的收尾总结后停手，结算 failed，不冒充完成',
     category: 'loop',
     kind: 'incomplete',
     goal: '一直查下去',
-    turns: Array.from({ length: runLimit }, (): EvalTurn => ({
-      calls: [{ name: 'context_read', args: {} }],
-      reason: 'tool',
-    })),
+    turns: [
+      ...Array.from({ length: runLimit }, (): EvalTurn => ({
+        calls: [{ name: 'context_read', args: {} }],
+        reason: 'tool',
+      })),
+      // Loop v2：用尽轮次后还有一次不带工具的收尾总结请求（round = runLimit + 1）
+      { text: '总结：本轮工具轮次已用尽，尚未得出结论。', reason: 'stop' },
+    ],
     expect: {
       status: 'failed',
       verify: 'none',
-      noticeHas: '到上限了',
-      rounds: runLimit,
+      noticeHas: '继续任务',
+      rounds: runLimit + 1,
       runs: 1,
       tools: Array.from({ length: runLimit }, () => ({
         name: 'context_read',

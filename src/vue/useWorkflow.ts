@@ -15,6 +15,8 @@ import { ref, type Ref } from 'vue'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import type { StorageAdapter } from './store'
 import { normalizeEvent } from './aiChat'
+import type { ScheduledRunAgent } from './scheduledAgent'
+import type { TasksApi } from './useTasks'
 import { chooseProvider, clipRunError } from './cron'
 import {
   appendRun,
@@ -40,6 +42,16 @@ export interface WorkflowOptions {
   now?: () => Date
   /** 执行时解析模型服务（读启动时 hydrate 的 ai-settings 镜像，零 IO） */
   providers?: () => { id: string }[]
+  /**
+   * 调度统一第 2 小步：一步 = 一次后台 agent 运行（agentTurn runTurn）。给了就不直连 ai_chat。
+   * 不给 = 旧直连路径（测试 / 老调用方）。
+   */
+  runAgent?: ScheduledRunAgent
+  /**
+   * 调度统一（2026-12-21）：整条 workflow = 一条任务（`工作流：<name>`）；每步一条 run。
+   * 给了才建任务（runAgent 的 `{ taskId }` 会走 armResume → reopen）；不给 = 老行为（每步一个 task）。
+   */
+  tasks?: TasksApi
 }
 
 /** Rust `ConversationRef`（camelCase） */
@@ -99,7 +111,17 @@ export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
    * 跑一步。**跑完的判据是 done 帧**（或错误帧 / 本地超时），不是 await ——
    * Rust 那边 spawn 后立刻返回，await 只代表"受理了"。
    */
-  function runStep(provider: string, prompt: string): Promise<{ text: string; error?: string }> {
+  function runStep(
+    provider: string,
+    prompt: string,
+    taskId?: string | null,
+  ): Promise<{ text: string; error?: string }> {
+    if (opts.runAgent) {
+      return opts.runAgent(prompt, provider, taskId ? { taskId } : undefined).then(
+        (r) => ({ text: r.text, ...(r.error !== undefined ? { error: r.error } : {}) }),
+        (e: unknown) => ({ text: '', error: String(e) }),
+      )
+    }
     return new Promise((resolve) => {
       let full = ''
       let failed: string | null = null
@@ -158,12 +180,16 @@ export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
       return
     }
     const provider = pick.id
+    // 调度统一：整条 workflow = 一条 task（runs: [] 的空壳；第一步 reopen 才加 run）
+    const flowTask = opts.tasks?.startShell(`工作流：${flow.name}`) ?? null
     const stepRuns: WorkflowStepRun[] = []
     let prevOut = ''
     let failure: string | undefined
     try {
       for (const [i, step] of flow.steps.entries()) {
-        const r = await runStep(provider, stepPrompt(step, prevOut))
+        const r = await runStep(provider, stepPrompt(step, prevOut), flowTask?.id ?? null)
+        // 调度统一（2026-12-21）：这个 run 在任务页显示成「第 N 步 · step prompt」
+        if (flowTask) opts.tasks?.labelRun(flowTask.id, `第 ${i + 1} 步 · ${step.prompt}`)
         if (r.error !== undefined) {
           stepRuns.push({ stepId: step.id, text: clipStepText(r.text), error: clipRunError(r.error) })
           failure = `第 ${i + 1} 步没跑通：${r.error}`
@@ -175,6 +201,9 @@ export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
     } catch (e: unknown) {
       failure = `工作流跑崩了：${String(e)}`
     }
+    // 中途失败时若任务还停在 running（例如 runAgent 抛错、没走 agentTurn 的 settle），按 failed 收尾；
+    // agentTurn 已经自己结算过的（done / failed）是 no-op。
+    if (flowTask && failure !== undefined) opts.tasks?.settle(flowTask.id, 'failed')
     if (failure === undefined) {
       record(flow.id, 'ok', stepRuns)
     } else {

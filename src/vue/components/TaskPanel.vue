@@ -20,6 +20,7 @@ import { computed, inject, nextTick, ref, type Ref } from 'vue'
 import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { TasksApi } from '../useTasks'
+import type { ScheduledApproval, ScheduledApprovalsApi } from '../scheduledAgent'
 import type { Task, TaskArtifact, TaskCorrection, TaskResumeRequest } from '../tasks'
 import {
   TASK_STATUS_LABEL as STATUS_TEXT,
@@ -48,6 +49,11 @@ const bus = inject<CommandBus | null>('commandBus', null)
 const liveConversation = inject<{ current(): string | null } | null>('agentLiveConversation', null)
 /** C9：任务页 → 对话坞的一次性草稿（App 级共享；坞取走即清空） */
 const taskResume = inject<Ref<TaskResumeRequest | null> | null>('taskResume', null)
+/** 调度统一：后台（定时 / 工作流）宿主等用户点头的写工具（App 提供；没有就隐藏）。 */
+const scheduledApprovals = inject<ScheduledApprovalsApi | null>('scheduledApprovals', null)
+const scheduledApprovalList = computed<readonly ScheduledApproval[]>(
+  () => scheduledApprovals?.list.value ?? [],
+)
 /** C9：迟到交付判据 —— 载入完成后用户是否仍停在对话页 */
 const activePage = inject<Ref<string> | null>('activePage', null)
 /**
@@ -347,8 +353,32 @@ async function resume(t: Task): Promise<void> {
     <template v-else>
       <p class="tp-note" data-task-scope>
         这里记的是你和 AI 的每一次委托：目标（你那条消息）、状态、时间，以及对应哪次对话。
-        定时任务与工作流的运行暂未并进来。
+        定时任务与工作流的运行也会落在这里（同一个 agent 循环；后台写工具仍需你同意）。
       </p>
+      <section v-if="scheduledApprovalList.length" class="tp-approvals" data-scheduled-approvals>
+        <h3>后台运行等你同意（{{ scheduledApprovalList.length }}）</h3>
+        <p class="tp-note">定时任务 / 工作流的写操作在等你点头 —— 不点就不会执行。</p>
+        <ul>
+          <li v-for="a in scheduledApprovalList" :key="a.id" :data-scheduled-approval="a.id">
+            <code>{{ a.name }}</code>
+            <span v-if="a.argsHint" :title="a.argsHint">{{ a.argsHint }}</span>
+            <button
+              type="button"
+              :data-scheduled-allow="a.id"
+              @click="scheduledApprovals?.resolve(a.id, true)"
+            >
+              允许
+            </button>
+            <button
+              type="button"
+              :data-scheduled-deny="a.id"
+              @click="scheduledApprovals?.resolve(a.id, false)"
+            >
+              拒绝
+            </button>
+          </li>
+        </ul>
+      </section>
       <p v-if="!list.length" class="tp-empty" data-task-empty>
         还没有任务。开一段对话、说出你想让它做的事，这里就会多一条。
       </p>
@@ -497,8 +527,17 @@ async function resume(t: Task): Promise<void> {
                 <span>{{ when(r.startedAt) }}</span>
                 <span>{{ STATUS_TEXT[r.status] }}</span>
                 <span>{{ runDuration(r) }}</span>
+                <span v-if="r.label" :data-run-label="t.id + ':' + i">{{ r.label }}</span>
+                <span v-if="r.rounds" :data-run-rounds="t.id + ':' + i">最后请求：第 {{ r.rounds }} 轮</span>
               </div>
               <p class="tp-run-tools" :data-run-tools="t.id + ':' + i">{{ formatRunTools(r.tools) }}</p>
+              <p
+                v-if="r.checkpoint"
+                class="tp-run-checkpoint"
+                :data-run-checkpoint="t.id + ':' + i"
+              >
+                上次停在工具循环第 {{ r.checkpoint.round }} 轮 · {{ r.checkpoint.pending.length }} 条工具结果没回灌
+              </p>
               <!-- F-16：这次运行的动作计划（采纳后逐条写回状态；与执行链同一次运行） -->
               <details v-if="runPlan(r).length" class="tp-run-plan" :data-run-plan="t.id + ':' + i">
                 <summary>

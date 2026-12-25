@@ -17,6 +17,7 @@ import {
   applyEvent,
   applyToolEvent,
   buildMessages,
+  applyNativeToolProtocol,
   contextReceipt,
   redactTraceError,
   settleToolSteps,
@@ -52,6 +53,8 @@ import { toolElapsedMs, type ToolAsk } from './toolExec'
 import { historyCharsOf } from './historyPolicy'
 import type { TokenUsage } from './tokenBudget'
 import type { TraceDecision } from './toolTrace'
+import { estimateTokens, fitMessagesToWindow } from './tokenBudget'
+import { toolCallKey, toolCallSigKey, TASK_RUN_CHECKPOINT_MAX, checkpointRestoreText } from './tasks'
 
 /** 一轮对话。比 `ChatTurn` 多的是纯内存派生量（不落盘、不进历史）。 */
 export type Turn = ChatTurn & {
@@ -133,6 +136,12 @@ export interface AgentTurnApi {
 /** 一轮对话里最多几次工具往返（单源 `net-policy.json` 的 `limits.mcpMaxRounds`） */
 const MAX_TOOL_ROUNDS = E.MCP_MAX_ROUNDS
 
+/**
+ * Loop v2：轮次用尽后的收尾请求。不是新的工具轮 —— 不带 tools，只让模型把
+ * 「做过的 / 还没做的 / 建议下一步」说清楚，然后停手（任务记 failed 以便「继续任务」）。
+ */
+const WRAP_UP_PROMPT = `工具轮次已达到上限（${MAX_TOOL_ROUNDS} 轮）。不要再调用任何工具。请用简洁的中文向用户总结：① 已经完成并留下的结果 / 产物；② 尚未完成或未验证的事项；③ 建议的下一步。用户可以在任务页点「继续任务」接着做。`
+
 export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
   const {
     run,
@@ -159,6 +168,11 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
    * 这一轮所有收尾路径也清。
    */
   let turnTools: ToolSpecLite[] | null = null
+  /**
+   * Loop v2 语义级幂等（2026-12-21）：只放「恢复时从上一 run 继承来的 `sig:` 键」。
+   * 同一 run 里同名同参数的重复调用（例如连续 context_read{}）照常执行 —— 不能误杀。
+   */
+  let inheritedSigs: Set<string> = new Set()
 
   function endTurnTools(): void {
     turnTools = null
@@ -204,6 +218,8 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     round: number,
     origin: 'user' | 'auto' = 'user',
     pinnedTaskId: string | null = null,
+    /** Loop v2：轮次用尽后的收尾总结请求 —— 不带工具、强制按 failed 收尾（给「继续任务」留口） */
+    wrapUp: boolean = false,
   ): Promise<void> {
     if (deps.missingProvider()) return
     // C3：只有用户真正发话的第一轮才建 / 复用任务（续跑与自动续轮的 text 是机器拼的）
@@ -223,11 +239,23 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       round === 1 && origin === 'user'
         ? contextReceipt(usedChips, usedFiles, memoryEntries.value, excerptOf)
         : null
+    // Loop v2 checkpoint 恢复（2026-12-21）：续任务的新 run 开头把上一 run 还没回灌的工具结果
+    // 带进首条 user 文本（只有 round 1 / 用户输入 / 上一 run 有 checkpoint 时）。
+    const prevCheckpoint =
+      round === 1 && origin === 'user' ? turnTask?.runs[turnTask.runs.length - 2]?.checkpoint : undefined
+    // Loop v2 跨 run 幂等（2026-12-21）：恢复时把上一 run 的成功幂等键并进新 run —— 同一
+    // (round, id) 的重放不再执行第二次；`sig:` 键仅在这一步继承（同一 run 的重复同名同参数照常跑）。
+    if (round === 1 && origin === 'user') {
+      const prevKeys = prevCheckpoint ? (turnTask?.runs[turnTask.runs.length - 2]?.executedCalls ?? []) : []
+      inheritedSigs = new Set(prevKeys.filter((k) => k.startsWith('sig:')))
+    }
+    if (prevCheckpoint && turnTaskId) deps.tasks?.inheritExecuted?.(turnTaskId)
+    const firstText = prevCheckpoint ? `${text}\n\n${checkpointRestoreText(prevCheckpoint)}` : text
     turns.value = [
       ...turns.value,
       {
         role: 'user',
-        content: text,
+        content: firstText,
         status: 'done',
         error: null,
         ...(sources ? { sources } : {}),
@@ -249,6 +277,9 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     const providerAtStart = providerId.value
     const idx = turns.value.length - 1
     deps.scrollDown()
+
+    /** Loop v2：同一条流里 `done{tool}` 只交棒一次（重复的 done 事件不能把同一轮工具跑第二遍） */
+    let toolHandedOff = false
 
     /**
      * 流的分发口：气泡状态交给 `applyEvent`、时间线状态交给 `applyToolEvent`。
@@ -273,6 +304,14 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
         }
         const t = turns.value[idx]
         if (ev.reason === 'tool' && t.status !== 'error') {
+          if (wrapUp) {
+            // 不带 tools 的收尾请求理论上不会有 done{tool}；真出现也不再起工具阶段（防无限套娃）
+            notice.value = `工具轮次已用到上限（${MAX_TOOL_ROUNDS} 轮），已停止继续调用工具 —— 到任务页点「继续任务」可接着做`
+            finishToolPhase(idx, 'failed', turnTaskId)
+            continue
+          }
+          if (toolHandedOff) continue
+          toolHandedOff = true
           // 流结束了、活没干完：交棒给工具阶段；不结 running 行、不清 busy
           deps.attachActions(idx)
           streamConv.value = null
@@ -296,60 +335,67 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
         } else if (!failed && turnTaskId && deps.tasks) {
           const fresh = deps.tasks.tasks.value.find((x) => x.id === turnTaskId)
           if (fresh && fresh.status === 'running') {
-            const verdict = verifyTaskCompletion(fresh)
-            if (!verdict.ok) {
-              // F-20：只对「验收缺证据」补一轮；plan_open 不在内（计划层只有用户重新采纳
-              // 才会变，补跑必然再次 plan_open）。轮次给补跑留「工具轮 + 最终答复轮」两格。
-              const retry =
-                !deps.missingProvider() &&
-                round + 2 <= MAX_TOOL_ROUNDS &&
-                shouldSelfCorrect({ enabled: deps.autoCorrect(), task: fresh, verdict })
-              if (retry) {
-                notice.value = `完成前核验未通过，已自动补一轮：${oneLine(verdict.reason ?? '原因未知', 120)}`
-                // 不结算、不清 busy / 会话：下一轮流仍在同一任务 / 同一会话里。
-                // 也**不写 verification**：这还不是终态 —— 补跑被用户停止时，已停止任务
-                // 不该留一条「核验未通过」（与既有停止语义一致）；终态由最后一轮写。
-                endTurnTools()
-                // 从当前 streamTurn 的回调里再进 streamTurn：推到下一轮事件循环，
-                // 避免在旧流的 onmessage 栈里重入同一份 turns / token。
-                setTimeout(() => {
-                  // 新一轮已经接管 busy：不要再碰
-                  if (!run.isCurrent(token)) return
-                  const live = deps.tasks?.tasks.value.find((x) => x.id === turnTaskId)
-                  const providerGone =
-                    providerId.value !== providerAtStart ||
-                    !providers.value.some((p) => p.id === providerAtStart)
-                  // 停止 / 任务在间隙被结算或删除 / 模型服务被删或换掉 ⇒ 不起跑。
-                  // 这些路径不能再直接 return：旧 done 分支已经 continue，终态清理被跳过，
-                  // 直接 return 会把 busy 永久留在 true（reviewer Critical 1）。
-                  if (run.aborted || !live || live.status !== 'running' || providerGone) {
-                    if (!run.aborted && live && live.status === 'running' && providerGone) {
-                      notice.value = '完成前核验未通过：模型服务已变化，不再自动补跑'
-                      settleTask('failed', turnTaskId)
-                      taskQueue?.pause()
-                    }
-                    busy.value = false
-                    streamConv.value = null
-                    stoppable.value = false
-                    endTurnTools()
-                    void sessions.refresh()
-                    return
-                  }
-                  // 额度在真正起跑前才盖章：被停止 / 删除打断的补跑不吃额度
-                  deps.tasks?.markSelfCorrected(live.id)
-                  // 轮次接在原轮之后：脚本模型 / 状态栏的「剩余轮次」都按同一序列推进，
-                  // 不在旧轮次里假装又从 1 开始。附件沿用首轮，不丢上下文。
-                  void streamTurn(selfCorrectPrompt(live, verdict.reason), usedChips, usedFiles, round + 1, 'auto', turnTaskId)
-                }, 0)
-                deps.scrollDown()
-                continue
-              }
-            }
-            // 终态核验记录：补跑分支已在上面 continue，这里写的一定是最后一轮
-            deps.tasks.recordVerification(fresh.id, verdict.ok, verdict.reason)
-            if (!verdict.ok) {
+            if (wrapUp) {
+              // Loop v2：轮次用尽的收尾总结不算「自然完成」—— 不写核验、按 failed 收尾，
+              // 给任务页「继续任务」留口（继续时会新开一次 run）。
               failed = true
-              notice.value = `完成前核验未通过：${oneLine(verdict.reason ?? '原因未知', 120)}`
+              notice.value = `工具轮次已用到上限（${MAX_TOOL_ROUNDS} 轮），已让模型总结现状 —— 做过的都留在账本里；到任务页点「继续任务」或再发一句可以接着做`
+            } else {
+              const verdict = verifyTaskCompletion(fresh)
+              if (!verdict.ok) {
+                // F-20：只对「验收缺证据」补一轮；plan_open 不在内（计划层只有用户重新采纳
+                // 才会变，补跑必然再次 plan_open）。轮次给补跑留「工具轮 + 最终答复轮」两格。
+                const retry =
+                  !deps.missingProvider() &&
+                  round + 2 <= MAX_TOOL_ROUNDS &&
+                  shouldSelfCorrect({ enabled: deps.autoCorrect(), task: fresh, verdict })
+                if (retry) {
+                  notice.value = `完成前核验未通过，已自动补一轮：${oneLine(verdict.reason ?? '原因未知', 120)}`
+                  // 不结算、不清 busy / 会话：下一轮流仍在同一任务 / 同一会话里。
+                  // 也**不写 verification**：这还不是终态 —— 补跑被用户停止时，已停止任务
+                  // 不该留一条「核验未通过」（与既有停止语义一致）；终态由最后一轮写。
+                  endTurnTools()
+                  // 从当前 streamTurn 的回调里再进 streamTurn：推到下一轮事件循环，
+                  // 避免在旧流的 onmessage 栈里重入同一份 turns / token。
+                  setTimeout(() => {
+                    // 新一轮已经接管 busy：不要再碰
+                    if (!run.isCurrent(token)) return
+                    const live = deps.tasks?.tasks.value.find((x) => x.id === turnTaskId)
+                    const providerGone =
+                      providerId.value !== providerAtStart ||
+                      !providers.value.some((p) => p.id === providerAtStart)
+                    // 停止 / 任务在间隙被结算或删除 / 模型服务被删或换掉 ⇒ 不起跑。
+                    // 这些路径不能再直接 return：旧 done 分支已经 continue，终态清理被跳过，
+                    // 直接 return 会把 busy 永久留在 true（reviewer Critical 1）。
+                    if (run.aborted || !live || live.status !== 'running' || providerGone) {
+                      if (!run.aborted && live && live.status === 'running' && providerGone) {
+                        notice.value = '完成前核验未通过：模型服务已变化，不再自动补跑'
+                        settleTask('failed', turnTaskId)
+                        taskQueue?.pause()
+                      }
+                      busy.value = false
+                      streamConv.value = null
+                      stoppable.value = false
+                      endTurnTools()
+                      void sessions.refresh()
+                      return
+                    }
+                    // 额度在真正起跑前才盖章：被停止 / 删除打断的补跑不吃额度
+                    deps.tasks?.markSelfCorrected(live.id)
+                    // 轮次接在原轮之后：脚本模型 / 状态栏的「剩余轮次」都按同一序列推进，
+                    // 不在旧轮次里假装又从 1 开始。附件沿用首轮，不丢上下文。
+                    void streamTurn(selfCorrectPrompt(live, verdict.reason), usedChips, usedFiles, round + 1, 'auto', turnTaskId)
+                  }, 0)
+                  deps.scrollDown()
+                  continue
+                }
+              }
+              // 终态核验记录：补跑分支已在上面 continue，这里写的一定是最后一轮
+              deps.tasks.recordVerification(fresh.id, verdict.ok, verdict.reason)
+              if (!verdict.ok) {
+                failed = true
+                notice.value = `完成前核验未通过：${oneLine(verdict.reason ?? '原因未知', 120)}`
+              }
             }
           }
         }
@@ -373,26 +419,55 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       const statusTask =
         deps.tasks?.tasks.value.find((x) => x.id === turnTaskId) ??
         (turnTaskId ? undefined : turnTask)
+      const supportsTools = provider?.supportsTools ?? false
+      // 收尾总结请求不带 tools；buildMessages 的 toolsEnabled 仍按 supportsTools（省略 @@act 说明）
+      const toolsOn = supportsTools && !wrapUp
       const agentStatus = buildAgentStatus({
         task: statusTask,
         round,
         maxRounds: MAX_TOOL_ROUNDS,
         pendingApprovals: run.pendingApprovals(),
       })
-      const messages = buildMessages(
-        turns.value,
-        usedChips,
-        excerptOf,
-        memoryEntries.value,
-        historyCharsOf(provider),
-        agentStatus,
-      )
-      const supportsTools = provider?.supportsTools ?? false
-      if (supportsTools && !turnTools) {
+      if (toolsOn && !turnTools) {
         turnTools = await deps.prepareTools()
         // 等待期间世界可能已经变了（新对话 / 切会话 / 卸载）：这一趟请求作废
         if (!run.isCurrent(token)) return
       }
+      const activeTools = toolsOn ? (turnTools ?? deps.fallbackTools()) : []
+      const buildFor = (chars: number): ReturnType<typeof buildMessages> => {
+        const built = buildMessages(
+          turns.value,
+          usedChips,
+          excerptOf,
+          memoryEntries.value,
+          chars,
+          agentStatus,
+          supportsTools,
+        )
+        // 2026-12-21 标准工具消息：supportsTools 的续轮把合成的工具 user 消息投成 assistant.tool_calls
+        // + role:"tool"；不支持工具的 provider / 普通轮逐字不变。
+        return supportsTools ? applyNativeToolProtocol(built, turns.value) : built
+      }
+      const configuredChars = historyCharsOf(provider)
+      let messages = buildFor(configuredChars)
+      if (provider?.contextWindow) {
+        // 上下文预算 v2：配了窗口才启用 token-aware 裁剪（没配 = 老行为逐字不变）。
+        // 二分只改历史字符预算；system / 工具 / 状态栏照旧。最小档仍超 ⇒ 抛错不发请求。
+        const fit = fitMessagesToWindow(buildFor, {
+          contextWindow: provider.contextWindow,
+          maxOutputTokens: provider.maxOutputTokens,
+          configuredChars,
+          toolTokens: activeTools.length ? estimateTokens(JSON.stringify(activeTools)) : 0,
+        })
+        messages = fit.messages
+        if (fit.over) {
+          throw new Error(
+            `估算输入 ${fit.promptTokens} tokens 超过可用预算 ${fit.allowedTokens}（上下文窗口 ${provider.contextWindow}，已压到最小历史仍放不下）—— 调大上下文窗口、调小输出上限，或减少引用 / 记忆后重试`,
+          )
+        }
+      }
+      // Loop v2：把这一轮请求的轮次号落账（任务页显示「已跑 N 轮」；崩溃后也留得下跑到哪）。
+      if (turnTaskId) deps.tasks?.recordRound?.(turnTaskId, round)
       const r = await agentStream.run(
         {
           providerId: providerId.value,
@@ -400,13 +475,15 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
           messages,
           thinking: thinking.value,
           attachments: usedFiles.map((f) => ({ name: f.name, content: f.content })),
-          ...(supportsTools ? { tools: turnTools ?? deps.fallbackTools() } : {}),
+          ...(toolsOn ? { tools: activeTools } : {}),
           round,
         },
         token,
         run,
         onStreamEvents,
       )
+      // Loop v2 checkpoint：这一轮请求已把待回灌工具结果交给模型 —— 中间态消费掉。
+      if (turnTaskId) deps.tasks?.clearCheckpoint?.(turnTaskId)
       if (!run.isCurrent(token)) {
         // 迟到响应只跳过 UI 回写，但任务账本仍要挂上这次会话（C3 的「查看会话」）
         deps.attachTaskConversation(turnTaskId, r.conversationId)
@@ -448,12 +525,40 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     const steps = (turns.value[idx]?.tools?.steps ?? []).filter((s) => s.step === 'running')
     const results: ToolResult[] = []
     const executed = new Set<string>()
+    // Loop v2：本运行已成功执行过的 (round, call id) 幂等账 —— 重复事件 / 重放不再执行第二次。
+    const taskNow = turnTaskId ? deps.tasks?.tasks.value.find((t) => t.id === turnTaskId) : undefined
+    const doneKeys = new Set(taskNow?.runs[taskNow.runs.length - 1]?.executedCalls ?? [])
     // F-18：产物来源的运行坐标要在 await 之前固化（回来时 turns 可能已被整份换掉）
     const runStartedAt = turns.value[idx]?.runStartedAt
     for (const s of steps) {
       if (!run.isCurrent(token) || run.aborted) break
       if (executed.has(s.id)) continue
       executed.add(s.id)
+      const callKey = toolCallKey(round, s.id)
+      // 语义级幂等（2026-12-21）：同名同参数（键序无关）也算「同一个调用」
+      const sigKey = toolCallSigKey(s.name, s.args)
+      if ((callKey && doneKeys.has(callKey)) || inheritedSigs.has(sigKey)) {
+        // 幂等命中：之前已成功执行过 —— 不再调 runStep（没有第二次副作用），
+        // 但给模型与时间线一个明确结果，不让这一步悬着。
+        const skipped: ToolResult = {
+          id: s.id,
+          name: s.name,
+          ok: true,
+          result: '（同一次调用已成功执行过，按幂等跳过，没有再次执行）',
+          error: null,
+          truncated: false,
+        }
+        results.push(skipped)
+        turns.value[idx] = {
+          ...turns.value[idx],
+          tools: applyToolEvent(
+            turns.value[idx].tools,
+            { t: 'toolEnd', id: s.id, ok: true, result: skipped.result, error: null },
+            deps.toolSource,
+          ),
+        }
+        continue
+      }
       /**
        * C2 / C2.2 审批闸门：写与外部逐次确认。判定与执行都在 `toolExec`；这里只负责
        * 「怎么问」：落 pending、等用户按钮、批准后回 running。拒绝不终止这一批。
@@ -554,6 +659,14 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
           deps.toolSource,
         ),
       }
+      if (r.ok && callKey && turnTaskId) {
+        doneKeys.add(callKey)
+        deps.tasks?.markToolCall?.(turnTaskId, round, s.id)
+      }
+      if (r.ok && turnTaskId) {
+        doneKeys.add(sigKey)
+        deps.tasks?.markToolSignature?.(turnTaskId, sigKey)
+      }
       if (run.aborted) break
     }
 
@@ -569,9 +682,19 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       return
     }
     if (round >= MAX_TOOL_ROUNDS) {
-      notice.value = `工具已经连续用了 ${round} 轮，到上限了（最多 ${MAX_TOOL_ROUNDS} 轮）—— 先停在这儿，做过的都留着了`
-      finishToolPhase(idx, 'failed', turnTaskId)
+      // Loop v2：不直接掐掉 —— 用一次不带工具的收尾请求让模型总结，再由 done 分支按 failed 收尾。
+      notice.value = `工具轮次已用到上限（${MAX_TOOL_ROUNDS} 轮），正在让模型收尾总结…`
+      await streamTurn(WRAP_UP_PROMPT, usedChips, [], round + 1, 'auto', pinnedTaskId ?? turnTaskId, true)
       return
+    }
+    // Loop v2 checkpoint（2026-12-21）：上一轮的 tool 已执行、结果还没回灌 —— 把「下一轮 round +
+    // 待回灌的工具结果行」落账；请求受理 / 结算后清除。
+    if (turnTaskId) {
+      deps.tasks?.saveCheckpoint?.(turnTaskId, {
+        round: round + 1,
+        pending: results.map(toolResultLine).slice(0, TASK_RUN_CHECKPOINT_MAX),
+        at: Date.now(),
+      })
     }
     await streamTurn(
       toolResultText(results.map(toolResultLine)),

@@ -38,6 +38,8 @@ import {
 } from './cron'
 // 今天的口径（YYYY-MM-DD 本地日）不另写一份：与提醒共用同一个已测的纯函数
 import { localDay } from './reminders'
+import type { TasksApi } from './useTasks'
+import type { ScheduledRunAgent } from './scheduledAgent'
 
 /** 单次执行的整体等待上限。超了就记失败并**取消那次对话**（不让后台挂着的流白烧钱） */
 export const RUN_TIMEOUT_MS = 180_000
@@ -61,6 +63,17 @@ export interface CronOptions {
    * 不给 = 单条 user 逐字退回旧行为（测试缝与网页版）
    */
   brief?: () => string
+  /**
+   * 调度统一第一刀（2026-12-21）：定时任务每次执行也在任务账本落一条（给 App 的同一份 tasks）。
+   * 给了才记：测试 / 没有账本的调用方照旧零副作用。仍走直连 ai_chat（不带工具循环）。
+   */
+  tasks?: TasksApi
+  /**
+   * 调度统一第 2 小步（2026-12-21）：走后台 agent 宿主（agentTurn runTurn）而不是直连 ai_chat。
+   * 给了它就不在这里走流式通道 / 不再自己建任务账（后台宿主会 beginTask / recordUsage / settle）。
+   * 不给 = 旧直连路径（测试 / 老调用方）。
+   */
+  runAgent?: ScheduledRunAgent
 }
 
 /** Rust `ConversationRef`（camelCase） */
@@ -157,9 +170,26 @@ export function createCron(opts: CronOptions = {}): CronApi {
     if (!pick.ok) {
       record(task.id, 'error', undefined, pick.reason)
       persist()
+      // 找不到 provider 也是「这次触发发生过」：同样在任务账本留一条 failed（给了 tasks 才记）
+      const orphan = opts.tasks?.start(task.prompt)
+      if (orphan) opts.tasks?.settle(orphan.id, 'failed')
       return
     }
     const provider = pick.id
+    if (opts.runAgent) {
+      // 真正的 agentTurn 循环：工具 / 轮次 / usage / 任务账本都由后台宿主负责（runAgent 一定 resolve）
+      const r = await opts.runAgent(task.prompt, provider).catch((e: unknown) => ({
+        text: '',
+        error: String(e),
+        conversationId: null as string | null,
+      }))
+      if (r.error !== undefined) record(task.id, 'error', r.text || undefined, r.error, r.conversationId ?? null)
+      else record(task.id, 'ok', r.text, undefined, r.conversationId ?? null)
+      persist()
+      return
+    }
+    /** 调度统一的账本条目：这一次触发 = 一条任务；成功 / 失败跟着本次运行的收尾一起结算。 */
+    const ledgerTask = opts.tasks?.start(task.prompt) ?? null
     let full = ''
     let failed: string | null = null
     let settled = false
@@ -171,6 +201,7 @@ export function createCron(opts: CronOptions = {}): CronApi {
       if (guard !== null) clearTimeout(guard)
       if (failed !== null) record(task.id, 'error', full || undefined, failed, conversationId)
       else record(task.id, 'ok', full, undefined, conversationId)
+      if (ledgerTask) opts.tasks?.settle(ledgerTask.id, failed !== null ? 'failed' : 'done')
       persist()
     }
     // 事件流（F-15 P1a §2.2）：解析只走 `normalizeEvent`，收尾只认 `done`。
@@ -180,7 +211,13 @@ export function createCron(opts: CronOptions = {}): CronApi {
       for (const ev of normalizeEvent(raw)) {
         if (ev.t === 'error') failed = ev.message
         else if (ev.t === 'text') full += ev.delta
-        else if (ev.t === 'done') settle()
+        else if (ev.t === 'done') {
+          // F-34：done.usage 挂到任务级累计（v1 独立 usage 帧已被 F-32 的 done.usage 取代）
+          if (ledgerTask && ev.usage && ev.usage.totalTokens !== null) {
+            opts.tasks?.recordUsage(ledgerTask.id, { totalTokens: ev.usage.totalTokens })
+          }
+          settle()
+        }
       }
     }
     guard = setTimeout(() => {
@@ -210,6 +247,7 @@ export function createCron(opts: CronOptions = {}): CronApi {
     })
       .then((r) => {
         conversationId = r.conversationId
+        if (ledgerTask) opts.tasks?.attachRun(ledgerTask.id, r.conversationId)
       })
       .catch((e: unknown) => {
         if (settled) return

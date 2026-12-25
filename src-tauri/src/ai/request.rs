@@ -25,6 +25,7 @@ pub(crate) fn chat_body(
     stream: bool,
     tools: Option<&[ToolSpec]>,
     include_usage: bool,
+    max_tokens: Option<u32>,
 ) -> Value {
     let mut body = json!({
         "model": model,
@@ -38,6 +39,11 @@ pub(crate) fn chat_body(
     }
     if let Some(list) = tools.filter(|l| !l.is_empty()) {
         body["tools"] = json!(wire_tools(list));
+    }
+    // 上下文预算 v2（2026-12-20）：只在 provider 显式配了 maxOutputTokens 时才发 max_tokens。
+    // 0 或没配 = 不出现这个字段（老请求体逐字不变）。
+    if let Some(n) = max_tokens.filter(|n| *n > 0) {
+        body["max_tokens"] = json!(n);
     }
     body
 }
@@ -66,6 +72,8 @@ mod tests {
         Msg {
             role: "user".into(),
             content: "看看我的版面".into(),
+            tool_calls: None,
+            tool_call_id: None,
         }
     }
 
@@ -84,7 +92,7 @@ mod tests {
     /// ④ 不传 tools 时请求体里**没有**这个字段（行为与 v0.8.12 逐字一致）
     #[test]
     fn 不传tools时请求体里没有这个字段() {
-        let body = chat_body("gpt-x", &[user_msg()], true, None, true);
+        let body = chat_body("gpt-x", &[user_msg()], true, None, true, None);
         let obj = body.as_object().expect("请求体是对象");
         assert!(
             !obj.contains_key("tools"),
@@ -103,7 +111,7 @@ mod tests {
     /// 空清单等同于不传：不许发一个空的 `tools: []`
     #[test]
     fn 空工具清单等同于不传() {
-        let body = chat_body("gpt-x", &[user_msg()], true, Some(&[]), true);
+        let body = chat_body("gpt-x", &[user_msg()], true, Some(&[]), true, None);
         assert!(!body.as_object().unwrap().contains_key("tools"));
     }
 
@@ -111,7 +119,7 @@ mod tests {
     #[test]
     fn tools按openai线形状包装() {
         let specs = [spec()];
-        let body = chat_body("gpt-x", &[user_msg()], true, Some(&specs), true);
+        let body = chat_body("gpt-x", &[user_msg()], true, Some(&specs), true, None);
         let tools = body["tools"].as_array().expect("tools 是数组");
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0]["type"], "function", "type 判别字段不能少");
@@ -130,7 +138,7 @@ mod tests {
     /// 摘要（非流式）走同一条组装，且永远不带 tools
     #[test]
     fn 非流式_摘要请求不带tools() {
-        let body = chat_body("gpt-x", &[user_msg()], false, None, true);
+        let body = chat_body("gpt-x", &[user_msg()], false, None, true, None);
         assert_eq!(body["stream"], false);
         assert!(!body.as_object().unwrap().contains_key("tools"));
         assert!(!body.as_object().unwrap().contains_key("stream_options"));
@@ -139,7 +147,7 @@ mod tests {
     /// F-33：服务商关掉 usage 统计时，流式请求也不带 stream_options（兼容不认该字段的服务端）
     #[test]
     fn 关闭usage统计时流式请求不带stream_options() {
-        let body = chat_body("gpt-x", &[user_msg()], true, None, false);
+        let body = chat_body("gpt-x", &[user_msg()], true, None, false, None);
         let obj = body.as_object().expect("请求体是对象");
         assert!(
             !obj.contains_key("stream_options"),

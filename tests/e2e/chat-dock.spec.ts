@@ -548,8 +548,9 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(probe.round, '续跑用的是第 2 轮').toBe(2)
     // 工具清单必须真传下去 —— 不传的话模型根本不可能发 toolStart（P1a 在线上一直是这个状态）
     expect([...(probe.tools ?? [])].sort()).toEqual(TOOL_ENTRIES.map((e) => e.wireName).sort())
-    // ② 回灌：第 2 轮的消息里多了一条 user（那条带着标记的工具结果）
-    expect((probe.roles ?? []).filter((r) => r === 'user')).toHaveLength(2)
+    // ② 回灌：第 2 轮走标准工具消息协议（Loop v2）—— user 仍只有最初那条；工具结果是 role:'tool'
+    expect((probe.roles ?? []).filter((r) => r === 'user')).toHaveLength(1)
+    expect((probe.roles ?? []).at(-1), '最后一条是标准工具消息（不是合成的 user）').toBe('tool')
 
     // 第 2 轮收尾
     await page.waitForFunction(
@@ -1570,35 +1571,42 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     await gotoTasks(page)
     expect(await text(page, '[data-task-empty]')).toContain('还没有任务')
     expect(await page.evaluate(() => document.querySelectorAll('[data-task]').length)).toBe(0)
-    // 边界在页面上就说清：定时 / 工作流的运行没并进来
-    expect(await text(page, '[data-task-scope]')).toContain('暂未并进来')
+    // 调度统一后：定时 / 工作流也走同一个 agent 循环；后台写工具仍要用户同意
+    expect(await text(page, '[data-task-scope]')).toContain('同一个 agent 循环')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 45_000)
 
   /**
-   * F4c-1 轮次上限：`net-policy.json` 的 `limits.mcpMaxRounds` = 4（单源，ChatDock 由生成物读）。
-   * 桩**给足 5 轮** —— 上限若失守，第 5 次 ai_chat 会发生、`__STUB_AI_CALL_N__` 会到 5；
-   * 所以"停在 4"必须是前端那行 `round >= MAX_TOOL_ROUNDS` 拦下的，不是桩自己用完。
+   * Loop v2 轮次上限：`net-policy.json` 的 `limits.mcpMaxRounds` = 12（单源，由生成物读）。
+   * 桩给足 12 轮工具调用 —— 上限若失守跑到第 13 轮工具，`__STUB_AI_CALL_N__` 会到 14。
+   * 到第 12 轮之后应当**再发一次不带 tools 的收尾总结请求**（第 13 次 ai_chat），然后停手；
+   * notice 说明上限并提示「继续任务」，任务记 failed。
    */
-  it('工具轮次上限（F4c-1）：第 4 轮后停手、说明上限、不再发 ai_chat', async () => {
+  it('工具轮次上限（Loop v2）：用满 12 轮 → 一次不带工具的收尾总结 → 停手、说明上限', async () => {
     const errs: string[] = []
     const oneRound = (n: number) => [{ id: `call-${n}`, name: 'todo_add', args: { text: `买牛奶${n}` } }]
     const page = await open(
-      { reply: '好。', toolLoopRounds: [oneRound(1), oneRound(2), oneRound(3), oneRound(4), oneRound(5)] },
+      {
+        reply: '好。',
+        toolLoopRounds: Array.from({ length: 12 }, (_, i) => oneRound(i + 1)),
+      },
       errs,
     )
     await expand(page)
     await ask(page, '连着加几条待办')
-    // C2：每一轮写工具都要点一次允许（上限用例要跑满 4 轮 ⇒ 4 次点头）
-    await allowPendingTools(page, 4)
-    // 跑满 4 次 ai_chat（首问 + 3 次续跑）
+    // C2：每一轮写工具都要点一次允许（上限用例要跑满 12 轮 ⇒ 12 次点头）
+    await allowPendingTools(page, 12)
+    // 跑到第 13 次 ai_chat（12 轮工具 + 1 次不带工具的收尾总结）
     await page.waitForFunction(
-      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 4,
-      { timeout: 30000 },
+      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 13,
+      { timeout: 60000 },
     )
+    // 收尾总结是异步流：等 busy 清掉（done 分支结算完）再读任务账本 / notice
+    await page.waitForFunction(() => !document.querySelector('[data-chat-stop]'), { timeout: 30000 })
     // 上限提示：说清"到上限了、做过的都留着" —— 静默停下会让用户以为模型自己决定不干了
     await page.waitForSelector('[data-chat-notice]', { timeout: 30000 })
     expect(await text(page, '[data-chat-notice]')).toContain('上限')
+    expect(await text(page, '[data-chat-notice]')).toContain('继续任务')
     // C3.1（reviewer C-1）：轮次用尽这条**正常终止**路径也必须结算任务 —— 不能留在运行中
     const limited = await taskLedger(page)
     expect(limited).toHaveLength(1)
@@ -1608,11 +1616,10 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
       () => Array.from(document.querySelectorAll('[data-tool-step]')).every((el) => el.getAttribute('data-tool-step') !== 'running'),
       { timeout: 30000 },
     )
-    // 收尾（busy 清掉）之后再核：调用数停在 4 —— 桩第 5 条故意留着，专抓失守
-    await page.waitForFunction(() => !document.querySelector('[data-chat-stop]'), { timeout: 30000 })
+    // 收尾（busy 清掉）之后再核：调用数停在 13（12 轮工具 + 收尾总结）—— 桩第 13 轮工具故意留着，专抓失守
     expect(
       await page.evaluate(() => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0)),
-    ).toBe(4)
+    ).toBe(13)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -2442,9 +2449,12 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(chat, '两步 = 两次模型调用').toHaveLength(2)
     const first = chat[0].args.messages as { role: string; content: string }[]
     const second = chat[1].args.messages as { role: string; content: string }[]
-    expect(first[0].content, '第一步只带自己的提示词').toBe('先搜一搜这个主题')
-    expect(second[0].content, '第二步带着自己的提示词').toContain('再归纳成三条')
-    expect(second[0].content, '第二步带着第一步的产出（链条靠这个串起来）').toContain('桩回复：收到。')
+    // 首条是 system（@@act 说明），用户提示词在 role:'user' 那条里 —— 不能拿 `[0]` 当提示词
+    const firstUser = first.filter((m) => m.role === 'user').map((m) => m.content).join('\n')
+    const secondUser = second.filter((m) => m.role === 'user').map((m) => m.content).join('\n')
+    expect(firstUser, '第一步只带自己的提示词').toBe('先搜一搜这个主题')
+    expect(secondUser, '第二步带着自己的提示词').toContain('再归纳成三条')
+    expect(secondUser, '第二步带着第一步的产出（链条靠这个串起来）').toContain('桩回复：收到。')
 
     // 展开看每一步的结果
     await click(page, '[data-wf-flow="w1"]')

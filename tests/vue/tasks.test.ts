@@ -27,6 +27,12 @@ import {
   resumePrompt,
   runDuration,
   runListLabel,
+  recordRunRound,
+  labelLastRun,
+  setRunCheckpoint,
+  clearRunCheckpoint,
+  checkpointRestoreText,
+  inheritExecutedCalls,
   serializeTasks,
   setTaskPlan,
   markSelfCorrected,
@@ -42,12 +48,24 @@ import {
   TOOL_TRACE_RESULT_MAX,
   TOOL_TRACE_BODY_MAX,
   TASK_RESUME_MAX,
+  TASK_RUN_ROUNDS_MAX,
+  TASK_RUN_LABEL_MAX,
+  TASK_RUN_CHECKPOINT_MAX,
+  TASK_RUN_CHECKPOINT_TEXT_MAX,
+  TASK_RUN_CHECKPOINT_RESTORE_MAX,
   TASK_RUNS_MAX,
   TASK_RUN_TOOLS_MAX,
   TASKS_MAX,
   TASK_STATUS_LABEL,
   pickCurrentTask,
   taskSummary,
+  toolCallKey,
+  toolCallSigKey,
+  markToolSigExecuted,
+  hasExecutedToolCall,
+  markToolCallExecuted,
+  TASK_RUN_EXECUTED_MAX,
+  TASK_RUN_EXECUTED_KEY_MAX,
   type Task,
   type TaskArtifact,
 } from '../../src/vue/tasks'
@@ -72,6 +90,130 @@ const T = (over: Partial<Task> = {}): Task => ({
   conversationId: null,
   runs: [{ conversationId: null, startedAt: 100, endedAt: null, status: 'running' }],
   ...over,
+})
+
+describe('Loop v2：工具调用幂等键（round:id）', () => {
+  it('toolCallKey：round:id；id trim / 截 80 码点；空 id 或坏 round → 空串', () => {
+    expect(toolCallKey(2, ' call_1 ')).toBe('2:call_1')
+    expect(toolCallKey(2, '')).toBe('')
+    expect(toolCallKey(2, '   ')).toBe('')
+    expect(toolCallKey(0, 'x')).toBe('')
+    expect(toolCallKey(Number.NaN, 'x')).toBe('')
+    expect(toolCallKey(2, 'a'.repeat(100))).toBe('2:' + 'a'.repeat(80))
+  })
+
+  it('markToolCallExecuted：记到最近一次 run（去重、只增、更新 updatedAt）；找不到 / 空 id → 原引用', () => {
+    const a = newTask('x', 't1', 1)
+    const b = newTask('y', 't2', 1)
+    const l1 = markToolCallExecuted([a, b], 't1', 1, 'call_1', 10)
+    expect(l1[1]).toBe(b)
+    expect(l1[0]!.runs[0]!.executedCalls).toEqual(['1:call_1'])
+    expect(l1[0]!.updatedAt).toBe(10)
+    expect(markToolCallExecuted(l1, 't1', 1, 'call_1', 11)).toBe(l1)
+    const l2 = markToolCallExecuted(l1, 't1', 2, 'call_1', 12)
+    expect(l2[0]!.runs[0]!.executedCalls).toEqual(['1:call_1', '2:call_1'])
+    expect(markToolCallExecuted(l2, 'nope', 1, 'x', 13)).toBe(l2)
+    expect(markToolCallExecuted(l2, 't1', 0, 'x', 13)).toBe(l2)
+    const noRuns: Task = { ...T(), runs: [] }
+    const n1 = [noRuns]
+    expect(markToolCallExecuted(n1, 't1', 1, 'x', 13)).toBe(n1)
+    const two = startRun(l1, 't1', 5)
+    const m2 = markToolCallExecuted(two, 't1', 1, 'call_2', 14)
+    expect(m2[0]!.runs[0]!.executedCalls).toEqual(['1:call_1'])
+    expect(m2[0]!.runs[1]!.executedCalls).toEqual(['1:call_2'])
+  })
+
+  it('环形上限：超过 TASK_RUN_EXECUTED_MAX 条只留最近', () => {
+    let list: readonly Task[] = [newTask('x', 't1', 1)]
+    for (let i = 0; i < TASK_RUN_EXECUTED_MAX + 2; i++) {
+      list = markToolCallExecuted(list, 't1', 1, `c${i}`, i)
+    }
+    const keys = list[0]!.runs[0]!.executedCalls!
+    expect(keys).toHaveLength(TASK_RUN_EXECUTED_MAX)
+    expect(keys[0]).toBe('1:c2')
+    expect(keys.at(-1)).toBe(`1:c${TASK_RUN_EXECUTED_MAX + 1}`)
+  })
+
+  it('hasExecutedToolCall：只有最近一次 run 命中才 true；空 key / 无任务 / 无 run → false', () => {
+    const l1 = markToolCallExecuted([newTask('x', 't1', 1)], 't1', 2, 'call_1', 3)
+    const t = l1[0]!
+    expect(hasExecutedToolCall(t, 2, 'call_1')).toBe(true)
+    expect(hasExecutedToolCall(t, 2, 'other')).toBe(false)
+    expect(hasExecutedToolCall(t, 3, 'call_1')).toBe(false)
+    expect(hasExecutedToolCall(t, 2, '')).toBe(false)
+    expect(hasExecutedToolCall(undefined, 2, 'call_1')).toBe(false)
+    const noRuns: Task = { ...T(), runs: [] }
+    expect(hasExecutedToolCall(noRuns, 2, 'call_1')).toBe(false)
+    const two = startRun(l1, 't1', 5)
+    expect(hasExecutedToolCall(two[0]!, 2, 'call_1')).toBe(false)
+  })
+
+  it('读档清洗：executedCalls 非字符串 / 空 / 超长丢弃、trim 去重、只留最近 120', () => {
+    const base = newTask('x', 't1', 1)
+    const doc = JSON.parse(serializeTasks([base]))
+    doc.tasks[0].runs[0].executedCalls = [
+      1,
+      '',
+      '   ',
+      'x'.repeat(TASK_RUN_EXECUTED_KEY_MAX + 1),
+      ' 1:call_1 ',
+      '1:call_1',
+      '1:other',
+    ]
+    const t = parseTasksDoc(JSON.stringify(doc))[0]!
+    expect(t.runs[0]!.executedCalls).toEqual(['1:call_1', '1:other'])
+    doc.tasks[0].runs[0].executedCalls = 'nope'
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.executedCalls).toBeUndefined()
+    doc.tasks[0].runs[0].executedCalls = Array.from(
+      { length: TASK_RUN_EXECUTED_MAX + 3 },
+      (_, i) => `1:c${i}`,
+    )
+    const kept = parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.executedCalls!
+    expect(kept).toHaveLength(TASK_RUN_EXECUTED_MAX)
+    expect(kept[0]).toBe('1:c3')
+  })
+})
+
+describe('Loop v2：run.rounds 落账（最后一次请求的轮次号）', () => {
+  it('recordRunRound：记到最近一次 run、只增不减；其它任务原引用不变', () => {
+    const a = newTask('整理', 't1', 1000)
+    const b = newTask('别的', 't2', 1000)
+    const one = recordRunRound([a, b], 't1', 1, 1010)
+    expect(one[1]).toBe(b)
+    expect(one[0]!.runs[0]!.rounds).toBe(1)
+    const two = recordRunRound(one, 't1', 2, 1011)
+    expect(two[0]!.runs[0]!.rounds).toBe(2)
+    expect(two[0]!.updatedAt).toBe(1011)
+    expect(recordRunRound(two, 't1', 1, 1012)).toBe(two)
+    expect(recordRunRound(two, 't1', 2, 1012)).toBe(two)
+  })
+
+  it('recordRunRound：非法轮次 / 找不到任务 / 没有 run → 原引用；多 run 只改最近一次', () => {
+    const list = [newTask('x', 't1', 1)]
+    expect(recordRunRound(list, 't1', Number.NaN, 2)).toBe(list)
+    expect(recordRunRound(list, 't1', 0, 2)).toBe(list)
+    expect(recordRunRound(list, 'nope', 3, 2)).toBe(list)
+    const noRuns: Task = { ...T(), runs: [] }
+    const withNoRuns = [noRuns]
+    expect(recordRunRound(withNoRuns, 't1', 3, 2)).toBe(withNoRuns)
+    const two = startRun(list, 't1', 3)
+    const after = recordRunRound(two, 't1', 2, 4)
+    expect(after[0]!.runs[0]!.rounds).toBeUndefined()
+    expect(after[0]!.runs[1]!.rounds).toBe(2)
+  })
+
+  it('读档清洗：rounds 只收 ≥1 的数并向下取整；坏值丢字段不丢 run；钳到上限', () => {
+    const base = newTask('x', 't1', 1)
+    const doc = JSON.parse(serializeTasks([base]))
+    doc.tasks[0].runs[0].rounds = 3.9
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.rounds).toBe(3)
+    doc.tasks[0].runs[0].rounds = 0
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.rounds).toBeUndefined()
+    doc.tasks[0].runs[0].rounds = '3'
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.rounds).toBeUndefined()
+    doc.tasks[0].runs[0].rounds = TASK_RUN_ROUNDS_MAX + 5
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.rounds).toBe(TASK_RUN_ROUNDS_MAX)
+  })
 })
 
 describe('newTask：起一条 running + 一次未挂会话的 run', () => {
@@ -2024,5 +2166,184 @@ describe('F-34：任务级 token 用量累计（addTaskUsage / 读档清洗）',
       const parsed = parseTasksDoc(JSON.stringify(doc))[0]!
       expect(parsed.usage, JSON.stringify(bad)).toBeUndefined()
     }
+  })
+})
+
+describe('调度统一：run 标签（workflow 第 N 步）', () => {
+  it('labelLastRun：只贴最近一次 run；trim / 折空白 / 截 80 码点；空 / 找不到 / 无 run / 同值 → 原引用', () => {
+    const list = [newTask('x', 't1', 1), newTask('y', 't2', 1)]
+    const l = labelLastRun(list, 't1', '  第 1 步 ·   搜一搜  ', 10)
+    expect(l[1]).toBe(list[1])
+    expect(l[0]!.runs[0]!.label).toBe('第 1 步 · 搜一搜')
+    expect(l[0]!.updatedAt).toBe(10)
+    expect(labelLastRun(l, 't1', '第 1 步 · 搜一搜', 11)).toBe(l)
+    expect(labelLastRun(l, 't1', '   ', 11)).toBe(l)
+    expect(labelLastRun(l, 'nope', 'x', 11)).toBe(l)
+    const noRuns: Task = { ...T(), runs: [] }
+    const noRunsList = [noRuns]
+    expect(labelLastRun(noRunsList, 't1', 'x', 1)).toBe(noRunsList)
+    expect(noRunsList[0]!.runs).toEqual([])
+    const long = labelLastRun(l, 't1', 'a'.repeat(100), 12)
+    expect(long[0]!.runs[0]!.label).toBe('a'.repeat(TASK_RUN_LABEL_MAX))
+  })
+
+  it('读档清洗：label 折空白截 80；非字符串 / 空丢弃不丢 run', () => {
+    const base = newTask('x', 't1', 1)
+    const doc = JSON.parse(serializeTasks([base]))
+    doc.tasks[0].runs[0].label = '  第 1 步 ·   搜一搜 '
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.label).toBe('第 1 步 · 搜一搜')
+    doc.tasks[0].runs[0].label = 123
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.label).toBeUndefined()
+    doc.tasks[0].runs[0].label = '   '
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.label).toBeUndefined()
+    doc.tasks[0].runs[0].label = 'b'.repeat(TASK_RUN_LABEL_MAX + 5)
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.label).toBe('b'.repeat(TASK_RUN_LABEL_MAX))
+  })
+})
+
+describe('Loop v2 checkpoint：工具续轮前的中间态（待回灌工具结果）', () => {
+  const cp = (over: Record<string, unknown> = {}) => ({
+    round: 2,
+    pending: ['调用「x」：ok'],
+    at: 10,
+    ...over,
+  })
+
+  it('set / clear：只写最近一次 run；找不到任务 / 无 run / 没有 checkpoint → 原引用', () => {
+    const list = [newTask('x', 't1', 1), newTask('y', 't2', 1)]
+    const l = setRunCheckpoint(list, 't1', cp())
+    expect(l[1]).toBe(list[1])
+    expect(l[0]!.runs[0]!.checkpoint).toEqual(cp())
+    expect(l[0]!.updatedAt).toBe(10)
+    expect(setRunCheckpoint(l, 'nope', cp())).toBe(l)
+    const noRuns: Task = { ...T(), runs: [] }
+    const nr = [noRuns]
+    expect(setRunCheckpoint(nr, 't1', cp())).toBe(nr)
+    expect(clearRunCheckpoint(l, 'nope')).toBe(l)
+    expect(clearRunCheckpoint(nr, 't1')).toBe(nr)
+    const cleared = clearRunCheckpoint(l, 't1')
+    expect(cleared[0]!.runs[0]!.checkpoint).toBeUndefined()
+    expect('checkpoint' in cleared[0]!.runs[0]!).toBe(false)
+    expect(clearRunCheckpoint(cleared, 't1')).toBe(cleared)
+    const two = startRun(l, 't1', 5)
+    const after = clearRunCheckpoint(two, 't1')
+    expect(after[0]!.runs[0]!.checkpoint).toEqual(cp())
+    expect(after[0]!.runs[1]!.checkpoint).toBeUndefined()
+    const twoCleared = clearRunCheckpoint(setRunCheckpoint(two, 't1', cp()), 't1')
+    expect(twoCleared[0]!.runs[0]!.checkpoint).toEqual(cp())
+    expect(twoCleared[0]!.runs[1]!.checkpoint).toBeUndefined()
+  })
+
+  it('settleTask 结算时清掉 checkpoint；resumePrompt 带「第 N 轮 / M 条工具结果没回灌」', () => {
+    const l = setRunCheckpoint([newTask('x', 't1', 1)], 't1', cp())
+    const s = settleTask(l, 't1', 'failed', 20)
+    expect(s[0]!.runs[0]!.checkpoint).toBeUndefined()
+    expect(s[0]!.status).toBe('failed')
+    const p = setRunCheckpoint([newTask('整理文档', 't1', 1)], 't1', cp({ round: 3, pending: ['a', 'b'] }))
+    expect(resumePrompt(p[0]!)).toContain('第 3 轮')
+    expect(resumePrompt(p[0]!)).toContain('2 条工具结果没回灌')
+    expect(resumePrompt(newTask('整理文档', 't1', 1))).not.toContain('工具循环')
+    // 旧档案没有 checkpoint（undefined）也不该炸
+    expect(resumePrompt({ ...newTask('整理文档', 't1', 1), runs: [] })).not.toContain('工具循环')
+  })
+
+  it('读档清洗：坏 checkpoint 丢字段不丢 run；pending 截条数 / 每条截码点；round 钳上限', () => {
+    const base = newTask('x', 't1', 1)
+    const doc = JSON.parse(serializeTasks([base]))
+    const run = doc.tasks[0].runs[0]
+    run.checkpoint = { round: 2, pending: ['  ', 3, '调用「x」：ok'], at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint).toEqual({
+      round: 2,
+      pending: ['调用「x」：ok'],
+      at: 5,
+    })
+    run.checkpoint = 'nope'
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint).toBeUndefined()
+    run.checkpoint = { round: 0, pending: ['x'], at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint).toBeUndefined()
+    run.checkpoint = { round: 2, pending: ['x'] }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint).toBeUndefined()
+    run.checkpoint = { pending: ['x'], at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint).toBeUndefined()
+    run.checkpoint = { round: 2, pending: 'x', at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint).toBeUndefined()
+    run.checkpoint = { round: 2, pending: ['  ', 'x'], at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint!.pending).toEqual(['x'])
+    run.checkpoint = { round: 2, pending: ['a'.repeat(TASK_RUN_CHECKPOINT_TEXT_MAX + 5)], at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint!.pending[0]!.length).toBe(
+      TASK_RUN_CHECKPOINT_TEXT_MAX,
+    )
+    run.checkpoint = {
+      round: 2,
+      pending: Array.from({ length: TASK_RUN_CHECKPOINT_MAX + 5 }, (_, i) => `p${i}`),
+      at: 5,
+    }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint!.pending).toHaveLength(
+      TASK_RUN_CHECKPOINT_MAX,
+    )
+    run.checkpoint = { round: 2_000_000, pending: ['x'], at: 5 }
+    expect(parseTasksDoc(JSON.stringify(doc))[0]!.runs[0]!.checkpoint!.round).toBe(TASK_RUN_ROUNDS_MAX)
+  })
+
+  it('checkpointRestoreText：带 round / 条数 / 每个 pending；超长截断', () => {
+    const text = checkpointRestoreText(cp({ round: 3, pending: ['调用「x」：a', '调用「y」：b'] }))
+    expect(text).toContain('第 3 轮')
+    expect(text).toContain('下面 2 条')
+    expect(text).toContain('- 调用「x」：a')
+    expect(text).toContain('不要重复做')
+    const long = checkpointRestoreText(cp({ pending: ['a'.repeat(TASK_RUN_CHECKPOINT_RESTORE_MAX + 100)] }))
+    expect(long).toContain('已截断')
+    expect(Array.from(long).length).toBeLessThan(13000)
+  })
+
+  it('inheritExecutedCalls：上一 run 的幂等键并进最近一次 run（并集 / 去重）；不足两条 / 上一 run 没键 / 无新增 → 原引用', () => {
+    const one = markToolCallExecuted([newTask('x', 't1', 1)], 't1', 1, 'x1', 2)
+    expect(inheritExecutedCalls(one, 't1')).toBe(one)
+    expect(inheritExecutedCalls(one, 'nope')).toBe(one)
+    const two = startRun(one, 't1', 5)
+    const after = inheritExecutedCalls(two, 't1')
+    expect(after[0]!.runs[1]!.executedCalls).toEqual(['1:x1'])
+    expect(inheritExecutedCalls(after, 't1')).toBe(after)
+    const other = newTask('y', 't2', 1)
+    const withOther = inheritExecutedCalls([...two, other], 't1')
+    expect(withOther[1]).toBe(other)
+    expect(withOther[0]!.runs[1]!.executedCalls).toEqual(['1:x1'])
+    const withCur = markToolCallExecuted(two, 't1', 2, 'y2', 3)
+    const merged = inheritExecutedCalls(withCur, 't1')
+    expect(merged[0]!.runs[1]!.executedCalls).toEqual(['2:y2', '1:x1'])
+    const plain = startRun([newTask('x', 't1', 1)], 't1', 5)
+    expect(inheritExecutedCalls(plain, 't1')).toBe(plain)
+  })
+
+  it('toolCallSigKey：同名同参数（键序无关）= 同签名；数组保序；nullish 当 {}；序列化不了折 {}', () => {
+    expect(toolCallSigKey('todo_add', { a: 1, b: 2 })).toBe(toolCallSigKey('todo_add', { b: 2, a: 1 }))
+    expect(toolCallSigKey('todo_add', { a: 1 })).not.toBe(toolCallSigKey('todo_remove', { a: 1 }))
+    expect(toolCallSigKey('x', [1, 2])).not.toBe(toolCallSigKey('x', [2, 1]))
+    expect(toolCallSigKey('x', undefined)).toBe(toolCallSigKey('x', {}))
+    expect(toolCallSigKey('x', null)).toBe(toolCallSigKey('x', {}))
+    expect(toolCallSigKey('x', () => 1)).toBe(toolCallSigKey('x', {}))
+    const cyc: Record<string, unknown> = { a: 1 }
+    cyc.self = cyc
+    expect(toolCallSigKey('x', cyc)).toBe(toolCallSigKey('x', {}))
+    expect(toolCallSigKey('x', { a: [1, { b: 2 }], n: null })).toContain('sig:x#')
+  })
+
+  it('markToolSigExecuted：并进 executedCalls 环形；空 / 超长 / 找不到 / 无 run / 重复 → 原引用', () => {
+    const one = markToolSigExecuted([newTask('x', 't1', 1)], 't1', 'sig:x#abc', 5)
+    expect(one[0]!.runs[0]!.executedCalls).toEqual(['sig:x#abc'])
+    expect(markToolSigExecuted(one, 't1', 'sig:x#abc', 6)).toBe(one)
+    expect(markToolSigExecuted(one, 'nope', 'sig:x#abc', 6)).toBe(one)
+    expect(markToolSigExecuted(one, 't1', '', 6)).toBe(one)
+    expect(markToolSigExecuted(one, 't1', 'k'.repeat(TASK_RUN_EXECUTED_KEY_MAX + 1), 6)).toBe(one)
+    const noRuns = [{ ...T(), runs: [] }]
+    expect(markToolSigExecuted(noRuns, 't1', 'sig:x#abc', 6)).toBe(noRuns)
+    const two = startRun(one, 't1', 5)
+    const m = markToolSigExecuted(two, 't1', 'sig:y#def', 7)
+    expect(m[0]!.runs[0]!.executedCalls).toEqual(['sig:x#abc'])
+    expect(m[0]!.runs[1]!.executedCalls).toEqual(['sig:y#def'])
+    const other = newTask('y', 't2', 1)
+    const withOther = markToolSigExecuted([...one, other], 't1', 'sig:z#ghi', 9)
+    expect(withOther[1]).toBe(other)
+    expect(withOther[0]!.runs[0]!.executedCalls).toEqual(['sig:x#abc', 'sig:z#ghi'])
   })
 })

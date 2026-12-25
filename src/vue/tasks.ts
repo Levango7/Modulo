@@ -57,6 +57,19 @@ export const TASK_ARTIFACT_TARGET_ID_MAX = 64
 /** F-28：追加式更正的上限与正文帽（不改原产物，只在后面追一条） */
 export const TASK_CORRECTIONS_MAX = 20
 export const TASK_CORRECTION_TEXT_MAX = 120
+/** Loop v2：run.rounds（最后一次请求的轮次号，1 起）的钳制上限（只防坏档） */
+export const TASK_RUN_ROUNDS_MAX = 1_000_000
+/** Loop v2：单次运行保留多少条「已成功执行的 tool call」幂等键（环形保留最近的） */
+export const TASK_RUN_EXECUTED_MAX = 120
+/** 幂等键长度上限（`round:id`；id 由模型给，防坏档 / 超长） */
+export const TASK_RUN_EXECUTED_KEY_MAX = 160
+/** 调度统一（2026-12-21）：run 标签（workflow 步骤名）的码点上限 */
+export const TASK_RUN_LABEL_MAX = 80
+/** Loop v2 checkpoint（2026-12-21）：待回灌工具结果最多留多少条 / 每条最多多少码点 */
+export const TASK_RUN_CHECKPOINT_MAX = 20
+export const TASK_RUN_CHECKPOINT_TEXT_MAX = 8000
+/** Loop v2 checkpoint 恢复文本的码点上限（恢复不是把所有上下文再灌一遍） */
+export const TASK_RUN_CHECKPOINT_RESTORE_MAX = 12000
 
 export type TaskStatus = 'running' | 'done' | 'failed' | 'cancelled'
 /** 终态（结算只认这三个） */
@@ -275,6 +288,30 @@ export interface TaskRun {
   okTools?: string[]
   /** F-16：这次运行里被采纳的动作计划（可选；旧档没有字段 = 无计划） */
   plan?: PlanStep[]
+  /** Loop v2：本次运行最后一次请求的 round 号（1 起；含收尾总结轮）——旧档没有 = 未知 */
+  rounds?: number
+  /**
+   * Loop v2：本运行已**成功执行**过的 tool call 幂等键（`round:id`；环形保留最近
+   * `TASK_RUN_EXECUTED_MAX` 条）。重复的 done/事件重放命中它就不再执行第二次。
+   */
+  executedCalls?: string[]
+  /** 调度统一（2026-12-21）：这次运行的标签（workflow 的「第 N 步 · …」）；旧档没有 = 无 */
+  label?: string
+  /**
+   * Loop v2 checkpoint（2026-12-21）：工具循环的中间态 —— 上一轮工具**已执行完、结果还没
+   * 回灌给模型**时落账，下一步请求被受理 / 任务结算后清除。崩溃后据此知道「停在哪一轮、
+   * 有哪些工具结果没回灌」。
+   */
+  checkpoint?: TaskRunCheckpoint
+}
+
+export interface TaskRunCheckpoint {
+  /** 下一步要发的请求 round（1 起） */
+  round: number
+  /** 待回灌到模型的工具结果行（`toolResultLine` 行文；最多 20 条） */
+  pending: string[]
+  /** 落账时刻（毫秒） */
+  at: number
 }
 
 export interface Task {
@@ -427,8 +464,11 @@ export function resumePrompt(task: Task): string {
     task.verification && !task.verification.ok && task.verification.reason
       ? `；上次核验未通过：${resumeOneLine(task.verification.reason)}`
       : ''
+  // Loop v2 checkpoint：上次工具循环停在哪一轮、还有多少条结果没回灌模型
+  const ck = task.runs[task.runs.length - 1]?.checkpoint
+  const checkpoint = ck ? `；上次停在工具循环第 ${ck.round} 轮，有 ${ck.pending.length} 条工具结果没回灌` : ''
   const head = goal ? `继续完成这个任务：${goal}` : '继续完成这个任务'
-  const suffixChars = Array.from(`${tail}${verify}`)
+  const suffixChars = Array.from(`${tail}${verify}${checkpoint}`)
   const suffix =
     suffixChars.length <= TASK_RESUME_MAX ? suffixChars.join('') : suffixChars.slice(0, TASK_RESUME_MAX).join('')
   const maxHead = Math.max(0, TASK_RESUME_MAX - Array.from(suffix).length)
@@ -520,6 +560,26 @@ function cleanToolTrace(v: unknown): ToolTrace | null {
   return trace
 }
 
+/** Loop v2 checkpoint 读档清洗：坏形状 / 坏 round / 空 pending ⇒ undefined（丢字段不丢 run）。 */
+function cleanRunCheckpoint(v: unknown): TaskRunCheckpoint | undefined {
+  if (!isRec(v)) return undefined
+  const round = num(v.round)
+  const at = num(v.at)
+  if (round === null || round < 1 || at === null) return undefined
+  const pending: string[] = []
+  if (Array.isArray(v.pending)) {
+    for (const x of v.pending) {
+      if (typeof x !== 'string') continue
+      const clean = Array.from(x).slice(0, TASK_RUN_CHECKPOINT_TEXT_MAX).join('')
+      if (!clean.trim()) continue
+      pending.push(clean)
+      if (pending.length >= TASK_RUN_CHECKPOINT_MAX) break
+    }
+  }
+  if (!pending.length) return undefined
+  return { round: Math.min(TASK_RUN_ROUNDS_MAX, Math.floor(round)), pending, at: Math.floor(at) }
+}
+
 function cleanRun(v: unknown): TaskRun | null {
   if (!isRec(v)) return null
   const startedAt = num(v.startedAt)
@@ -536,6 +596,17 @@ function cleanRun(v: unknown): TaskRun | null {
   }
   // F-16：坏步骤丢它自己、序号重排；旧档没有 plan 键 = 无计划（不是坏 run）
   const plan = sanitizePlan(v.plan)
+  const rawRounds = num(v.rounds)
+  const rawLabel = typeof v.label === 'string' ? v.label.replace(/\s+/g, ' ').trim() : ''
+  const label = Array.from(rawLabel).slice(0, TASK_RUN_LABEL_MAX).join('')
+  const executedCalls: string[] = []
+  for (const x of Array.isArray(v.executedCalls) ? v.executedCalls.slice(-TOOL_TRACE_SCAN_MAX) : []) {
+    if (typeof x !== 'string') continue
+    const key = x.trim()
+    if (!key || key.length > TASK_RUN_EXECUTED_KEY_MAX) continue
+    if (executedCalls.includes(key)) continue
+    executedCalls.push(key)
+  }
   const okTools: string[] = []
   for (const x of Array.isArray(v.okTools) ? v.okTools.slice(-TOOL_TRACE_SCAN_MAX) : []) {
     if (typeof x !== 'string') continue
@@ -543,6 +614,7 @@ function cleanRun(v: unknown): TaskRun | null {
     if (name && name.length <= TOOL_TRACE_NAME_MAX && ACCEPT_NAME_RE.test(name)) okTools.push(name)
   }
   const okUnique = [...new Set(okTools)].slice(-TASK_RUN_OK_TOOLS_MAX)
+  const checkpoint = cleanRunCheckpoint(v.checkpoint)
   return {
     conversationId: conv,
     startedAt,
@@ -551,6 +623,12 @@ function cleanRun(v: unknown): TaskRun | null {
     ...(tools.length ? { tools: tools.slice(-TASK_RUN_TOOLS_MAX) } : {}),
     ...(okUnique.length ? { okTools: okUnique } : {}),
     ...(plan.length ? { plan } : {}),
+    ...(rawRounds !== null && rawRounds >= 1
+      ? { rounds: Math.min(TASK_RUN_ROUNDS_MAX, Math.floor(rawRounds)) }
+      : {}),
+    ...(executedCalls.length ? { executedCalls: executedCalls.slice(-TASK_RUN_EXECUTED_MAX) } : {}),
+    ...(label ? { label } : {}),
+    ...(checkpoint ? { checkpoint } : {}),
   }
 }
 
@@ -1069,9 +1147,13 @@ export function settleTask(
 ): Task[] {
   return tasks.map((t) => {
     if (t.id !== id || t.status !== 'running') return t
-    const runs = t.runs.map((r, i) =>
-      i === t.runs.length - 1 && r.status === 'running' ? { ...r, status, endedAt: at } : r,
-    )
+    const runs = t.runs.map((r, i) => {
+      if (i !== t.runs.length - 1 || r.status !== 'running') return r
+      // 终态不保留「还有工具结果待回灌」的中间态
+      const copy: TaskRun = { ...r, status, endedAt: at }
+      delete copy.checkpoint
+      return copy
+    })
     return { ...t, status, runs, updatedAt: at }
   })
 }
@@ -1180,6 +1262,211 @@ export function appendToolTraceToTask(
   const runs = task.runs.map((r, i) =>
     i === runIdx ? { ...r, tools, ...(okTools.length ? { okTools } : {}) } : r,
   )
+  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
+}
+
+/**
+ * Loop v2：把「这次运行最后一次请求的轮次号」记在最近一次 run 上（`streamTurn` 发请求前调）。
+ * 只增不减（同 run 重试不会把轮次写小）；找不到任务 / 没有 run / 轮次没变大 / 非法轮次 ⇒ 原引用。
+ */
+export function recordRunRound(
+  tasks: readonly Task[],
+  id: string,
+  round: number,
+  at: number,
+): readonly Task[] {
+  if (!Number.isFinite(round) || round < 1) return tasks
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = task.runs.length - 1
+  const run = task.runs[runIdx]
+  if (!run || round <= (run.rounds ?? 0)) return tasks
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, rounds: round } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
+}
+
+/**
+ * 调度统一（2026-12-21）：给最近一次 run 贴标签（workflow 的「第 N 步 · …」）。
+ * 折空白 / trim / 码点封顶 80；空标签 / 找不到任务 / 没有 run / 标签没变 / 非法 ⇒ 原引用。
+ */
+export function labelLastRun(tasks: readonly Task[], id: string, label: string, at: number): readonly Task[] {
+  const clean = Array.from(label.replace(/\s+/g, ' ').trim()).slice(0, TASK_RUN_LABEL_MAX).join('')
+  if (!clean) return tasks
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = task.runs.length - 1
+  if (runIdx < 0) return tasks
+  if (task.runs[runIdx]!.label === clean) return tasks
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, label: clean } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
+}
+
+/**
+ * Loop v2 checkpoint（2026-12-21）：把「工具续轮前」的中间态写到最近一次 run 上。
+ * 找不到任务 / 没有 run ⇒ 原引用；写的是调用方给的 checkpoint（已截断）。
+ */
+export function setRunCheckpoint(
+  tasks: readonly Task[],
+  id: string,
+  checkpoint: TaskRunCheckpoint,
+): readonly Task[] {
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = task.runs.length - 1
+  if (runIdx < 0) return tasks
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, checkpoint } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: checkpoint.at } : t))
+}
+
+/** 清除最近一次 run 的 checkpoint（续跑请求被受理 / 任务结算时）；没有 ⇒ 原引用。 */
+export function clearRunCheckpoint(tasks: readonly Task[], id: string): readonly Task[] {
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = task.runs.length - 1
+  if (runIdx < 0 || !task.runs[runIdx]!.checkpoint) return tasks
+  const runs = task.runs.map((r, i) => {
+    if (i !== runIdx) return r
+    const copy: TaskRun = { ...r }
+    delete copy.checkpoint
+    return copy
+  })
+  return tasks.map((t, i) => (i === idx ? { ...t, runs } : t))
+}
+
+/**
+ * Loop v2 checkpoint 恢复（2026-12-21）：把上一 run 的待回灌工具结果折成一段 user 文本
+ * （接在「继续任务」的新输入后面）。超长按码点截断。
+ */
+export function checkpointRestoreText(cp: TaskRunCheckpoint): string {
+  const head = `（checkpoint 恢复）上次工具循环停在第 ${cp.round} 轮前，下面 ${cp.pending.length} 条工具结果已经执行但还没回灌给你：`
+  const all = cp.pending.map((s) => `- ${s}`).join('\n')
+  const chars = Array.from(all)
+  const body = chars.slice(0, TASK_RUN_CHECKPOINT_RESTORE_MAX).join('')
+  const cut = chars.length > TASK_RUN_CHECKPOINT_RESTORE_MAX ? '…（已截断）' : ''
+  return `${head}\n${body}${cut}\n请基于这些结果接着做；已经执行过的操作不要重复做。`
+}
+
+/**
+ * Loop v2 跨 run 幂等（2026-12-21）：续任务恢复时，把**上一 run** 已成功执行过的幂等键
+ * 并进最近一次 run（并集 + 环形保留）。只挡同 `round:id` 的重放 —— 模型新起的调用（新 id）
+ * 不在内。找不到任务 / 不足两条 run / 上一 run 没有键 / 没新增 ⇒ 原引用。
+ */
+export function inheritExecutedCalls(tasks: readonly Task[], id: string): readonly Task[] {
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  if (task.runs.length < 2) return tasks
+  const runIdx = task.runs.length - 1
+  const prev = task.runs[runIdx - 1]!.executedCalls
+  if (!prev?.length) return tasks
+  const cur = task.runs[runIdx]!.executedCalls ?? []
+  const merged = [...new Set([...cur, ...prev])].slice(-TASK_RUN_EXECUTED_MAX)
+  if (merged.length === cur.length) return tasks
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, executedCalls: merged } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs } : t))
+}
+
+/**
+ * Loop v2 工具幂等键：`round:id`。id 是模型给的 call id（trim、最长 80 码点）；
+ * 空 id 或空 round 无效 ⇒ 返回空串（调用方据此跳过幂等判定）。
+ */
+export function toolCallKey(round: number, id: string): string {
+  if (!Number.isFinite(round) || round < 1) return ''
+  const one = Array.from(id.trim()).slice(0, 80).join('')
+  return one ? `${Math.floor(round)}:${one}` : ''
+}
+
+/** 最近一次 run 里，这个 (round, call id) 是否已经成功执行过（重复事件 / 重放的幂等判据） */
+export function hasExecutedToolCall(task: Task | undefined, round: number, callId: string): boolean {
+  const key = toolCallKey(round, callId)
+  if (!key) return false
+  const run = task?.runs[task.runs.length - 1]
+  return !!run?.executedCalls?.includes(key)
+}
+
+/**
+ * 记一条「已成功执行」的幂等键到最近一次 run（只增、去重、环形保留最近
+ * `TASK_RUN_EXECUTED_MAX` 条）。空 key / 找不到任务 / 没有 run / 已有 ⇒ 原引用（不写盘）。
+ */
+export function markToolCallExecuted(
+  tasks: readonly Task[],
+  id: string,
+  round: number,
+  callId: string,
+  at: number,
+): readonly Task[] {
+  const key = toolCallKey(round, callId)
+  if (!key) return tasks
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = task.runs.length - 1
+  const run = task.runs[runIdx]
+  if (!run) return tasks
+  const prev = run.executedCalls ?? []
+  if (prev.includes(key)) return tasks
+  const executedCalls = [...prev, key].slice(-TASK_RUN_EXECUTED_MAX)
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, executedCalls } : r))
+  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
+}
+
+/** canonical JSON：对象键排序（同参不同键序 = 同签名） */
+function stableJsonValue(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(stableJsonValue)
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>
+    const out: Record<string, unknown> = {}
+    for (const k of Object.keys(o).sort()) out[k] = stableJsonValue(o[k])
+    return out
+  }
+  return v
+}
+
+function shortHash(s: string): string {
+  let h = 2166136261
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return (h >>> 0).toString(36)
+}
+
+/**
+ * Loop v2 语义级幂等（2026-12-21）：同名同参数（键序无关）→ 同一个 `sig:` 键。
+ * 序列化不了（循环引用）折成 `{}` —— 宁可当空参数签名，不让它抛。
+ */
+export function toolCallSigKey(name: string, args: unknown): string {
+  let body = '{}'
+  try {
+    body = JSON.stringify(stableJsonValue(args ?? {})) ?? '{}'
+  } catch {
+    body = '{}'
+  }
+  return `sig:${name}#${shortHash(body)}`
+}
+
+/** 记一条语义级幂等键到最近一次 run（环形口径同 markToolCallExecuted；key 是 `sig:` 形式） */
+export function markToolSigExecuted(
+  tasks: readonly Task[],
+  id: string,
+  key: string,
+  at: number,
+): readonly Task[] {
+  if (!key || key.length > TASK_RUN_EXECUTED_KEY_MAX) return tasks
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const runIdx = task.runs.length - 1
+  const run = task.runs[runIdx]
+  if (!run) return tasks
+  const prev = run.executedCalls ?? []
+  if (prev.includes(key)) return tasks
+  const executedCalls = [...prev, key].slice(-TASK_RUN_EXECUTED_MAX)
+  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, executedCalls } : r))
   return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
 }
 

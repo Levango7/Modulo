@@ -20,6 +20,11 @@ use super::events::Usage;
 
 /// title 截断长度（字）。超了截断加省略号，不花 AI
 const TITLE_MAX_CHARS: usize = 24;
+/// 历史账本上限（P2-2，2026-12-21）：最多留多少条对话 / 每条对话留多少条消息。
+const MAX_CONVERSATIONS: usize = 200;
+const MAX_MESSAGES_PER_CONV: usize = 500;
+/// 历史文件大小上限：超过就按坏档处理（改名留档 + 空历史继续），不把整份读进内存。
+const MAX_HISTORY_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
 /// 一条消息（落盘形态；ts 为 Unix 秒）
 #[derive(Serialize, Deserialize, Clone)]
@@ -43,7 +48,7 @@ pub struct Conversation {
     pub messages: Vec<HistoryMsg>,
 }
 
-#[derive(Serialize, Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(rename_all = "camelCase")]
 struct HistoryDoc {
     #[serde(default)]
@@ -128,16 +133,82 @@ fn history_path(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn read_history(app: &AppHandle) -> Result<HistoryDoc, String> {
     let path = history_path(app)?;
+    let meta = match fs::metadata(&path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HistoryDoc::default()),
+        Err(e) => return Err(format!("读对话历史失败: {e}")),
+    };
+    if meta.len() > MAX_HISTORY_FILE_BYTES {
+        quarantine_history(&path)?;
+        return Ok(HistoryDoc::default());
+    }
     match fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("对话历史格式不对: {e}")),
+        Ok(text) => match parse_history(&text) {
+            Some(doc) => Ok(doc),
+            None => {
+                quarantine_history(&path)?;
+                Ok(HistoryDoc::default())
+            }
+        },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HistoryDoc::default()),
         Err(e) => Err(format!("读对话历史失败: {e}")),
     }
 }
 
+/// 坏档不再让所有历史命令一起失败（P2-2）：改名留档（`history.corrupt-<ts>.json`）后按空历史继续。
+fn quarantine_history(path: &std::path::Path) -> Result<(), String> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let target = path.with_file_name(format!("history.corrupt-{now}.json"));
+    fs::rename(path, &target).map_err(|e| format!("坏掉的历史文件移走失败: {e}"))
+}
+
+/// 读档（P2-2）：严格解析优先；失败时逐条抢救能解析的 `Conversation`；彻底不是带
+/// `conversations` 数组的 JSON → `None`（调用方改名留档 + 空历史继续）。
+fn parse_history(text: &str) -> Option<HistoryDoc> {
+    // 先确认是「有 conversations 数组的 JSON 对象」—— 否则 `{"x":1}` 这种
+    // 会被结构体默认值吞成空历史（看似成功，实际不是历史文件，应当留档）。
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let arr = value.get("conversations")?.as_array()?;
+    if let Ok(mut doc) = serde_json::from_value::<HistoryDoc>(value.clone()) {
+        trim_doc(&mut doc);
+        return Some(doc);
+    }
+    // 严格解析失败（某条对话坏了）时逐条抢救：坏的那条丢掉，其余继续
+    let mut doc = HistoryDoc::default();
+    for one in arr {
+        if let Ok(c) = serde_json::from_value::<Conversation>(one.clone()) {
+            doc.conversations.push(c);
+        }
+    }
+    trim_doc(&mut doc);
+    Some(doc)
+}
+
+/// 历史上限（P2-2）：每条对话只留最近 `MAX_MESSAGES_PER_CONV` 条；对话只留
+/// `updated_at` 最大的 `MAX_CONVERSATIONS` 条（最旧的丢）。
+fn trim_doc(doc: &mut HistoryDoc) {
+    for c in &mut doc.conversations {
+        if c.messages.len() > MAX_MESSAGES_PER_CONV {
+            let drop = c.messages.len() - MAX_MESSAGES_PER_CONV;
+            c.messages.drain(0..drop);
+        }
+    }
+    if doc.conversations.len() > MAX_CONVERSATIONS {
+        doc.conversations
+            .sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+        doc.conversations.truncate(MAX_CONVERSATIONS);
+    }
+}
+
 /// 原子写（tmp + rename，同 storage.rs 纪律）。调用方必须已持 HISTORY_LOCK
 fn write_history(app: &AppHandle, doc: &HistoryDoc) -> Result<(), String> {
-    let bytes = serde_json::to_vec(doc).map_err(|e| format!("序列化对话历史失败: {e}"))?;
+    // P2-2：写前再夹一次上限（读档已 trim 过；upsert 刚合并完的那一条也可能超）。
+    let mut bounded = doc.clone();
+    trim_doc(&mut bounded);
+    let bytes = serde_json::to_vec(&bounded).map_err(|e| format!("序列化对话历史失败: {e}"))?;
     let path = history_path(app)?;
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, &bytes).map_err(|e| format!("写历史临时文件失败: {e}"))?;
@@ -589,5 +660,53 @@ mod tests {
         assert_eq!(s.since_tokens, 17, "只有 ts=100 落在本月");
         assert_eq!(s.known_messages, 2);
         assert_eq!(s.unknown_messages, 1);
+    }
+
+    #[test]
+    fn trim_限制消息数与对话数_保留最近() {
+        let mut doc = HistoryDoc::default();
+        for i in 0..(MAX_CONVERSATIONS + 5) {
+            let mut c = Conversation {
+                id: format!("c{i}"),
+                title: "t".into(),
+                updated_at: i as u64,
+                messages: vec![],
+            };
+            for j in 0..(MAX_MESSAGES_PER_CONV + 3) {
+                c.messages.push(msg("user", &format!("m{j}")));
+            }
+            doc.conversations.push(c);
+        }
+        trim_doc(&mut doc);
+        assert_eq!(doc.conversations.len(), MAX_CONVERSATIONS);
+        assert_eq!(
+            doc.conversations[0].updated_at,
+            (MAX_CONVERSATIONS + 4) as u64
+        );
+        assert_eq!(doc.conversations[0].messages.len(), MAX_MESSAGES_PER_CONV);
+        assert_eq!(doc.conversations[0].messages[0].content, "m3");
+    }
+
+    #[test]
+    fn parse_坏一条不影响其余_坏档不整体失败() {
+        let good = r#"{"id":"c1","title":"t","updatedAt":2,"messages":[{"role":"user","content":"hi","ts":1}]}"#;
+        let bad = r#"{"id":"c2","title":"t","updatedAt":3,"messages":"nope"}"#;
+        let text = format!("{{\"conversations\":[{good},{bad}]}}");
+        let doc = parse_history(&text).expect("顶层是对象，能抢救好的");
+        assert_eq!(doc.conversations.len(), 1);
+        assert_eq!(doc.conversations[0].id, "c1");
+        // 彻底不是 JSON → None
+        assert!(parse_history("{oops").is_none());
+        // 是 JSON 但没有 conversations 数组 → None
+        assert!(parse_history("{\"x\":1}").is_none());
+        // 有 conversations 但全是坏条目 → 空 doc（仍 Some，不整体失败）
+        let empty = parse_history("{\"conversations\":[{\"id\":1}]}").expect("数组在就还能继续");
+        assert!(empty.conversations.is_empty());
+        // 旧档没有 messages 字段也能读（#[serde(default)]）
+        let legacy =
+            parse_history("{\"conversations\":[{\"id\":\"c9\",\"title\":\"旧\",\"updatedAt\":1}]}")
+                .unwrap();
+        assert_eq!(legacy.conversations.len(), 1);
+        assert!(legacy.conversations[0].messages.is_empty());
     }
 }

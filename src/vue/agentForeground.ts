@@ -64,6 +64,7 @@ export interface AgentForegroundDeps {
   mcp: McpApi
   mcpExec: McpExecutionApi
   taskResume: Ref<TaskResumeRequest | null> | null
+  /** v3：本地月用量台账（App 级同一份；测试 / 老调用方可不传） */
   /** 停止时取消当前会话；默认真 IPC */
   cancel?: (conversationId: string) => Promise<void>
   /** 测试注入；默认真实传输层 */

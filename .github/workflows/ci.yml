@@ -20,9 +20,11 @@ name: CI
 # 布局是本地实测的（用 runner 同族的 `C:\Windows\System32\tar.exe -xjf`）：
 # 解压出来是 `<stem>/lib/`，里面正好 3 个导入库 + 4 个运行时 DLL。
 env:
-  SHERPA_ONNX_VERSION: '1.13.8'
-  SHERPA_ONNX_ARCHIVE: sherpa-onnx-v1.13.8-win-x64-shared-MT-Release-lib.tar.bz2
-  SHERPA_ONNX_ARCHIVE_SHA256: b8eedf41bd6d3779218887b48367bb7a3ece5aaa7667f01f69ee823a12b0a9e7
+  # 2026-12-22：升级到 2.0.4（sherpa-onnx-sys 2.0.4 用 zip ^9 → 去掉 zip 2.6.1 的 6 条 RUSTSEC）。
+  # sha256 取自 GitHub Release API 的 asset digest（v2.0.4 的 MT-Release-lib，8,720,908 字节）。
+  SHERPA_ONNX_VERSION: '2.0.4'
+  SHERPA_ONNX_ARCHIVE: sherpa-onnx-v2.0.4-win-x64-shared-MT-Release-lib.tar.bz2
+  SHERPA_ONNX_ARCHIVE_SHA256: 895a0160132486804490370626028fc97eac9c2fa3fcf6284b838ebbe4d15050
 
 on:
   push:
@@ -59,6 +61,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # P2-6（2026-12-21）：全量 npm audit 门禁（high+ 即失败）。同日已把 devDependencies 的
+      # 5 条（vite / puppeteer-core / chromium-bidi / ws / zod）升到无已知漏洞的版本，
+      # 所以从「只看生产依赖」扩到全量 —— 依赖一退回去这一步就红。
+      - name: npm audit（全量，high+ 即失败）
+        run: npm audit --audit-level=high
       # 协调板登记门禁。判据 2（动了产品面却没在板上登记）与判据 4（临时脚本被 git 跟踪）会失败。
       #
       # **2026-10-10 才真正接上**：`bbfa4ec`（#26）只加了 `scripts/coord-gate.mjs`，
@@ -157,6 +164,15 @@ jobs:
       - name: 文档数字核对（认领了规模数字的行必须与实跑一致）
         run: npm run docs:check
 
+      # P2-6（2026-12-22）：SBOM（CycloneDX 1.5）—— 从 npm / cargo 锁文件生成，随 run 上传 artifact。
+      - name: 生成 SBOM（CycloneDX 1.5；npm + cargo 锁文件）
+        run: npm run sbom
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modulo-sbom
+          path: sbom/modulo.cdx.json
+          if-no-files-found: error
+
       # 发布点门禁：验 `v*` tag 的 ruleset 还在、资产字节没变、tag 没被改指。
       # 放在 verify 这个 job 里而不是新开一个 —— master 的 required checks 认的是
       # `verify` 与 `桌面壳` 这两个 context，加 job 就得同步改 ruleset，多一处能忘的地方。
@@ -167,6 +183,24 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/release-manifest.mjs
+
+  # P2-6（2026-12-22）：cargo audit 单独一个轻量 job（ubuntu，不打包）。
+  # 已审阅的忽略项在 src-tauri/.cargo/audit.toml：zip 2.x 是 sherpa-onnx-sys 的构建依赖
+  # （只解我们自己下载并 sha256 钉死的归档），zbus_names / zvariant* 是 unmaintained 警告。
+  audit:
+    name: 依赖安全审计（cargo audit）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: 安装 cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: cargo audit（Rust 依赖安全门禁）
+        working-directory: src-tauri
+        run: cargo audit
 
   # 桌面壳单独一个 job：它要 Windows runner，跑挂了不该把前端那条链一起标红，反之亦然。
   # 用了两个第三方 action（rust-toolchain / rust-cache），都是事实标准；如果不接受这个依赖，

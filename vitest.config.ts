@@ -205,6 +205,13 @@ const GATED_VUE_MODULES = [
   // 判据全是纯函数，且**分类错了不报错、只白屏**（漏一个目的地 = 那个页渲染出空白；
   // 多一个目的地 = 两套渲染分支抢同一页）。所以它进受测层，分类改动当场被断言钉住。
   'src/vue/pages.ts',
+  // 上下文预算 v2（2026-12-20）：离线 token 估算 + 窗口二分裁剪。
+  // 纯函数、无 IO；是「发之前不发爆窗口」的唯一口径，必须锁住。
+  'src/vue/tokenBudget.ts',
+  // 本地用量台账 v3（2026-12-20）：按月桶累计、读档清洗、月预算状态。
+  // 纯函数 + 一层内存存储胶水；坏了不报错只会算错月账，必须钉住。
+  'src/vue/usageLedger.ts',
+  'src/vue/useUsageLedger.ts',
 ]
 
 /** 仓库内按源码解析引擎包（与 vite.config.ts 同一条约定） */
@@ -325,14 +332,15 @@ export default defineConfig({
         // C11.2 传输层：默认/注入两条依赖、token 有效/作废、tools 带/不带、旧帧拆批全有用例，
         // 单独跑实测分支 100，锁满。
         'src/vue/agentStream.ts': { branches: 100 },
-        // C11.3 运行循环：首版单测覆盖主路径（实测分支 60.43%），地板按实测取 60；
-        // 审批 / 轮次用尽 / 停止等边角仍由 chat-dock E2E 兜底，后续补测再抬地板。
-        'src/vue/agentTurn.ts': { branches: 60 },
+        // C11.3 运行循环：Loop v2 多刀补测后，2026-12-21 全量实测分支 91.07%；
+        // 地板从 60 抬到 90（比实测低 1 点，留 V8 / 平台分支计数方差）。只升不降。
+        'src/vue/agentTurn.ts': { branches: 90 },
         // F-20 纯层：两类核验码 / 默认关 / 盖章 / 非 running / 工具全失败 / 写证据边界
         // 全表驱动，锁 100（加一条没测到的触发条件，当场红）。
         'src/vue/selfCorrect.ts': { branches: 100 },
-        // C11.4a 只读旁路：启动/终态/工具越界/停止取消与宿主校验均有用例，按实测定地板。
-        'src/vue/agentLane.ts': { branches: 81 },
+        // C11.4a 只读旁路：启动/终态/工具越界/停止取消与宿主校验均有用例，按实测定地板
+        // （2026-12-21 全量实测分支 83.83%，地板 81 → 83）。只升不降。
+        'src/vue/agentLane.ts': { branches: 83 },
         'src/vue/agentRuntime.ts': { branches: 94 },
         // C11.4b 上下文读取器：9 条用例实测 82.05%，按实测定地板（只升不降）。
         'src/vue/contextRead.ts': { branches: 82 },
@@ -342,9 +350,9 @@ export default defineConfig({
         // 地板取 85 —— 比实测低 1 点，留 V8 / 平台分支计数方差；只升不降。
         'src/vue/actionExec.ts': { branches: 85 },
         // B2b 前台宿主：37 条用例覆盖发送/排队/停止/切页存活/审批跨页/隐藏队列/切会话
-        // 仍取消/同会话「查看会话」不覆盖 live 轮/工具委托/审批挂起（实测分支 77.38%），
-        // 地板按实测下取整 77；工具清单合并与 MCP 拉取边角仍由 E2E 兜底。
-        'src/vue/agentForeground.ts': { branches: 77 },
+        // 仍取消/同会话「查看会话」不覆盖 live 轮/工具委托/审批挂起（2026-12-21 全量实测
+        // 79.68%），地板 77 → 79；工具清单合并与 MCP 拉取边角仍由 E2E 兜底。
+        'src/vue/agentForeground.ts': { branches: 79 },
         'src/vue/outsideClick.ts': { branches: 100 },
         // 模块库搜索（F-09，2026-10-26）：6/6 分支全满 —— 两个 `??`（缺 blurb / 缺 group 的模块，
         // 用例里刻意留了一个两样都没有的「便签」）+ 空查询早退的两侧。锁 100 的语义同 openUI：
@@ -451,6 +459,12 @@ export default defineConfig({
         // isPlaceholderPage）的分支被 13 个目的地穷举打满，实测 100% —— 锁满。
         // 语义同 openUI：以后这里长出 if / 兜底而没测，当场红。
         'src/vue/pages.ts': { branches: 100 },
+        // 上下文预算 v2（2026-12-20）：估算是启发式（ASCII ÷4 / 非 ASCII 1），
+        // fit 的二分与 over 两条路都被 tests/vue/tokenBudget.test.ts 钉住 —— 实测后锁满。
+        'src/vue/tokenBudget.ts': { branches: 100 },
+        // 本地用量台账 v3（2026-12-20）：洗档 / 跨月 / 裁剪 / 预算四态全覆盖后锁满。
+        'src/vue/usageLedger.ts': { branches: 100 },
+        'src/vue/useUsageLedger.ts': { branches: 100 },
 
         // ── 逐文件棘轮：6 个低于 90 的引擎文件 ─────────────────────────────
         'packages/engine/src/breakpoints.ts': { branches: 75 },
@@ -465,4 +479,3 @@ export default defineConfig({
     },
   },
 })
-

@@ -21,6 +21,13 @@ import {
   addTaskUsage,
   recordVerification,
   removeTask,
+  recordRunRound,
+  markToolCallExecuted,
+  markToolSigExecuted,
+  labelLastRun,
+  setRunCheckpoint,
+  clearRunCheckpoint,
+  inheritExecutedCalls,
   serializeTasks,
   setTaskPlan,
   settleStaleTask,
@@ -31,6 +38,7 @@ import {
   markSelfCorrected,
   updatePlan,
   type Task,
+  type TaskRunCheckpoint,
   type TaskAcceptance,
   type TaskEndStatus,
   type TaskStepStatus,
@@ -44,6 +52,11 @@ export interface TasksApi {
   tasks: Ref<Task[]>
   /** 起一条任务（新对话首条消息）；返回刚建的那条（id 由调用方要，UI 要拿它回填会话） */
   start(goal: string, accept?: TaskAcceptance): Task
+  /**
+   * 调度统一（2026-12-21）：给工作流建一条「还没开跑」的任务壳（runs: []）。
+   * 每一步由 `armResume(taskId, null)` → `reopen` 追加一条 run；不留下空跑的假 run。
+   */
+  startShell(goal: string): Task
   /** `ai_chat` 返回会话 id 后回填 */
   attachRun(id: string, conversationId: string): void
   /** 结算（只在 running 上生效；重复结算幂等） */
@@ -64,6 +77,20 @@ export interface TasksApi {
   recordTool(conversationId: string, trace: ToolTrace): void
   /** C4：按本轮任务 id 记轨迹 —— `done` 先于会话 id 落库时也不丢（reviewer I-2） */
   recordToolForTask(taskId: string, trace: ToolTrace): void
+  /** Loop v2：把本次运行最后一次请求的轮次号记到最近一次 run 上（只增不减；找不到任务跳过） */
+  recordRound(taskId: string, round: number): void
+  /** Loop v2：把成功执行过的 tool call 幂等键（round + call id）记到最近一次 run（找不到任务跳过） */
+  markToolCall(taskId: string, round: number, callId: string): void
+  /** Loop v2 语义级幂等：记一条 `sig:` 键（同名同参数）到最近一次 run */
+  markToolSignature(taskId: string, key: string): void
+  /** 调度统一（2026-12-21）：给最近一次 run 贴标签（workflow「第 N 步 · …」；只展示用） */
+  labelRun(taskId: string, label: string): void
+  /** Loop v2 checkpoint：记下工具续轮前的中间态（待回灌工具结果）；找不到任务跳过 */
+  saveCheckpoint(taskId: string, checkpoint: TaskRunCheckpoint): void
+  /** Loop v2 checkpoint：清除最近一次 run 的 checkpoint（请求受理 / 任务结算） */
+  clearCheckpoint(taskId: string): void
+  /** Loop v2 跨 run 幂等：把上一 run 的 executedCalls 并进最近一次 run（续任务恢复时用） */
+  inheritExecuted(taskId: string): void
   /** C5：用一份新计划替换任务计划（空计划 / 任务不存在时静默跳过） */
   setPlan(taskId: string, steps: readonly { title: string; status?: TaskStepStatus }[]): void
   /**
@@ -129,6 +156,14 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
       commit([t, ...tasks.value])
       return t
     },
+    startShell(goal) {
+      const at = stamp()
+      const id = `t${at.toString(36)}${(seq++).toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
+      // newTask 会给一条 run；任务壳要等第一步 reopen 才有 run，所以把 runs 清空（仍 running）
+      const t: Task = { ...newTask(goal, id, at), runs: [] }
+      commit([t, ...tasks.value])
+      return t
+    },
     attachRun(id, conversationId) {
       commit(attachConversation(tasks.value, id, conversationId, stamp()))
     },
@@ -157,6 +192,34 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     recordToolForTask(taskId, trace) {
       const next = appendToolTraceToTask(tasks.value, taskId, trace, stamp())
+      if (next !== tasks.value) commit([...next])
+    },
+    recordRound(taskId, round) {
+      const next = recordRunRound(tasks.value, taskId, round, stamp())
+      if (next !== tasks.value) commit([...next])
+    },
+    markToolCall(taskId, round, callId) {
+      const next = markToolCallExecuted(tasks.value, taskId, round, callId, stamp())
+      if (next !== tasks.value) commit([...next])
+    },
+    markToolSignature(taskId, key) {
+      const next = markToolSigExecuted(tasks.value, taskId, key, stamp())
+      if (next !== tasks.value) commit([...next])
+    },
+    labelRun(taskId, label) {
+      const next = labelLastRun(tasks.value, taskId, label, stamp())
+      if (next !== tasks.value) commit([...next])
+    },
+    saveCheckpoint(taskId, checkpoint) {
+      const next = setRunCheckpoint(tasks.value, taskId, checkpoint)
+      if (next !== tasks.value) commit([...next])
+    },
+    clearCheckpoint(taskId) {
+      const next = clearRunCheckpoint(tasks.value, taskId)
+      if (next !== tasks.value) commit([...next])
+    },
+    inheritExecuted(taskId) {
+      const next = inheritExecutedCalls(tasks.value, taskId)
       if (next !== tasks.value) commit([...next])
     },
     setPlan(taskId, steps) {

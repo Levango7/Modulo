@@ -172,7 +172,7 @@ onBeforeUnmount(() => {
         v-if="it.id === 'tasks' && (taskBadge ?? 0) > 0"
         class="badge"
         data-agent-badge-dock
-        :title="`${taskBadge} 项工具等待审批；回到对话坞处理`"
+        :title="`${taskBadge} 项工具等待审批；对话里的去对话坞，后台（定时 / 工作流）的去任务页`"
         :aria-label="`${taskBadge} 项工具等待审批`"
         >{{ (taskBadge ?? 0) > 9 ? '9+' : taskBadge }}</span
       >

@@ -99,6 +99,12 @@ export function buildAgentStatus(input: AgentStatusInput): string | null {
   const hasRuntimeInfo = lines.some((x): x is string => !!x)
   if (!hasRuntimeInfo && !task.verification) return null
   const remaining = Math.max(0, maxRounds - round + 1)
+  // Loop v2：轮次快用完时明确提醒收尾（不是等撞上限直接中止 —— agentTurn 会在用尽后
+  // 发一次不带工具的收尾总结请求，再按 failed 停手，用户可在任务页「继续任务」。
+  const wrapHint =
+    remaining <= 2
+      ? '轮次提示：工具轮次即将用尽 —— 不要再开新的工具调用；先用文字总结已完成 / 未完成 / 建议的下一步（用户可以点「继续任务」接着做）。'
+      : null
   const verifyLine =
     task.verification && !task.verification.ok
       ? `上次核验：未通过${task.verification.reason ? `（${oneLine(task.verification.reason, 80)}）` : ''}`
@@ -110,6 +116,7 @@ export function buildAgentStatus(input: AgentStatusInput): string | null {
   ]
   const footer = [
     `剩余工具轮次：${remaining}`,
+    ...(wrapHint ? [wrapHint] : []),
     '完成规则：只有本次计划已完成、且没有未处理的写/外部工具失败/拒绝时，才可以声称完成；否则继续执行或如实说明阻塞，不要编造完成。',
     '</agent_status>',
   ]

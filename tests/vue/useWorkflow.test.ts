@@ -23,6 +23,8 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke, Channel: FakeChannel }))
 import { createWorkflow, STEP_TIMEOUT_MS } from '../../src/vue/useWorkflow'
 import { WORKFLOW_DOC_KEY } from '../../src/vue/workflow'
 import { memoryStorage } from '../../src/vue/store'
+import type { ScheduledRunAgent } from '../../src/vue/scheduledAgent'
+import { createTasks, type TasksApi } from '../../src/vue/useTasks'
 
 const NINE = new Date(2026, 10, 8, 9, 0, 0, 0)
 let fake = new Date(NINE.getTime())
@@ -31,6 +33,9 @@ interface MakeOpts {
   /** 建组件前写进 WORKFLOW_DOC_KEY 的种子（flows/runs） */
   seed?: { flows?: unknown[]; runs?: unknown[] }
   providers?: () => { id: string }[]
+  /** 调度统一第 2 小步：注入后台 agent runner */
+  runAgent?: ScheduledRunAgent
+  tasks?: TasksApi
 }
 
 function makeWorkflow(opts: MakeOpts = {}) {
@@ -45,6 +50,8 @@ function makeWorkflow(opts: MakeOpts = {}) {
     storage,
     now: () => new Date(fake.getTime()),
     providers: opts.providers ?? (() => [{ id: 'p1' }]),
+    ...(opts.runAgent ? { runAgent: opts.runAgent } : {}),
+    ...(opts.tasks ? { tasks: opts.tasks } : {}),
   })
   return { workflow, storage }
 }
@@ -247,5 +254,77 @@ describe('useWorkflow：增删改与落盘', () => {
     const onDisk = JSON.parse(storage.get(WORKFLOW_DOC_KEY) ?? '{}')
     expect(onDisk.runs).toHaveLength(1)
     expect(onDisk.runs[0].status).toBe('ok')
+  })
+})
+
+describe('调度统一第 2 小步：runAgent 走后台宿主（不直连 ai_chat）', () => {
+  it('注入后两步依次交给 runner，invoke 不调用，最终记 ok', async () => {
+    const calls: string[] = []
+    const runner = vi.fn(async (prompt: string) => {
+      calls.push(prompt)
+      return { text: `答:${prompt}` }
+    })
+    const { workflow } = makeWorkflow({ seed: seedFlow(), runAgent: runner })
+    expect(workflow.run('w1')).toBe(true)
+    await vi.waitFor(() => expect(workflow.runs.value).toHaveLength(1))
+    expect(invoke).not.toHaveBeenCalled()
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).toContain('搜一搜')
+    expect(workflow.runs.value[0]!.status).toBe('ok')
+  })
+
+  it('runAgent 返回 error → 首败即停并记 error', async () => {
+    const runner = vi.fn(async () => ({ text: '半截', error: '后台失败' }))
+    const { workflow } = makeWorkflow({ seed: seedFlow(), runAgent: runner })
+    workflow.run('w1')
+    await vi.waitFor(() => expect(workflow.runs.value).toHaveLength(1))
+    expect(runner).toHaveBeenCalledTimes(1)
+    expect(workflow.runs.value[0]!.status).toBe('error')
+    expect(workflow.runs.value[0]!.error ?? '').toContain('后台失败')
+  })
+})
+
+describe('调度统一：整条 workflow = 一条任务（每步一条 run）', () => {
+  it('每步 runAgent 收到同一个 taskId；只建一条 task（goal=工作流：<name>，runs: [] 壳）', async () => {
+    const ledger = createTasks(memoryStorage(), () => 1000)
+    const seen: Array<string | undefined> = []
+    const runner = vi.fn(async (_prompt: string, _provider: string, o?: { taskId?: string }) => {
+      seen.push(o?.taskId)
+      return { text: 'ok' }
+    })
+    const { workflow } = makeWorkflow({ seed: seedFlow(), runAgent: runner, tasks: ledger })
+    workflow.run('w1')
+    await vi.waitFor(() => expect(workflow.runs.value).toHaveLength(1))
+    expect(ledger.tasks.value).toHaveLength(1)
+    const t = ledger.tasks.value[0]!
+    expect(t.goal).toBe('工作流：搜集再归纳')
+    expect(t.runs).toEqual([])
+    expect(seen).toHaveLength(2)
+    expect(seen[0]).toBe(t.id)
+    expect(seen[1]).toBe(t.id)
+  })
+
+  it('runAgent 返回 error → workflow 把任务按 failed 收尾（未结算时）', async () => {
+    const ledger = createTasks(memoryStorage(), () => 1000)
+    const runner = vi.fn(async () => ({ text: '半截', error: '后台失败' }))
+    const { workflow } = makeWorkflow({ seed: seedFlow(), runAgent: runner, tasks: ledger })
+    workflow.run('w1')
+    await vi.waitFor(() => expect(workflow.runs.value).toHaveLength(1))
+    expect(ledger.tasks.value[0]!.status).toBe('failed')
+  })
+
+  it('每步 run 打上「第 N 步 · prompt」标签（fake runner 里 reopen 模拟 armResume）', async () => {
+    const ledger = createTasks(memoryStorage(), () => 1000)
+    const runner = vi.fn(async (_prompt: string, _provider: string, o?: { taskId?: string }) => {
+      if (o?.taskId) ledger.reopen(o.taskId)
+      return { text: 'ok' }
+    })
+    const { workflow } = makeWorkflow({ seed: seedFlow(), runAgent: runner, tasks: ledger })
+    workflow.run('w1')
+    await vi.waitFor(() => expect(workflow.runs.value).toHaveLength(1))
+    expect(ledger.tasks.value[0]!.runs.map((r) => r.label)).toEqual([
+      '第 1 步 · 搜一搜',
+      '第 2 步 · 归纳成三条',
+    ])
   })
 })

@@ -55,6 +55,10 @@ interface FormState {
   supportsTools: boolean
   /** C12：历史字符预算；空串 = 默认 8000。输入框里是字符串，保存时才转数字 */
   historyChars: string
+  /** 上下文预算 v2：模型窗口 tokens；空串 = 不启用 token 预算 */
+  contextWindow: string
+  /** 上下文预算 v2：输出上限 tokens；空串 = 不设 max_tokens */
+  maxOutputTokens: string
   /** F-32：单会话 token 上限；空串 = 不限 */
   tokenBudget: string
   /** F-33：是否请求流式 usage 统计（缺省 true） */
@@ -176,7 +180,7 @@ function priceText(p: AiProvider): string | null {
 }
 
 function openAdd(): void {
-  form.value = { id: null, kind: 'openai-compatible', baseUrl: '', model: '', key: '', supportsTools: false, historyChars: '', tokenBudget: '', usageStream: true, currency: 'CNY', inputPricePerM: '', outputPricePerM: '', error: null }
+  form.value = { id: null, kind: 'openai-compatible', baseUrl: '', model: '', key: '', supportsTools: false, historyChars: '', contextWindow: '', maxOutputTokens: '', tokenBudget: '', usageStream: true, currency: 'CNY', inputPricePerM: '', outputPricePerM: '', error: null }
   notice.value = null
 }
 
@@ -194,6 +198,8 @@ function openEdit(p: AiProvider): void {
     currency: p.currency === 'USD' ? 'USD' : 'CNY',
     inputPricePerM: p.inputPricePerM === undefined ? '' : String(p.inputPricePerM),
     outputPricePerM: p.outputPricePerM === undefined ? '' : String(p.outputPricePerM),
+    contextWindow: p.contextWindow === undefined ? '' : String(p.contextWindow),
+    maxOutputTokens: p.maxOutputTokens === undefined ? '' : String(p.maxOutputTokens),
     error: null,
   }
   notice.value = null
@@ -206,6 +212,18 @@ async function saveForm(): Promise<void> {
   const historyChars = rawHistory ? Number(rawHistory) : undefined
   if (rawHistory && !Number.isFinite(historyChars)) {
     f.error = '历史预算必须是整数（留空 = 默认值）'
+    return
+  }
+  const rawWindow = f.contextWindow.trim()
+  const contextWindow = rawWindow ? Number(rawWindow) : undefined
+  if (rawWindow && !Number.isFinite(contextWindow)) {
+    f.error = '上下文窗口必须是整数（留空 = 不启用 token 预算）'
+    return
+  }
+  const rawOut = f.maxOutputTokens.trim()
+  const maxOutputTokens = rawOut ? Number(rawOut) : undefined
+  if (rawOut && !Number.isFinite(maxOutputTokens)) {
+    f.error = '输出上限必须是整数（留空 = 不设 max_tokens）'
     return
   }
   const rawTokenBudget = f.tokenBudget.trim()
@@ -225,6 +243,8 @@ async function saveForm(): Promise<void> {
     ...(tokenBudget !== undefined ? { tokenBudget } : {}),
     ...(inputPricePerM !== undefined ? { inputPricePerM } : {}),
     ...(outputPricePerM !== undefined ? { outputPricePerM } : {}),
+    ...(contextWindow !== undefined ? { contextWindow } : {}),
+    ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
   }
   const bad = checkDraft(draft)
   if (bad) {
@@ -495,6 +515,30 @@ const keyLines = computed(() =>
             data-ai-history-chars
           />
           <em>只影响发给模型的较早历史摘要；原文仍保留在会话历史，可向上滚动查看。留空 = 默认 {{ HISTORY_CHARS_DEFAULT }} 字符；可设 {{ HISTORY_CHARS_MIN }}–{{ HISTORY_CHARS_MAX }}，越大越费 token，按模型真实上下文设。</em>
+        </label>
+      </div>
+      <div class="row">
+        <label class="field grow">
+          <span>上下文窗口（tokens，可空）</span>
+          <input
+            v-model="form.contextWindow"
+            type="text"
+            inputmode="numeric"
+            placeholder="例如 128000"
+            data-ai-context-window
+          />
+          <em>填了才启用 token 预算：发请求前按估算裁剪历史，装不下会报错不发。留空 = 沿用字符预算（老行为）。</em>
+        </label>
+        <label class="field grow">
+          <span>输出上限（tokens，可空）</span>
+          <input
+            v-model="form.maxOutputTokens"
+            type="text"
+            inputmode="numeric"
+            placeholder="例如 4096"
+            data-ai-max-output-tokens
+          />
+          <em>留空 = 不设 max_tokens；填了会发 max_tokens，并从上下文预算里预留这么多 token。</em>
         </label>
       </div>
       <div class="row">

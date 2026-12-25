@@ -144,6 +144,8 @@ pub async fn asr_model_download(
     let root = models_root(&app)?;
     fs::create_dir_all(&root).map_err(|e| humanize_io(&e.to_string(), "建模型目录"))?;
 
+    // rustls 0.23.50+ 弃用 ring::default_provider（无后量子算法）；本仓选的是 ring feature，先显式保留。
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
