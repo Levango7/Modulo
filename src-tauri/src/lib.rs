@@ -407,6 +407,9 @@ pub fn run() {
             ai::history::ai_history_delete,
             ai::history::ai_history_clear,
             ai::history::ai_usage_stats,
+            // F-41：AI 设置域写路径下沉 Rust（provider / autoCorrect / 预算）；
+            // 调用点全在 `src/vue/useAiSettings.ts`（桌面），同口径校验 + 原子落盘。
+            ai::settings::ai_settings_save,
             // F-36：AI 记忆域写路径下沉 Rust（add / edit / remove / replace）；
             // 调用点全在 `src/vue/useMemory.ts`（桌面），Rust 做校验 + 原子落盘。
             ai::memory::memory_add,

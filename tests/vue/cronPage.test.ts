@@ -223,16 +223,12 @@ describe('定时页不持执行工具（协调层与 UI 层不得持执行工具
     }
   })
 
-  it('模型服务清单可刷新（不是读一次永久缓存的 computed）—— 硬化批 2', () => {
-    // fileStorage.get 不是响应式：computed 没依赖 ⇒ 设置里新加的 provider 这页永远看不见
-    expect(PANEL, 'providers 必须是可刷新的 ref').toMatch(/const providers = ref<.+?>\(\s*\[\]\s*\)/)
-    expect(PANEL, '刷新函数真的读 storage 镜像').toMatch(
-      /function refreshProviders\(\): void \{\s*providers\.value = storage \? parseAiDoc\(storage\.get\(AI_DOC_KEY\)\) : \[\]/,
+  it('模型服务清单来自共享响应式 ref —— F-41 起不再手刷 storage 镜像', () => {
+    expect(PANEL, '不再有手刷函数').not.toContain('refreshProviders')
+    expect(PANEL, '不再直接 parseAiDoc(storage.get(...))').not.toContain('parseAiDoc')
+    expect(PANEL, 'providers 是 aiSettings 共享 ref 的 computed').toMatch(
+      /const providers = computed\(\(\) => aiSettings\?\.providers\.value \?\? \[\]\)/,
     )
-    // 定义 1 处 + 打开表单 / 提交 / 设置版本 watch 3 处（mount 用 `onMounted(refreshProviders)` 不带括号）
-    expect(PANEL.match(/refreshProviders\(\)/g) ?? [], '要定义 + 三处调用').toHaveLength(4)
-    expect(PANEL, 'mount 时要刷一次').toContain('onMounted(refreshProviders)')
-    expect(PANEL, '设置 overlay 关闭后要能刷新（watch 共享版本号）').toContain("'aiSettingsVersion'")
   })
 
   it('没有模型服务时不摆「建了也跑不了」的按钮；任务行标出服务已删除 —— 硬化批 2', () => {
@@ -242,12 +238,18 @@ describe('定时页不持执行工具（协调层与 UI 层不得持执行工具
     expect(PANEL, '任务行要能看出「指定的服务已删除」').toContain('data-cron-provider-missing')
   })
 
-  it('设置是 overlay：改完 provider 回定时页，版本号把清单刷新的链路齐全 —— 硬化批 2', () => {
+  it('设置是 overlay：改完 provider 回定时页，F-41 共享响应式 ref 的链路齐全', () => {
     expect(APP, 'App 要 provide 共享版本号').toContain("provide('aiSettingsVersion'")
     expect(APP).toMatch(/const aiSettingsVersion = ref\(0\)/)
+    expect(APP, 'F-41：App 要 provide 共享 AI 设置 API').toContain("provide('aiSettings', aiSettings)")
     expect(AILAB, 'AI 配置写入后自增版本号').toMatch(/settingsVersion\.value\+\+/)
-    expect(AILAB).toContain("inject<{ value: number } | null>('aiSettingsVersion', null)")
-    expect(PANEL, '定时页 watch 版本号后刷新').toMatch(/watch\(\s*\(\) => settingsVersion\?\.value/)
+    expect(AILAB).toContain("inject<AiSettingsApi>('aiSettings')!")
+    expect(PANEL, '定时页注入共享 AI 设置 API（带 null 兜底）').toMatch(
+      /inject<AiSettingsApi \| null>\('aiSettings', null\)/,
+    )
+    expect(PANEL, '定时页读共享 provider ref').toMatch(
+      /const providers = computed\(\(\) => aiSettings\?\.providers\.value \?\? \[\]\)/,
+    )
   })
 })
 

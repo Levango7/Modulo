@@ -15,24 +15,19 @@
  */
 import { computed, inject, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import type { StorageAdapter } from '../store'
 import type { MemoryApi } from '../useMemory'
 import type { AiSessionsApi } from '../useAiSessions'
+import type { AiSettingsApi } from '../useAiSettings'
 import {
-  AI_DOC_KEY,
   addProvider,
   checkDraft,
   keySaveOutcome,
   makeProviderId,
   mergeProbe,
-  parseAiAutoCorrect,
-  parseAiBudget,
-  parseAiDoc,
   providerPrice,
   PROVIDER_KINDS,
   providerHost,
   removeProvider,
-  serializeAiDoc,
   TOKEN_BUDGET_MAX,
   TOKEN_BUDGET_MIN,
   updateProvider,
@@ -71,7 +66,7 @@ interface FormState {
   error: string | null
 }
 
-const storage = inject<StorageAdapter>('storage')!
+const aiSettings = inject<AiSettingsApi>('aiSettings')!
 /**
  * 「AI 记忆」（第十五笔）：清单与坞共用同一份（App provide）。
  * 删除走两步（第一次只是「待确认」，第二次同一行才真删）—— 与会议记录删除同款手法。
@@ -94,11 +89,8 @@ function askRemove(id: string): void {
   void memory.remove(id)
   pendingRemove.value = null
 }
-const providers = ref<AiProvider[]>(parseAiDoc(storage.get(AI_DOC_KEY)))
-/** F-20：核验未通过时自动补一轮（默认关；与 provider 同存一份 AI 文档的顶层字段） */
-const autoCorrect = ref(parseAiAutoCorrect(storage.get(AI_DOC_KEY)))
-/** F-34：顶层预算（全局 / 本月 / 单任务，均按 token 计；与 provider 列表同存一份文档） */
-const budget = ref<AiBudgetConfig>(parseAiBudget(storage.get(AI_DOC_KEY)))
+/** F-41：provider / autoCorrect / 预算都来自 App 的共享 API（Rust 写路径落盘） */
+const { providers, autoCorrect, budget } = aiSettings
 const budgetDraft = ref({
   global: budget.value.globalTokenBudget === undefined ? '' : String(budget.value.globalTokenBudget),
   monthly: budget.value.monthlyTokenBudget === undefined ? '' : String(budget.value.monthlyTokenBudget),
@@ -125,21 +117,29 @@ const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 /** AI 配置共享版本号（cron 硬化批 2）：定时页据此刷新时不响应式的 provider 镜像 */
 const settingsVersion = inject<{ value: number } | null>('aiSettingsVersion', null)
 
-function persist(list: AiProvider[]): void {
-  providers.value = list
-  storage.set(AI_DOC_KEY, serializeAiDoc(list, autoCorrect.value, budget.value))
+async function persist(list: AiProvider[]): Promise<string | null> {
+  const err = await aiSettings.save(list, autoCorrect.value, budget.value)
+  if (err) return err
   if (settingsVersion) settingsVersion.value++
+  return null
 }
 
 /** F-20 开关：只改顶层字段；provider 列表与预算原样写回，不碰任何配置 */
-function setAutoCorrect(e: Event): void {
-  autoCorrect.value = (e.target as HTMLInputElement).checked
-  storage.set(AI_DOC_KEY, serializeAiDoc(providers.value, autoCorrect.value, budget.value))
+async function setAutoCorrect(e: Event): Promise<void> {
+  const el = e.target as HTMLInputElement
+  const next = el.checked
+  const err = await aiSettings.save(providers.value, next, budget.value)
+  if (err) {
+    el.checked = autoCorrect.value
+    notice.value = `配置保存失败：${err}`
+    return
+  }
+  autoCorrect.value = next
   if (settingsVersion) settingsVersion.value++
 }
 
 /** F-34：保存顶层预算（空 = 不限；范围 / 整数校验与 provider token 上限同一口径） */
-function saveBudget(): void {
+async function saveBudget(): Promise<void> {
   const read = (raw: string): number | undefined | 'bad' => {
     const t = raw.trim()
     if (!t) return undefined
@@ -158,9 +158,13 @@ function saveBudget(): void {
   if (g !== undefined) next.globalTokenBudget = g
   if (m !== undefined) next.monthlyTokenBudget = m
   if (t !== undefined) next.taskTokenBudget = t
+  const err = await aiSettings.save(providers.value, autoCorrect.value, next)
+  if (err) {
+    budgetError.value = err
+    return
+  }
   budget.value = next
   budgetError.value = null
-  storage.set(AI_DOC_KEY, serializeAiDoc(providers.value, autoCorrect.value, budget.value))
   if (settingsVersion) settingsVersion.value++
 }
 
@@ -228,7 +232,13 @@ async function saveForm(): Promise<void> {
     return
   }
   const id = f.id ?? makeProviderId(Date.now(), providers.value)
-  persist(f.id ? updateProvider(providers.value, f.id, draft) : addProvider(providers.value, id, draft))
+  const err = await persist(
+    f.id ? updateProvider(providers.value, f.id, draft) : addProvider(providers.value, id, draft),
+  )
+  if (err) {
+    f.error = err
+    return
+  }
   form.value = null
   // 表单里的密钥直接交给凭据库（不经过任何序列化）。失败时配置已经存下了 ——
   // 这句要说清"哪一步没成"，不要让人以为整条配置都没保存
@@ -284,7 +294,8 @@ async function removeOne(id: string): Promise<void> {
     return
   }
   keys.value = { ...keys.value, [id]: false }
-  persist(removeProvider(providers.value, id))
+  const err = await persist(removeProvider(providers.value, id))
+  if (err) notice.value = `这条配置没删掉：${err}`
 }
 
 /**

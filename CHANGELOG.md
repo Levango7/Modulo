@@ -11,6 +11,21 @@
 
 ## 未发布
 
+### F-41 本地写路径下沉 v4：AI 设置域 Rust 命令（2026-12-25）
+
+- `src-tauri/src/ai/settings.rs`（+ `settings_tests.rs`）：新增 `ai_settings_save(providers, autoCorrect, budget)`
+  命令，逐条校验 / 规范化 provider（id 非空唯一、kind、baseUrl、model、historyChars 2000–200000、tokenBudget
+  100–10,000,000、单价成对 0–1,000,000、currency、usageStream 只写 false）与预算三字段，返回
+  `{providers, autoCorrect, budget}`，经 `storage::write_doc_raw` 原子落盘；`lib.rs` 注册；密钥仍只在凭据库。
+- 新增 `src/vue/useAiSettings.ts`（`createAiSettings` / `createAiSettingsRemote` + 字面 invoke bridge）；`App.vue`
+  provide 单例，agentRuntime / cron / workflow / agentForeground / CronPanel / SessionRail 改读共享 ref；
+  `AiLabSection` 改注入 API（不再直接 `storage.set`）并适配 await；`tauri-stub.js` 增 `ai_settings_save` 同形实现；
+  E2E 加强为断言 `ai_settings_save` 真被调用、错地址零 IPC、不再经 `write_doc` 落配置文档。
+- 测试：Rust `ai::settings` +2（297 → 299）；TS `useAiSettings.test.ts` +3（3337 → 3340 / 179 文件）；E2E 255 不变；
+  覆盖 95.34% 不变；JS 844.25 → 845.37 kB；CSS 214.72 kB 不变。
+- 边界：只覆盖 `ai-settings.v1`；密钥仍不进文档；卡片 / 版面 / 任务账本等仍在 TS；web 仍走 localStorage；
+  审批语义未变；判据④仍部分成立。
+
 ### F-40 MCP 配置级显式 env 通道（2026-12-25）
 
 - `modulo.mcp.v1` 的 server 配置新增可选 `env`（KEY=VALUE；最多 16 项 / key ≤64 字符 / value ≤1024 码点 /
