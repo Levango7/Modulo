@@ -71,7 +71,7 @@ import { createKnowledge, createKnowledgeRemote } from './vue/useKnowledge'
 import { createMemory, createMemoryRemote } from './vue/useMemory'
 import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
-import { createTaskQueue } from './vue/useTaskQueue'
+import { createTaskQueue, createTaskQueueRemote } from './vue/useTaskQueue'
 import { createAgentRuntime } from './vue/agentRuntime'
 import type { ReadToolSpec } from './vue/agentLane'
 import { createContextReader } from './vue/contextRead'
@@ -654,7 +654,7 @@ provide('knowledge', knowledge)
 const tasks = createTasks(storage)
 provide('tasks', tasks)
 /** C10：串行任务队列（App 级一份；ChatDock 负责执行，App 只持有数据）。 */
-const taskQueue = createTaskQueue(storage)
+const taskQueue = isDesktop ? createTaskQueueRemote(storage) : createTaskQueue(storage)
 provide('taskQueue', taskQueue)
 /**
  * C11.4b：lane 专用 spec —— 只保留 context_read，并去掉 `title` 参数。

@@ -11,6 +11,19 @@
 
 ## 未发布
 
+### F-42 本地写路径下沉 v5：串行任务队列 Rust 命令（2026-12-26）
+
+- 新增 `src-tauri/src/ai/taskqueue.rs`（+ `taskqueue_tests.rs`）：`taskqueue_enqueue`（4000 码点截断 / 上限 5 /
+  id 生成 / `cleanAcceptance` 同口径 / createdAt 秒）、`taskqueue_remove`、`taskqueue_take_next` 三条命令；
+  `parse_queue_doc` 逐条清洗去重上限 5，`storage::write_doc_raw` 原子写；`lib.rs` 注册；paused 仍不落盘。
+- `TaskQueueApi` 的 enqueue / remove / takeNext 异步化（peek / pause / resume 保持同步）；`useTaskQueue.ts` 新增
+  `createTaskQueueRemote` + 字面 invoke bridge；`App.vue` 按 `isDesktop` 选择；`agentForeground` 队列调度
+  await takeNext / enqueue；`tauri-stub.js` 三条命令同形实现。
+- 测试：Rust `ai::taskqueue` +2（299 → 301）；TS `useTaskQueue.test.ts` +3（3340 → 3343 / 179 文件）；
+  C10 串行队列 4 条 E2E 通过；覆盖 95.34% 不变；JS 845.37 → 846.4 kB；CSS 214.72 kB 不变。
+- 边界：只覆盖任务队列文档；paused 仍不落盘；卡片 / 版面 / 任务账本等仍在 TS；web 仍走 localStorage；
+  审批语义未变；判据④仍部分成立。
+
 ### F-41 本地写路径下沉 v4：AI 设置域 Rust 命令（2026-12-25）
 
 - `src-tauri/src/ai/settings.rs`（+ `settings_tests.rs`）：新增 `ai_settings_save(providers, autoCorrect, budget)`
