@@ -1,14 +1,15 @@
-//! F-35：MCP 子进程的 Windows 作业对象（Job Object）收容。
+//! F-35：MCP 子进程的 Windows 作业对象（Job Object）收容；F-39 补 v1 资源上限。
 //!
-//! 目标只有一个：**MCP 会话结束（正常 Drop / 超时 / 应用崩溃）时，整棵进程树一起结束**。
-//! 此前 `Session::drop` 只 kill 直接子进程；`npx` / wrapper 脚本派生的孙进程会留在后台。
-//! Windows Job Object 的 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 由内核保证：本进程持有
-//! 唯一 job handle，句柄关闭（含进程退出）时作业内全部进程被终止；未设置 breakaway，
-//! 子进程无法逃出作业。
+//! 目标有两个：
+//! 1. **MCP 会话结束（正常 Drop / 超时 / 应用崩溃）时，整棵进程树一起结束**
+//!    （`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`；未设置 breakaway，子进程无法逃出作业）。
+//! 2. **F-39：作业级资源上限 v1** —— `JOB_OBJECT_LIMIT_ACTIVE_PROCESS`（活动进程 64）与
+//!    `JOB_OBJECT_LIMIT_JOB_MEMORY`（作业提交内存 2 GiB）。固定宽松默认，防失控不明显卡
+//!    正常 server；不做 per-server 配置。
 //!
-//! **这不是权限沙箱**：不限制文件系统、网络、注册表或令牌权限，也不限制内存 / CPU；
-//! 只做内核强制的生命周期收容。非 Windows 没有实现 —— 与 `client_confirm` 同口径
-//! fail closed（返回错误，不静默回落到不受控 spawn）。
+//! **这不是权限沙箱**：不限制文件系统、网络、注册表或令牌权限，也没有 CPU / 磁盘 / 网络
+//! 配额。非 Windows 没有实现 —— 与 `client_confirm` 同口径 fail closed（返回错误，不
+//! 静默回落到不受控 spawn）。
 //!
 //! 为什么必须 suspend → assign → resume：先正常 spawn 再 assign 存在竞态 —— 包装脚本
 //! 可能在 assignment 之前就派生孙进程，那个孙进程不会进入作业。`CREATE_SUSPENDED` 让
@@ -16,6 +17,11 @@
 //! 所以用 ToolHelp 按 PID 找到线程并 `ResumeThread`。
 
 use std::process::{Child, Command};
+
+/// F-39：作业内允许同时存在的进程数上限（含根进程与孙进程）。
+pub(super) const MCP_JOB_ACTIVE_PROCESS_MAX: u32 = 64;
+/// F-39：作业内全部进程的提交内存上限（字节，2 GiB）。
+pub(super) const MCP_JOB_MEMORY_MAX: usize = 2 * 1024 * 1024 * 1024;
 
 /// 持有 Windows 作业对象句柄；Drop 时关句柄（触发 KILL_ON_JOB_CLOSE 收掉整棵进程树）。
 pub(super) struct Job {
@@ -46,22 +52,50 @@ impl Drop for Job {
     }
 }
 
+/// 建作业对象并一次性设置生命周期 + 资源上限（F-39 抽出，便于单测直接查询限额）。
+#[cfg(windows)]
+fn create_job() -> Result<Job, String> {
+    use std::mem::size_of;
+
+    use windows::core::PCWSTR;
+    use windows::Win32::System::JobObjects::{
+        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+        JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    unsafe {
+        let job_handle =
+            CreateJobObjectW(None, PCWSTR::null()).map_err(|e| format!("创建作业对象失败：{e}"))?;
+        let job = Job { handle: job_handle };
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+            | JOB_OBJECT_LIMIT_JOB_MEMORY;
+        info.BasicLimitInformation.ActiveProcessLimit = MCP_JOB_ACTIVE_PROCESS_MAX;
+        info.JobMemoryLimit = MCP_JOB_MEMORY_MAX;
+        SetInformationJobObject(
+            job.handle,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const core::ffi::c_void,
+            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        )
+        .map_err(|e| format!("设置作业对象失败：{e}"))?;
+        Ok(job)
+    }
+}
+
 /// 启动一个被作业对象收容的子进程；失败时已清理子进程并返回原因（绝不回落到裸 spawn）。
 #[cfg(windows)]
 pub(super) fn spawn_contained(command: &mut Command) -> Result<(Child, Job), String> {
     use std::mem::size_of;
     use std::os::windows::process::CommandExt;
 
-    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD, THREADENTRY32,
     };
-    use windows::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-        SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    };
+    use windows::Win32::System::JobObjects::{AssignProcessToJobObject, TerminateJobObject};
     use windows::Win32::System::Threading::{
         OpenProcess, OpenThread, ResumeThread, CREATE_SUSPENDED, PROCESS_SET_QUOTA,
         PROCESS_TERMINATE, THREAD_SUSPEND_RESUME,
@@ -110,19 +144,7 @@ pub(super) fn spawn_contained(command: &mut Command) -> Result<(Child, Job), Str
     }
 
     unsafe {
-        let job_handle =
-            CreateJobObjectW(None, PCWSTR::null()).map_err(|e| format!("创建作业对象失败：{e}"))?;
-        let job = Job { handle: job_handle };
-        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(
-            job.handle,
-            JobObjectExtendedLimitInformation,
-            &info as *const _ as *const core::ffi::c_void,
-            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        )
-        .map_err(|e| format!("设置作业对象失败：{e}"))?;
-
+        let job = create_job()?;
         command.creation_flags(CREATE_SUSPENDED.0);
         let mut child = command.spawn().map_err(|e| format!("{e}"))?;
         let process = match OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, child.id()) {
@@ -162,4 +184,45 @@ pub(super) fn spawn_contained(command: &mut Command) -> Result<(Child, Job), Str
 #[cfg(not(windows))]
 pub(super) fn spawn_contained(_command: &mut Command) -> Result<(Child, Job), String> {
     Err("这个平台还没有 MCP 子进程作业对象收容，已拒绝启动服务".to_string())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    use std::mem::size_of;
+
+    use windows::Win32::System::JobObjects::{
+        JobObjectExtendedLimitInformation, QueryInformationJobObject,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+        JOB_OBJECT_LIMIT_JOB_MEMORY, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    #[test]
+    fn 作业对象带上限且带杀树标志() {
+        let job = create_job().expect("创建带限额的作业对象");
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        let mut returned = 0u32;
+        unsafe {
+            QueryInformationJobObject(
+                Some(job.handle),
+                JobObjectExtendedLimitInformation,
+                &mut info as *mut _ as *mut core::ffi::c_void,
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                Some(&mut returned),
+            )
+            .expect("查询作业对象限额");
+        }
+        let flags = info.BasicLimitInformation.LimitFlags;
+        assert!(flags.contains(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE));
+        assert!(flags.contains(JOB_OBJECT_LIMIT_ACTIVE_PROCESS));
+        assert!(flags.contains(JOB_OBJECT_LIMIT_JOB_MEMORY));
+        assert_eq!(
+            info.BasicLimitInformation.ActiveProcessLimit,
+            MCP_JOB_ACTIVE_PROCESS_MAX
+        );
+        assert_eq!(info.JobMemoryLimit, MCP_JOB_MEMORY_MAX);
+        assert_eq!(MCP_JOB_ACTIVE_PROCESS_MAX, 64);
+        assert_eq!(MCP_JOB_MEMORY_MAX, 2 * 1024 * 1024 * 1024);
+    }
 }

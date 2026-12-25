@@ -11,6 +11,15 @@
 
 ## 未发布
 
+### F-39 MCP 子进程作业对象资源上限 v1（2026-12-25）
+
+- `src-tauri/src/ai/mcp/containment.rs`：抽 `create_job()`，在 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 之上补
+  `JOB_OBJECT_LIMIT_ACTIVE_PROCESS`（活动进程上限 64）与 `JOB_OBJECT_LIMIT_JOB_MEMORY`（作业提交内存 2 GiB）；
+  `spawn_contained` 改用 `create_job()`，suspend → assign → resume 与失败清理拒绝不变。
+- 补 Rust 单测 `作业对象带上限且带杀树标志`（`QueryInformationJobObject` 回读三项 flags 与限额值）；Rust 293 → 294。
+- 边界：固定宽松默认、无 per-server 配置；无 CPU / 磁盘 / 网络配额；仍不是权限沙箱；判据④仍部分成立。
+- 单测 3333 / 178 不变、E2E 255 不变、覆盖 95.30% 不变、JS 841.38 kB 不变、CSS 214.48 kB 不变、Rust 293 → 294（+1）。
+
 ### F-38 本地写路径下沉 v3：MCP 配置域 Rust 命令（2026-12-25）
 
 - 新增 `src-tauri/src/ai/mcp/config.rs`（+ `config_tests.rs`）：`mcp_config_add/update/remove/toggle/gate`
