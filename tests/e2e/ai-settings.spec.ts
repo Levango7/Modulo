@@ -128,16 +128,32 @@ describe.skipIf(skip)('F-12 AI 模型服务（桌面形态）', () => {
     expect(await text(page, '[data-ai-form-error]')).toContain('明文 http 只允许本机地址')
 
     // 判据在表单里就断了：既没有写盘，也没有探测（"当场红字"不是靠后端兜的）。
-    // 只看**这份配置文档**的 write_doc —— 启动时版面/同步/自动备份各自会写一次，那些与本条无关
+    // 只看这份配置文档的写入命令（write_doc 与 F-41 的 ai_settings_save）—— 启动时版面/同步/自动备份各自会写一次，与本条无关
     const cs = await calls(page)
-    const wrote = (list: typeof cs) => list.filter((c) => c.cmd === 'write_doc' && c.args.name === 'ai-settings.v1')
+    const wrote = (list: typeof cs) =>
+      list.filter(
+        (c) =>
+          (c.cmd === 'write_doc' && c.args.name === 'ai-settings.v1') ||
+          c.cmd === 'ai_settings_save',
+      )
     expect(wrote(cs), '错地址不该写盘').toEqual([])
     expect(cs.filter((c) => c.cmd === 'ai_providers'), '错地址不该发探测').toEqual([])
 
-    // 改对：表单关闭、列表出现一条
+    // 改对：表单关闭、列表出现一条；配置命令真被调用且不再经 write_doc
     await setValue(page, '[data-ai-url]', 'https://api.example.com/v1')
     await click(page, '[data-ai-save]')
     await page.waitForSelector('[data-provider]', { timeout: 10000 })
+    await page.waitForFunction(
+      () =>
+        (window as unknown as { __STUB_CALLS__?: { cmd: string }[] }).__STUB_CALLS__?.some(
+          (c) => c.cmd === 'ai_settings_save',
+        ) === true,
+      { timeout: 10000 },
+    )
+    expect(
+      (await calls(page)).filter((c) => c.cmd === 'write_doc' && c.args.name === 'ai-settings.v1'),
+      '配置文档必须走 ai_settings_save，不再经通用 write_doc',
+    ).toEqual([])
     expect(await page.evaluate(() => !!document.querySelector('[data-ai-form]')), '保存后表单收起').toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
@@ -148,6 +164,14 @@ describe.skipIf(skip)('F-12 AI 模型服务（桌面形态）', () => {
     await addProvider(page, 'https://api.example.com/v1')
     await page.waitForSelector('[data-provider]', { timeout: 10000 })
     await page.waitForFunction(() => !!localStorage.getItem('modulo.__stubdoc.ai-settings.v1'), { timeout: 10000 })
+    expect(
+      (await calls(page)).some((c) => c.cmd === 'ai_settings_save'),
+      'F-41：保存配置真的走 ai_settings_save',
+    ).toBe(true)
+    expect(
+      (await calls(page)).filter((c) => c.cmd === 'write_doc' && c.args.name === 'ai-settings.v1'),
+      'F-41：配置文档不再经 write_doc 落盘',
+    ).toEqual([])
 
     expect(await attr(page, '[data-provider]', 'data-provider')).toBeTruthy()
     expect(await attr(page, '[data-status]', 'data-status')).toBe('untested')
@@ -304,7 +328,7 @@ describe.skipIf(skip)('F-12 AI 模型服务（桌面形态）', () => {
 
     // 凭据库拒绝（被锁 / 拒绝访问）：**配置必须留着**，并明说哪一步没成。
     // 这条才是「先删密钥再改文档」真正的后果 —— 顺序本身在 IPC 记账里量不准
-    // （`write_doc` 走串行队列，永远排在同步的 invoke 之后），变异过：颠倒顺序那条断言照样绿。
+    // （配置保存走异步 invoke，永远排在同步的 delete_key invoke 之后），变异过：颠倒顺序那条断言照样绿。
     await page.evaluate(() => ((window as unknown as { __STUB_AI_DELETE_KEY_FAIL__: boolean }).__STUB_AI_DELETE_KEY_FAIL__ = true))
     await click(page, '[data-ai-delete]')
     await page.waitForFunction(

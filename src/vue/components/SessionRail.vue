@@ -23,10 +23,10 @@
 import { computed, inject, onMounted, ref } from 'vue'
 import { BookMarked, MessageSquarePlus, Play, Trash2, Workflow, X } from 'lucide-vue-next'
 import type { AiSessionsApi } from '../useAiSessions'
+import type { AiSettingsApi } from '../useAiSettings'
 import type { TaskQueueApi } from '../useTaskQueue'
 import type { SkillsApi } from '../useSkills'
 import type { WorkflowApi } from '../useWorkflow'
-import { AI_DOC_KEY, parseAiDoc } from '../aiSettings'
 import {
   lastRun as lastWorkflowRun,
   WORKFLOW_MAX_STEPS,
@@ -35,7 +35,6 @@ import {
 } from '../workflow'
 import { isDesktop } from '../useShell'
 import { charsLabel } from '../aiChat'
-import type { StorageAdapter } from '../store'
 import { skillExcerpt, SKILL_NAME_MAX, SKILL_TEXT_MAX } from '../skills'
 
 const props = defineProps<{ view: 'workbench' | 'chat' | 'edit' }>()
@@ -46,9 +45,9 @@ const sessions = inject<AiSessionsApi>('aiSessions')!
 const taskQueue = inject<TaskQueueApi | null>('taskQueue', null)
 const skills = inject<SkillsApi>('skills')!
 const workflow = inject<WorkflowApi>('workflow')!
-const storage = inject<StorageAdapter>('storage')!
-/** 模型服务清单（建工作流时选一个；与坞读的是同一份镜像，零 IO） */
-const providers = computed(() => parseAiDoc(storage.get(AI_DOC_KEY)))
+const aiSettings = inject<AiSettingsApi | null>('aiSettings', null)
+/** 模型服务清单（建工作流时选一个；F-41 起与坞共用 App 的响应式 ref） */
+const providers = computed(() => aiSettings?.providers.value ?? [])
 
 /**
  * 「工作流」这一节（PR-F3）。四条边界写进 §12.68，界面上照着说：

@@ -397,6 +397,54 @@
   /** MCP 确认记录：**只在内存**（Rust `McpState.confirmed` 同生命周期，刷新即清） */
   const mcpConfirmed = new Set()
 
+  /** F-41：AI 设置域 Rust 写命令的桩（与 ai::settings::ai_settings_save 同形） */
+  const aiSettingsStubSave = (args) => {
+    const outProviders = (Array.isArray(args?.providers) ? args.providers : []).map((p) => {
+      const out = {
+        id: String(p?.id ?? ''),
+        kind: p?.kind === 'ollama' ? 'ollama' : 'openai-compatible',
+        baseUrl: String(p?.baseUrl ?? ''),
+        model: String(p?.model ?? ''),
+        supportsTools: p?.supportsTools === true,
+      }
+      if (
+        typeof p?.historyChars === 'number' &&
+        Number.isInteger(p.historyChars) &&
+        p.historyChars >= 2000 &&
+        p.historyChars <= 200000
+      ) {
+        out.historyChars = p.historyChars
+      }
+      if (
+        typeof p?.tokenBudget === 'number' &&
+        Number.isInteger(p.tokenBudget) &&
+        p.tokenBudget >= 100 &&
+        p.tokenBudget <= 10000000
+      ) {
+        out.tokenBudget = p.tokenBudget
+      }
+      if (p?.usageStream === false) out.usageStream = false
+      if (typeof p?.inputPricePerM === 'number' && typeof p?.outputPricePerM === 'number') {
+        out.inputPricePerM = p.inputPricePerM
+        out.outputPricePerM = p.outputPricePerM
+        if (p.currency === 'USD' || p.currency === 'CNY') out.currency = p.currency
+      }
+      return out
+    })
+    const autoCorrect = args?.autoCorrect === true
+    const budget = {}
+    const b = args?.budget
+    for (const key of ['globalTokenBudget', 'monthlyTokenBudget', 'taskTokenBudget']) {
+      const n = b?.[key]
+      if (typeof n === 'number' && Number.isInteger(n) && n >= 100 && n <= 10000000) budget[key] = n
+    }
+    const doc = { providers: outProviders }
+    if (autoCorrect) doc.autoCorrect = true
+    Object.assign(doc, budget)
+    localStorage.setItem('modulo.__stubdoc.ai-settings.v1', JSON.stringify(doc))
+    return { providers: outProviders, autoCorrect, budget }
+  }
+
   /** 记账时把 Channel 换成占位串：Channel 带私有字段，跨 evaluate 序列化会直接抛 */
   const sanitizeArgs = (args) => {
     if (!args || typeof args !== 'object') return args
@@ -501,10 +549,13 @@
         return Promise.resolve({ summary })
       }
       // —— AI 模型服务（F-12 一期，形状与 Rust 的 ai_providers / ai_set_key / ai_delete_key
-      //    逐字段一致）。配置文档由前端经 `write_doc` 落到 `modulo.__stubdoc.ai-settings.v1`；
-      //    探测结果由 `window.__STUB_AI_READY__` 决定（默认 false = 「连不上」）。
+      //    逐字段一致）。F-41 起配置文档经 `ai_settings_save` 落到
+      //    `modulo.__stubdoc.ai-settings.v1`；探测结果由 `window.__STUB_AI_READY__` 决定
+      //    （默认 false = 「连不上」）。
       //    **密钥另存一格**（`modulo.__stubai.key.<id>`）：与配置文档分开，测试才能证明
       //    "密钥确实没进文档" —— 同一个格子里存的就自证不了自己。
+      case 'ai_settings_save':
+        return Promise.resolve(aiSettingsStubSave(args))
       case 'ai_providers': {
         let doc = {}
         try {

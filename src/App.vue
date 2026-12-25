@@ -86,7 +86,7 @@ import { createSkills, createSkillsRemote } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
 import { createMcp, createMcpRemote } from './vue/useMcp'
 import { createMcpExecution } from './vue/useMcpExecution'
-import { AI_DOC_KEY, parseAiAutoCorrect, parseAiBudget, parseAiDoc } from './vue/aiSettings'
+import { createAiSettings, createAiSettingsRemote } from './vue/useAiSettings'
 import type { GlobalUsageStats } from './vue/tokenBudget'
 import { canShowDock, cardChoices, excerptFor, fullContentFor } from './vue/aiChat'
 import { briefFromCards } from './vue/aiBrief'
@@ -240,6 +240,12 @@ function closeSettings(): void {
  */
 const aiSettingsVersion = ref(0)
 provide('aiSettingsVersion', aiSettingsVersion)
+/**
+ * F-41：「AI 模型服务设置」App 级单例。桌面端写入经 Rust `ai_settings_save`（校验 + 原子落盘），
+ * web 端仍走 localStorage 的本地实现；AiLabSection 写、App / CronPanel / SessionRail 读同一份 ref。
+ */
+const aiSettings = isDesktop ? createAiSettingsRemote(storage) : createAiSettings(storage)
+provide('aiSettings', aiSettings)
 /**
  * 全局页（视觉刀 2·二）：侧栏九项 IA 的当前目的地。**派生，不再另存一份**（reviewer I-1）。
  *
@@ -676,7 +682,7 @@ function laneReadToolSpec(): ReadToolSpec | undefined {
  */
 const agentRuntime = createAgentRuntime({
   canRun: () => isDesktop,
-  providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
+  providers: () => aiSettings.providers.value,
   cancel: (conversationId) => invoke('ai_chat_cancel', { conversationId }),
   // C11.4b：lane 只拿 context_read 这一张只读工具；执行体是 App 级 contextReader
   readTool: laneReadToolSpec(),
@@ -773,7 +779,7 @@ const aiBrief = (): string =>
  */
 const cron = createCron({
   storage,
-  providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
+  providers: () => aiSettings.providers.value,
   canRun: () => isDesktop,
   brief: aiBrief,
 })
@@ -785,7 +791,7 @@ provide('cron', cron)
  */
 const workflow = createWorkflow({
   storage,
-  providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
+  providers: () => aiSettings.providers.value,
 })
 provide('workflow', workflow)
 /**
@@ -1194,20 +1200,20 @@ const agentForeground = createAgentForeground({
   tasks,
   taskQueue,
   overlayOpen,
-  // 设置页改完模型清单后要重算（storage 本身不是响应式）
+  // F-41：与设置页共用同一份权威 ref（Rust 写路径落盘）
   providers: () => {
     void aiSettingsVersion.value
-    return parseAiDoc(storage.get(AI_DOC_KEY))
+    return aiSettings.providers.value
   },
-  // F-20：与 provider 同一份文档的顶层开关；settingsVersion 变化时重读
+  // F-20：与 provider 同一份文档的顶层开关
   autoCorrect: () => {
     void aiSettingsVersion.value
-    return parseAiAutoCorrect(storage.get(AI_DOC_KEY))
+    return aiSettings.autoCorrect.value
   },
   // F-34：顶层全局 / 月度 / 单任务预算与 provider 同一份文档
   budgetConfig: () => {
     void aiSettingsVersion.value
-    return parseAiBudget(storage.get(AI_DOC_KEY))
+    return aiSettings.budget.value
   },
   // F-34：历史落盘 usage 聚合（全局 / since 起累计）；Rust 侧只读历史目录
   usageStats: async (since) => invoke<GlobalUsageStats>('ai_usage_stats', { since }),

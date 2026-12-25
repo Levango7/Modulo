@@ -17,13 +17,12 @@
  *    再 `sessions.load(convId)` —— 反过来就是"先 load 再切页"，那时坞还没挂载，
  *    watcher 没注册，切过去是空对话。
  */
-import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, ref } from 'vue'
 import { CalendarClock, Power, Trash2 } from 'lucide-vue-next'
 import type { AiSessionsApi } from '../useAiSessions'
+import type { AiSettingsApi } from '../useAiSettings'
 import type { CronViewApi } from '../useCron'
 import type { CommandBus } from '../commandBus'
-import type { StorageAdapter } from '../store'
-import { AI_DOC_KEY, parseAiDoc } from '../aiSettings'
 import {
   chooseProvider,
   lastRun,
@@ -45,27 +44,14 @@ import { isDesktop } from '../useShell'
 const cron = inject<CronViewApi | null>('cron', null)
 const sessions = inject<AiSessionsApi | null>('aiSessions', null)
 const bus = inject<CommandBus | null>('commandBus', null)
-const storage = inject<StorageAdapter | null>('storage', null)
+const aiSettings = inject<AiSettingsApi | null>('aiSettings', null)
 
 /**
- * 模型服务清单（建任务时选一个；与坞读的是同一份镜像，零 IO）。
- *
- * **必须是可刷新 ref，不是 computed**（硬化批 2）：`fileStorage.get` 读普通 Map、不是
- * 响应式，`computed` 没有依赖，首次求值后会被永久缓存 —— 设置里刚加的 provider 在这一页
- * 永远看不见，提交时就会「显示 A、提交 B」。在 mount / 打开表单 / 提交被拒后各刷一次。
+ * 模型服务清单（建任务时选一个；与坞共用 App 的响应式 ref，零 IO）。
+ * F-41 起不再靠 storage 镜像 + 版本号手动刷新：aiSettings.providers 是响应式 ref，
+ * 设置里改完这里立刻跟上。
  */
-const providers = ref<ReturnType<typeof parseAiDoc>>([])
-function refreshProviders(): void {
-  providers.value = storage ? parseAiDoc(storage.get(AI_DOC_KEY)) : []
-}
-onMounted(refreshProviders)
-/** 设置是全局 overlay（打开时不卸载本页）：实验室里改了 provider 后，靠 App 的版本号
- *  把本页清单刷新一次 —— 只靠 mount 刷新覆盖不到「设置里改完关掉回定时页」。 */
-const settingsVersion = inject<{ value: number } | null>('aiSettingsVersion', null)
-watch(
-  () => settingsVersion?.value,
-  () => refreshProviders(),
-)
+const providers = computed(() => aiSettings?.providers.value ?? [])
 
 /** 这条任务指定的服务现在不存在（到点会 fail-closed 记错，界面先说出来）。
  *  判据与执行共用 `chooseProvider` —— 别在这里另写一套原串比较（security M-2）。 */
@@ -93,15 +79,12 @@ function startCronAdd(): void {
   cronAdding.value = !cronAdding.value
   if (!cronAdding.value) return
   cronNotice.value = null
-  refreshProviders()
-  // 每次打开都按现读清单校正选择（硬化批 2）：之前只在「为空」时设一次，设置里删了
-  // p2 之后会出现「显示 p3、提交仍是 p2」
+  // 每次打开都按现读清单校正选择：设置里删了 p2 之后不会「显示 p3、提交仍是 p2」
   cronProvider.value = pickFormProvider(cronProvider.value, providers.value)
 }
 
 function submitCron(): void {
   if (!cron) return
-  refreshProviders()
   const rejected = cron.add({
     prompt: cronPrompt.value,
     time: cronTime.value,
