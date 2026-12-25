@@ -80,7 +80,7 @@ F:\Nexus\Modulo\
 └─ docs\ARCHITECTURE.md
 ```
 
-上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-26 合并最新 master 后重写，旧数字见 CHANGELOG）—— `tests/` 下 **180 个文件**、单测 **3413 条**、E2E **255 条**、受测层分支覆盖 **≥95%**（实测 95.58%）、JS **854.82 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **305 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-26 合并最新 master 后重写，旧数字见 CHANGELOG）—— `tests/` 下 **180 个文件**、单测 **3416 条**、E2E **255 条**、受测层分支覆盖 **≥95%**（实测 95.60%）、JS **855.84 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **307 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 > **2026-10-12 说明（为什么数字从这里搬走了）**：上面那棵树原先在注释里带着三个规模数字> （`engine` 47 个文件 / `property` 5 条断言 / `e2e` 22 条），而**代码块里的数字挂不了门禁** ——
 > `docs-check` 认的是行尾的 `<!-- facts -->`，而这个标记放进代码块会**原样渲染成可见文本**。
 > 代价已经付过两次：批次 5 把单测推到 1091 条、文件推到 75 个、E2E 推到 26 条时，
@@ -434,7 +434,7 @@ MVP 先做 A1，A2 留一个 `projection.a2.test.ts` 做对照实验。不在没
 
 另外去掉了一处观感缺陷：编辑器标签条与卡片自身表头重复显示同一个名字（"便签 / 便签"），改为卡片在编辑态走 `chromeless`，每格只保留一层头部。
 
-当前状态（2026-12-26 合并最新 master 后重写，本机实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3413 条 / 180 个文件**、E2E **255 条**、受测层分支覆盖 **≥95%**（实测 95.58%）、JS **854.82 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **305 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+当前状态（2026-12-26 合并最新 master 后重写，本机实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3416 条 / 180 个文件**、E2E **255 条**、受测层分支覆盖 **≥95%**（实测 95.60%）、JS **855.84 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **307 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 
 上面那些交互断言原来只是我手动跑的脚本，等于没有防线。现在：
 
@@ -9246,3 +9246,25 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
 - **边界（不得宣称）**：只覆盖 `ai-settings.v1`（密钥不入文档，仍走凭据库）；卡片 / 版面 / 任务账本
   等写路径仍在 TS；web 端仍走 localStorage JS；审批语义未变；通用 `write_doc` 仍保留；判据④仍为
   部分成立。
+
+### 12.188 F-42 本地写路径下沉 v5：串行任务队列 Rust 命令（2026-12-26）
+
+- **补哪一格**：C10 串行任务队列 `modulo.taskqueue.v1` 的 enqueue / remove / takeNext 此前经
+  `storage.set` 落盘；本笔收回 Rust 命令。`paused` / `manualPaused` **仍不落盘**（与 TS 同边界）。
+- **Rust 域命令**：`ai/taskqueue.rs` + `taskqueue_tests.rs`：`taskqueue_enqueue`（4000 码点截断 /
+  上限 5 / id 生成 / `cleanAcceptance` 同口径收窄 / createdAt 秒）→ `{items, accepted}`；
+  `taskqueue_remove`（未知 id 不写 / 返回同内容）→ `{items, accepted}`；`taskqueue_take_next` →
+  `{item, items}`；`parse_queue_doc` 逐条清洗 / 去重 / 上限 5；`serialize_queue_doc` 形状
+  `{schemaVersion:1, items}`；`storage::write_doc_raw` 原子写；`lib.rs` 注册 3 条。
+- **前端**：`TaskQueueApi` 的 enqueue / remove / takeNext 异步化（`peek` / `pause` / `resume` 仍本地
+  同步）；`useTaskQueue.ts` 新增 `createTaskQueueRemote` + 字面 invoke bridge（权威镜像；
+  抛错 / 坏响应不抛）；`App.vue` 按 `isDesktop` 选择；`agentForeground` 队列调度 await
+  `takeNext` / `enqueue`；`tauri-stub.js` 三条命令同形实现写同一 `modulo.__stubdoc.modulo.taskqueue.v1`。
+- **判据**：Rust `ai::taskqueue` +2 → **299 → 301 条**；TS `useTaskQueue.test.ts` +3（远端五命令与
+  权威镜像 / 抛错坏响应 / 字面 invoke 参数与默认 bridge）→ 单测 **3340 → 3343 条 / 179 文件**
+  （3342 passed + 1 skipped）；E2E 条数不变 **255**，既有 C10 串行队列 4 条真浏览器用例全部通过。
+- **数字**：E2E **255 条** 不变、受测层分支覆盖 **95.34%** 不变、JS **845.37 → 846.4 kB**、
+  CSS **214.72 kB** 不变、Rust **299 → 301 条**。
+- **边界（不得宣称）**：只覆盖任务队列文档；`paused` / `manualPaused` 仍不落盘；队列调度 / 审批
+  语义未变；卡片 / 版面 / 任务账本等仍在 TS；web 端仍走 localStorage JS；通用 `write_doc` 仍保留；
+  判据④仍为部分成立。

@@ -410,6 +410,11 @@ pub fn run() {
             // F-41：AI 设置域写路径下沉 Rust（provider / autoCorrect / 预算）；
             // 调用点全在 `src/vue/useAiSettings.ts`（桌面），同口径校验 + 原子落盘。
             ai::settings::ai_settings_save,
+            // F-42：串行任务队列写路径下沉 Rust（enqueue / remove / takeNext）；
+            // 调用点全在 `src/vue/useTaskQueue.ts`（桌面），同口径清洗 + 原子落盘。
+            ai::taskqueue::taskqueue_enqueue,
+            ai::taskqueue::taskqueue_remove,
+            ai::taskqueue::taskqueue_take_next,
             // F-36：AI 记忆域写路径下沉 Rust（add / edit / remove / replace）；
             // 调用点全在 `src/vue/useMemory.ts`（桌面），Rust 做校验 + 原子落盘。
             ai::memory::memory_add,

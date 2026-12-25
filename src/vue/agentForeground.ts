@@ -334,12 +334,12 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
         return
       }
       // 取到哪一条就执行哪一条：不要用 peek 的旧快照冒充 takeNext 的结果
-      const taken = deps.taskQueue.takeNext()
+      const taken = await deps.taskQueue.takeNext()
       if (!taken) return
       const picked = providers.value.find((p) => p.id === taken.providerId)
       if (!picked) {
         // 极小窗口：入队后 provider 被删。放回队列（顺序可能变）并暂停，不静默换家。
-        deps.taskQueue.enqueue({
+        await deps.taskQueue.enqueue({
           goal: taken.goal,
           providerId: taken.providerId,
           thinking: taken.thinking,
@@ -480,7 +480,7 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
         notice.value = '排队暂不支持引用卡片或附件：等当前任务结束再发'
         return 'ignored'
       }
-      if (!deps.taskQueue.enqueue({ goal, providerId: providerId.value, thinking: thinking.value, accept })) {
+      if (!(await deps.taskQueue.enqueue({ goal, providerId: providerId.value, thinking: thinking.value, accept }))) {
         notice.value = `队列已满（最多 ${TASK_QUEUE_MAX} 条）：等前面跑完再排`
         return 'ignored'
       }

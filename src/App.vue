@@ -77,7 +77,7 @@ import {
   startScheduledApprovalTimeout,
   type ScheduledRunAgent,
 } from './vue/scheduledAgent'
-import { createTaskQueue } from './vue/useTaskQueue'
+import { createTaskQueue, createTaskQueueRemote } from './vue/useTaskQueue'
 import { createAgentRuntime } from './vue/agentRuntime'
 import type { ReadToolSpec } from './vue/agentLane'
 import { createContextReader } from './vue/contextRead'
@@ -661,7 +661,7 @@ const tasks = createTasks(storage)
 provide('tasks', tasks)
 /** v3：本地月用量台账（App 级一份；agentTurn 的 usage 事件写、设置页 / 任务页读）。 */
 /** C10：串行任务队列（App 级一份；ChatDock 负责执行，App 只持有数据）。 */
-const taskQueue = createTaskQueue(storage)
+const taskQueue = isDesktop ? createTaskQueueRemote(storage) : createTaskQueue(storage)
 provide('taskQueue', taskQueue)
 /**
  * C11.4b：lane 专用 spec —— 只保留 context_read，并去掉 `title` 参数。
