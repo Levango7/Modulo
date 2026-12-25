@@ -1,6 +1,6 @@
 # Modulo 现状（STATUS）
 
-> 更新：2026-12-21（审计工作树 `audit/agent-review-1220`）。**一页；先读这个。**
+> 更新：2026-12-26（master `2701512`，PR #515 合并后）。**一页；先读这个。**
 > 本文只写「现在真实能做什么 / 不能做什么」，不写历史与愿景。定位正本是 [PRODUCT.md](PRODUCT.md)，
 > 架构是 [ARCHITECTURE.md](ARCHITECTURE.md)，逐刀变更见 [LOOP-V2.md](design/LOOP-V2.md) 与
 > [CHANGELOG.md](../CHANGELOG.md)。文中的判据与旧状态表（PRODUCT §1.2 等）**以本文为准**。
@@ -25,6 +25,9 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
 - 支持原生 tool-calling 的 provider：**15 条内置工具**（摆卡、待办、记账、便签、记忆、资料、
   技能等，登记表 `src/vue/toolRegistry.ts`）+ MCP 动态工具（`mcp_list_tools` / `mcp_call`）。
   写操作逐次确认；MCP 另有系统原生确认框。
+- 本地写路径：记忆、资料、技能、MCP 配置、AI 设置，以及任务队列的 `enqueue` / `remove` / `takeNext`
+  已下沉 Rust 命令（F-36..F-42）；web 端保留同形本地实现，队列的 `paused` 状态仍不落盘。
+- 成本控制：全局 / 月度 / 任务级 token 预算与费用估算（F-34）；用量随历史落盘。
 - 不支持工具的 provider 走 `@@act` 文本动作协议（不注入两套协议）。
 - 工具轮上限 **12**；到上限会再发一次不带工具的收尾总结请求，任务记 `failed` 并提示「继续任务」。
 - 工具结果回灌：内存里的 turns 带工具状态的轮次 → 标准 `assistant.tool_calls` + `role:"tool"`
@@ -56,41 +59,33 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
 - **语义级幂等只覆盖「恢复时继承自上一 run」的 `sig:` 键**：模型新起的同名同参调用只有当上一 run
   成功过同签名才跳过；更早 run 不带；32 位 hash 碰撞理论存在。
 - **任务状态机只有四态**：running / done / failed / cancelled —— 没有 queued / paused /
-  awaiting_approval；队列（`taskQueue`）是内存里的，不落盘、失败不自动重试。
-- **审批只在应用内**（本地 JS 写路径过前端审批；MCP 有系统原生框）；**没有 OS 沙箱**，没有配置级
-  env 通道 —— 不要宣称「绕过 UI 无效」。
+  awaiting_approval；任务队列 `modulo.taskqueue.v1` 已落盘（FIFO、上限 5 条、单条 4000 码点），
+  但 `paused` / `manualPaused` 仍不落盘，失败不自动重试。
+- **没有通用 OS 沙箱**：本地 JS 写路径过前端审批，MCP 另有系统原生确认框；MCP 子进程在 Windows
+  用 Job Object 收容并限制活动进程 64 / 作业内存 2 GiB（非 Windows fail closed）。MCP server 可配
+  显式 `env`（KEY=VALUE，≤16 项、禁 `NODE_OPTIONS`），但没有文件系统 / 网络 / 令牌隔离 —— 不要宣称
+  「绕过 UI 无效」。
 - MCP 外部结果只在任务轨迹里存单行摘要（≤160 字），不存正文（本地内置工具存完整正文）；
   外部 MCP 工具的结果只在本会话内可用。
 - **历史坏档没有 UI 提示 / 恢复入口**：用户只会看到历史变空（文件已改名留档）；trim 丢掉的最旧
   消息没有摘要；写后超 32 MiB 没有硬拦（靠条数上限约束）。
 - 任务页的「继续任务」只是把 `resumePrompt` 填进输入框，仍要用户点发送。
 - **Windows 安装包没有 Authenticode 签名**（SmartScreen 会提示未知发布者；更新包另有 minisign）。
-- 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（本审计工作树本机未跑）。
+- 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（2026-12-26 master CI 255 条通过）。
 - 文档漂移未尽：PRODUCT §1.2 的判据状态表停在 2026-12-03，ARCHITECTURE 开头仍是 layout-first
   旧定位（已加指针，正文未重写）；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料。
 
-## 验证现状（2026-12-21，本审计工作树）
+## 验证现状（2026-12-26，master `2701512`）
 
-- `npx vitest run`：**3368 通过 / 2 跳过**（3370 条 / 181 文件）；`typecheck` / `build` 绿；
-  `npx vitest run --coverage` 全量 exit 0（All files 98.01% statements / 95.45% branches）。
-- 覆盖率地板（branch）：agentTurn 90（实测 91.07）、agentForeground 79（79.68）、
-  agentLane 83（83.83）；tasks / useTasks / aiChat 等锁 100。
-- `node scripts/net-policy-check.mjs`：65/65。
-- **Rust**：本机没有可用的 Tauri 全量编译环境 —— 只把 ai/protocol.rs、tools.rs、request.rs 等纯模块
-  在 mini-crate 里跑过单测（37 passed，2 个 URL 用例因 net 是桩失败）；history.rs / net_policy.rs /
-  openai_compat.rs 只过了 rustfmt。CI 的 Windows desktop job 才跑 cargo fmt / clippy / test。
-- 未跑 E2E（本机无 Chrome/Tauri 运行环境）；CI 有（2026-12-22 二跑：3 条 Loop v2 前的旧断言已
-  按标准工具消息协议改，等三跑；desktop 的 cargo test 1 条 history 单测也同日修）。
-- **Rust 依赖安全**：2026-12-22 `cargo update`（255 个包）+ **sherpa-onnx 1.13.8 → 2.0.4**
-  （sherpa-onnx-sys 2.0.4 改依赖 zip ^9，zip 2.6.1 → 9.10.0）：有公告的包 **21 → 4 → 3**
-  （只剩 zbus_names / zvariant / zvariant_derive 的 3 条 **unmaintained 警告**，不是漏洞；记在
-  `src-tauri/.cargo/audit.toml` 的 ignore）。cargo-audit 0.23 本机 **exit 0**，无 vulnerabilities；
-  CI 新增 `audit` job（job 数 5），ci.yml 的预编译库版本 + sha256 同步到 2.0.4。
-  **未跑 cargo test / cargo build**（本机仍无 Tauri 编译环境）—— 2.0.4 的 API / 归档文件兼容性
-  待 CI Windows desktop job 验证（2026-12-22 首跑：sherpa 2.0.4 已被 clippy 阶段编译通过，
-  clippy/cargo test（280）/E2E（249）已过；三跑只剩 Tauri npm 包与 Rust crate minor 对齐
-  与 Rust 测试数 facts 已改、待四跑）；不兼容要回退该升级。SBOM：`npm run sbom` →
-  `sbom/modulo.cdx.json`（CycloneDX 1.5，767 组件：npm 148 / cargo 619）。
+- PR #515 的 verify / 桌面壳（Rust 门禁 + 真打包）/ cargo audit 与 CodeQL 全绿；squash 合入后的
+  master push run `51857110471` 也全绿（release / web 按设计 skipped）。
+- `verify`：typecheck、单测 **3416 条 / 180 文件**、E2E **255 条**、受测层分支覆盖 **95.60%**、
+  构建 **JS 855.84 kB**、docs-check、SBOM、拖拽预算、发布点门禁通过。
+- `桌面壳`：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`
+  （**307 条**，另有 2 条 `#[ignore]`）、`tauri build --no-bundle`、织布机运行时冒烟通过。
+- `cargo audit`：无真实漏洞，保留 3 条 zbus 系 `unmaintained` 忽略（见 `src-tauri/.cargo/audit.toml`）。
+- 本机没有可直接编译 Tauri 的 Rust 工具链，Rust 编译 / clippy / 打包以 CI Windows desktop job
+  为准；不要沿用本文件 12-21 的 3368 条旧数字。
 
 ## 读哪几篇
 
