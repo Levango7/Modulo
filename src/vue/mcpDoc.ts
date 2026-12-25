@@ -8,7 +8,7 @@
  *
  * 对外仍只认 `mcp.ts`：它 `export *` 本文件，既有调用点无需改 import。
  */
-import { MCP_MAX, checkFields, nextId, type McpServer } from './mcpCore'
+import { MCP_MAX, checkFields, cleanEnv, nextId, type McpServer } from './mcpCore'
 
 /** id 形状：`s` + 数字。盘上来的 id 不合形状就重新分配，不照抄。 */
 const ID_RE = /^s[1-9][0-9]*$/
@@ -48,14 +48,18 @@ function parseServer(row: unknown, taken: readonly McpServer[]): McpServer | nul
   const r = row as Record<string, unknown>
   if (typeof r.name !== 'string' || typeof r.command !== 'string') return null
   if (!Array.isArray(r.args) || r.args.some((a) => typeof a !== 'string')) return null
+  const env = cleanEnv(r.env)
+  if (!env) return null
   // 与表单**同一道闸门**（不是把 argv 拼成字符串再切回来 —— 那会把含引号的参数弄坏）
-  const checked = checkFields(r.name, r.command, r.args as string[])
+  const checked = checkFields(r.name, r.command, r.args as string[], env)
   if (!checked.ok) return null
   const id =
     typeof r.id === 'string' && ID_RE.test(r.id) && !taken.some((s) => s.id === r.id)
       ? r.id
       : nextId(taken)
-  return { id, enabled: r.enabled === true, ...checked.value }
+  const base: McpServer = { id, enabled: r.enabled === true, ...checked.value }
+  if (Object.keys(checked.value.env).length === 0) delete base.env
+  return base
 }
 
 /**
@@ -102,5 +106,16 @@ export function parseGate(raw: string | null | undefined): boolean {
  * 推导，保证老调用点不改也不会把总开关写丢成 false。
  */
 export function serializeServers(list: readonly McpServer[], gate?: boolean): string {
-  return JSON.stringify({ version: 1, gate: gate ?? deriveGate(list), servers: list })
+  const wire = list.map((s) => {
+    const hasEnv = !!s.env && Object.keys(s.env).length > 0
+    return {
+      id: s.id,
+      name: s.name,
+      command: s.command,
+      args: s.args,
+      enabled: s.enabled,
+      ...(hasEnv ? { env: s.env } : {}),
+    }
+  })
+  return JSON.stringify({ version: 1, gate: gate ?? deriveGate(list), servers: wire })
 }

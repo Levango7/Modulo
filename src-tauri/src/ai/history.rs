@@ -16,6 +16,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+use super::events::Usage;
+
 /// title 截断长度（字）。超了截断加省略号，不花 AI
 const TITLE_MAX_CHARS: usize = 24;
 /// 历史账本上限（P2-2，2026-12-21）：最多留多少条对话 / 每条对话留多少条消息。
@@ -31,6 +33,9 @@ pub struct HistoryMsg {
     pub role: String,
     pub content: String,
     pub ts: u64,
+    /// F-33：该轮 assistant 回复的 token 用量（可选；旧档缺省不写键；只挂在 assistant 上）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -66,6 +71,51 @@ pub struct HistoryItem {
 pub struct HistoryDetail {
     pub id: String,
     pub messages: Vec<HistoryMsg>,
+}
+
+/// F-34：全局 / 月度 token 用量统计（来自历史里已落盘的 assistant usage）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageStats {
+    pub total_tokens: u64,
+    /// ts >= since（本月起点）的已确认 token 之和
+    pub since_tokens: u64,
+    pub known_messages: usize,
+    /// 没有可用 usage 的 assistant 消息数（旧档 / 关掉统计 / 空回复）
+    pub unknown_messages: usize,
+}
+
+fn usage_total_tokens(u: &Usage) -> Option<u64> {
+    u.total_tokens.or_else(|| {
+        u.prompt_tokens
+            .zip(u.completion_tokens)
+            .map(|(p, c)| p.saturating_add(c))
+    })
+}
+
+fn usage_stats_of(messages: &[HistoryMsg], since: u64) -> UsageStats {
+    let mut out = UsageStats {
+        total_tokens: 0,
+        since_tokens: 0,
+        known_messages: 0,
+        unknown_messages: 0,
+    };
+    for m in messages {
+        if m.role != "assistant" {
+            continue;
+        }
+        match m.usage.as_ref().and_then(usage_total_tokens) {
+            Some(n) => {
+                out.total_tokens = out.total_tokens.saturating_add(n);
+                out.known_messages += 1;
+                if m.ts >= since {
+                    out.since_tokens = out.since_tokens.saturating_add(n);
+                }
+            }
+            None => out.unknown_messages += 1,
+        }
+    }
+    out
 }
 
 /// 读改写全局锁：并发两个会话收尾不能互相覆盖
@@ -213,14 +263,26 @@ fn merge_messages(existing: &[HistoryMsg], incoming: &[HistoryMsg]) -> Vec<Histo
     out
 }
 
+/// F-33：把本轮 usage 挂到**本次追加的最后一条 assistant 消息**上；last 不是 assistant
+/// （例如空回复只追加了 user）就不挂 —— 绝不把本轮用量错挂到窗口里更早的助手消息。
+fn attach_usage(messages: &mut [HistoryMsg], usage: Option<&Usage>) {
+    if let (Some(u), Some(last)) = (usage, messages.last_mut()) {
+        if last.role == "assistant" {
+            last.usage = Some(u.clone());
+        }
+    }
+}
+
 /// upsert 一轮对话（ai_chat 每轮成功后调用一次；空 assistant 也落 user）。
 /// messages 为**本次请求的窗口**；已有历史按 `merge_messages` 增量合并。不做内容幂等：
 /// 重复内容可能是合法的新一轮，宁可极端重放时多一条，也不静默吞掉新交换。
 /// ts 统一用当前时刻（消息级精确时间戳需要 ai_chat 逐条带出，MVP 不做——updatedAt 已足够列表排序）
+/// F-33：`usage` 只挂到本次追加的 assistant 回复上（见 `attach_usage`）。
 pub(crate) fn upsert_conversation(
     app: &AppHandle,
     id: &str,
     messages: &[(String, String)],
+    usage: Option<&Usage>,
 ) -> Result<(), String> {
     let _guard = HISTORY_LOCK.lock().unwrap();
     let mut doc = read_history(app)?;
@@ -228,14 +290,16 @@ pub(crate) fn upsert_conversation(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let msgs: Vec<HistoryMsg> = messages
+    let mut msgs: Vec<HistoryMsg> = messages
         .iter()
         .map(|(role, content)| HistoryMsg {
             role: role.clone(),
             content: content.clone(),
             ts: now,
+            usage: None,
         })
         .collect();
+    attach_usage(&mut msgs, usage);
     match doc.conversations.iter_mut().find(|c| c.id == id) {
         Some(existing) => {
             // 已有会话保留首轮标题：压缩窗口的第一个 user 可能不是原首条 user
@@ -295,6 +359,26 @@ pub fn ai_history_delete(app: AppHandle, id: &str) -> Result<(), String> {
     write_history(&app, &doc)
 }
 
+/// F-34：读全部历史聚合 token 用量（`since` 由前端按本机时区本月起点传 Unix 秒）。
+#[tauri::command]
+pub fn ai_usage_stats(app: AppHandle, since: u64) -> Result<UsageStats, String> {
+    let doc = read_history(&app)?;
+    let mut out = UsageStats {
+        total_tokens: 0,
+        since_tokens: 0,
+        known_messages: 0,
+        unknown_messages: 0,
+    };
+    for c in &doc.conversations {
+        let s = usage_stats_of(&c.messages, since);
+        out.total_tokens = out.total_tokens.saturating_add(s.total_tokens);
+        out.since_tokens = out.since_tokens.saturating_add(s.since_tokens);
+        out.known_messages += s.known_messages;
+        out.unknown_messages += s.unknown_messages;
+    }
+    Ok(out)
+}
+
 /// 一键清除全部对话（Spec §6，D-11 落地）。幂等：没有历史也是成功。
 /// 与 delete 的区别是粒度——delete 按 id 删一条，clear 清空整个列表；
 /// 清空后文件仍在（空 conversations 数组），备份/导出面不受影响。
@@ -315,6 +399,7 @@ mod tests {
             role: role.to_string(),
             content: content.to_string(),
             ts: 0,
+            usage: None,
         }
     }
 
@@ -507,6 +592,74 @@ mod tests {
         // 空 user 内容也走兜底，不出空 title
         let empty_user = vec![("user".to_string(), "   ".to_string())];
         assert_eq!(title_from(&empty_user), "新对话");
+    }
+
+    /// F-33：usage 只挂到最后一条 assistant（本轮回复）上；末尾是 user / None 都不挂。
+    #[test]
+    fn usage_只挂到最后一条助手消息并往返保留() {
+        let u = Usage {
+            prompt_tokens: Some(12),
+            completion_tokens: Some(5),
+            total_tokens: Some(17),
+        };
+        let mut msgs = vec![
+            msg("user", "u1"),
+            msg("assistant", "a1"),
+            msg("user", "u2"),
+            msg("assistant", "a2"),
+        ];
+        attach_usage(&mut msgs, Some(&u));
+        assert!(
+            msgs[1].usage.is_none(),
+            "更早的 assistant 不许被挂上本轮 usage"
+        );
+        assert_eq!(msgs[3].usage.as_ref(), Some(&u));
+
+        // 空回复只有 user 结尾：不挂（不会错挂到窗口里更早的 assistant）
+        let mut only_user = vec![
+            msg("user", "u1"),
+            msg("assistant", "old"),
+            msg("user", "u2"),
+        ];
+        attach_usage(&mut only_user, Some(&u));
+        assert!(only_user[1].usage.is_none());
+        assert!(only_user[2].usage.is_none());
+
+        // 落盘形状：usage 用 camelCase；没有 usage 的旧消息不写这个键
+        let json = serde_json::to_string(&msgs).expect("序列化历史消息");
+        assert!(
+            json.contains(r#""usage":{"promptTokens":12,"completionTokens":5,"totalTokens":17}"#)
+        );
+        let old = msg("user", "旧");
+        assert!(!serde_json::to_string(&old).unwrap().contains("usage"));
+        let back: Vec<HistoryMsg> = serde_json::from_str(&json).expect("反序列化");
+        assert_eq!(back[3].usage, Some(u));
+    }
+
+    /// F-34：全局 / 月度统计按 since 分账；缺 usage 记 unknown；user / system 不计。
+    #[test]
+    fn usage_stats按since分账并统计unknown() {
+        let mut a1 = msg("assistant", "a1");
+        a1.ts = 100;
+        a1.usage = Some(Usage {
+            prompt_tokens: Some(12),
+            completion_tokens: Some(5),
+            total_tokens: Some(17),
+        });
+        let mut a2 = msg("assistant", "a2");
+        a2.ts = 50;
+        a2.usage = Some(Usage {
+            prompt_tokens: Some(10),
+            completion_tokens: Some(4),
+            total_tokens: None,
+        });
+        let mut a3 = msg("assistant", "old");
+        a3.ts = 60;
+        let s = usage_stats_of(&[msg("user", "q"), a1, a2, a3], 80);
+        assert_eq!(s.total_tokens, 31, "17 + (10+4) 精确相加");
+        assert_eq!(s.since_tokens, 17, "只有 ts=100 落在本月");
+        assert_eq!(s.known_messages, 2);
+        assert_eq!(s.unknown_messages, 1);
     }
 
     #[test]

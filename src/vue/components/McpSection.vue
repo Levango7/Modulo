@@ -22,9 +22,11 @@ import type { McpExecutionApi } from '../useMcpExecution'
 import type { McpToolEntry } from '../mcpTools'
 import {
   formatCommand,
+  formatEnv,
   joinArgs,
   MCP_ARGS_MAX,
   MCP_CMD_MAX,
+  MCP_ENV_MAX,
   MCP_MAX,
   MCP_NAME_MAX,
   type McpDraft,
@@ -88,7 +90,7 @@ function dropKey<T>(map: Record<string, T>, id: string): Record<string, T> {
   return next
 }
 
-const emptyDraft = (): McpDraft => ({ name: '', command: '', args: '' })
+const emptyDraft = (): McpDraft => ({ name: '', command: '', args: '', env: '' })
 
 function openAdd(): void {
   error.value = null
@@ -103,7 +105,7 @@ function openEdit(s: McpServer): void {
     id: s.id,
     // 必须走 joinArgs（splitArgs 的逆函数）：早先这里用 `args.join(' ')`，带空格的参数
     // 一进表单就丢了引号，点保存会被静默拆成多段（QA 抓到的 B1）。
-    draft: { name: s.name, command: s.command, args: joinArgs(s.args) },
+    draft: { name: s.name, command: s.command, args: joinArgs(s.args), env: formatEnv(s.env) },
   }
 }
 
@@ -125,7 +127,7 @@ function cancel(): void {
  * 名字不参与任何命令的构造 —— 它在工具条目里只是给人看的 `serverName`。
  */
 function connKey(s: McpServer): string {
-  return JSON.stringify([s.command, s.args])
+  return JSON.stringify([s.command, s.args, formatEnv(s.env)])
 }
 
 function forgetRow(id: string): void {
@@ -134,12 +136,12 @@ function forgetRow(id: string): void {
   confirmError.value = dropKey(confirmError.value, id)
 }
 
-function submit(): void {
+async function submit(): Promise<void> {
   const f = form.value
   if (!f) return
   // 变更前的快照：只有"连法"变了才清（见 forgetRow 头注释）
   const before = f.id === null ? null : (servers.value.find((s) => s.id === f.id) ?? null)
-  const err = f.id === null ? add(f.draft) : update(f.id, f.draft)
+  const err = f.id === null ? await add(f.draft) : await update(f.id, f.draft)
   if (err) {
     error.value = err
     return
@@ -152,13 +154,13 @@ function submit(): void {
   error.value = null
 }
 
-function removeOne(id: string): void {
+async function removeOne(id: string): Promise<void> {
   if (confirmDelete.value !== id) {
     confirmDelete.value = id
     return
   }
   confirmDelete.value = null
-  remove(id)
+  await remove(id)
   // 条目没了：确认态与清单缓存都失去归属，留着只会让「已允许」挂在一个不存在的服务上
   forgetRow(id)
   // 正在编辑的那条被删掉了：表单必须跟着收，否则「保存」会打在一个已经不存在的 id 上
@@ -173,9 +175,9 @@ function removeOne(id: string): void {
  * 启停：顺手把「确认删除」撤掉，免得它跨操作一直挂着、下一次点击就成了误删。
  * 这里 `enabled` **一定**变了（调用点传的是 `!s.enabled`），所以无条件 forget —— 对应上述第 3 条。
  */
-function toggleOne(s: McpServer): void {
+async function toggleOne(s: McpServer): Promise<void> {
   confirmDelete.value = null
-  toggle(s.id, !s.enabled)
+  await toggle(s.id, !s.enabled)
   forgetRow(s.id)
 }
 
@@ -331,6 +333,9 @@ async function showTools(s: McpServer): Promise<void> {
         <p class="meta">
           <code data-mcp-command>{{ formatCommand(s) }}</code>
           <span v-if="s.args.length"> · {{ s.args.length }} 个参数</span>
+          <span v-if="s.env && Object.keys(s.env).length" data-mcp-env-count>
+            · {{ Object.keys(s.env).length }} 个环境变量</span
+          >
         </p>
       </li>
     </ul>
@@ -366,6 +371,17 @@ async function showTools(s: McpServer): Promise<void> {
       <label class="field">
         <span>参数（一行，空格分隔；带空格的参数用双引号包起来，最多 {{ MCP_ARGS_MAX }} 个）</span>
         <input v-model="form.draft.args" placeholder="-y @modelcontextprotocol/server-filesystem" data-mcp-form-args />
+      </label>
+      <label class="field">
+        <span>
+          环境变量（可选，每行 KEY=VALUE，最多 {{ MCP_ENV_MAX }} 个；明文存盘，别放密钥；NODE_OPTIONS 不放行）
+        </span>
+        <textarea
+          v-model="form.draft.env"
+          rows="3"
+          placeholder="MODE=fast"
+          data-mcp-form-env
+        ></textarea>
       </label>
       <p v-if="error" class="err" role="alert" data-mcp-form-error>{{ error }}</p>
       <div class="row">
@@ -420,6 +436,16 @@ button.danger {
   background: var(--input-bg);
   color: var(--text-1);
   font-size: 12px;
+}
+.field textarea {
+  padding: 6px var(--space-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--text-1);
+  font-size: 12px;
+  font-family: var(--font-mono, monospace);
+  resize: vertical;
 }
 .list {
   margin: var(--space-3) 0 0;

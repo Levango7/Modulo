@@ -18,6 +18,7 @@ import {
   applyToolEvent,
   buildMessages,
   applyNativeToolProtocol,
+  contextReceipt,
   redactTraceError,
   settleToolSteps,
   toolArgsHint,
@@ -44,13 +45,13 @@ import type { MemoryEntry } from './aiMemory'
 import type { AiSessionsApi } from './useAiSessions'
 import type { TasksApi } from './useTasks'
 import type { TaskQueueApi } from './useTaskQueue'
-import type { UsageLedgerApi } from './useUsageLedger'
 import { MCP_TOOL_META, toolEntryOf } from './toolRegistry'
 import { buildAgentStatus, oneLine } from './agentStatus'
 import { verifyTaskCompletion } from './taskVerify'
 import { selfCorrectPrompt, shouldSelfCorrect } from './selfCorrect'
 import { toolElapsedMs, type ToolAsk } from './toolExec'
 import { historyCharsOf } from './historyPolicy'
+import type { TokenUsage } from './tokenBudget'
 import type { TraceDecision } from './toolTrace'
 import { estimateTokens, fitMessagesToWindow } from './tokenBudget'
 import { toolCallKey, toolCallSigKey, TASK_RUN_CHECKPOINT_MAX, checkpointRestoreText } from './tasks'
@@ -86,8 +87,6 @@ export interface AgentTurnDeps {
   sessions: Pick<AiSessionsApi, 'activeId' | 'refresh'>
   tasks: TasksApi | null
   taskQueue: TaskQueueApi | null
-  /** v3：本地月用量台账（可选；App 给同一份；缺省不影响 v1 的任务用量） */
-  usageLedger?: UsageLedgerApi | null
   agentStream: AgentStreamApi
   /** 本轮 task id 的现读值（由 `beginTask` 立、`settleCurrentTask` 清） */
   currentTaskId(): string | null
@@ -115,6 +114,8 @@ export interface AgentTurnDeps {
   autoCorrect(): boolean
   /** S1：工具名 → 来源（内置 / MCP / 未知不标），给时间线徽标用 */
   toolSource(name: string): ToolSourceTag | null
+  /** F-34：每收到一条带 usage 的 done 时回调（刷新全局/月度用量统计） */
+  usageSeen?(usage: TokenUsage): void
 }
 
 export interface AgentTurnApi {
@@ -233,6 +234,11 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       (turnTaskId ? tasks?.tasks.value.find((t) => t.id === turnTaskId) : undefined) ??
       (streamConv.value && tasks ? tasks.findByConversation(streamConv.value) : undefined)
     const turnRunStartedAt = turnTask?.runs[turnTask.runs.length - 1]?.startedAt
+    // F-31：用户首轮记下这一轮注入的上下文来源（会话内；自动续轮 / 工具回喂不重复记）
+    const sources =
+      round === 1 && origin === 'user'
+        ? contextReceipt(usedChips, usedFiles, memoryEntries.value, excerptOf)
+        : null
     // Loop v2 checkpoint 恢复（2026-12-21）：续任务的新 run 开头把上一 run 还没回灌的工具结果
     // 带进首条 user 文本（只有 round 1 / 用户输入 / 上一 run 有 checkpoint 时）。
     const prevCheckpoint =
@@ -247,7 +253,13 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     const firstText = prevCheckpoint ? `${text}\n\n${checkpointRestoreText(prevCheckpoint)}` : text
     turns.value = [
       ...turns.value,
-      { role: 'user', content: firstText, status: 'done', error: null },
+      {
+        role: 'user',
+        content: firstText,
+        status: 'done',
+        error: null,
+        ...(sources ? { sources } : {}),
+      },
       {
         role: 'assistant',
         content: '',
@@ -280,16 +292,16 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
           turns.value[idx] = { ...cur, tools: applyToolEvent(cur.tools, ev, deps.toolSource) }
           continue
         }
-        if (ev.t === 'usage') {
-          // 用量计量 v1：服务端报告的 token 用量按本次任务累计（多轮 / 自纠都落同一 run）。
-          // 只进账本，不动气泡；没有任务账本的调用方（老测试 / 纯聊天）静默跳过。
-          // v3：不管有没有任务，都进本地月台账（月预算是跨任务的总账）。
-          deps.usageLedger?.record(ev.usage)
-          if (turnTaskId && deps.tasks) deps.tasks.recordUsage(turnTaskId, ev.usage)
-          continue
-        }
         turns.value[idx] = applyEvent(cur, ev)
         if (ev.t !== 'done') continue
+        // F-34：任务级累计 token + 通知宿主刷新全局/月度统计（只认服务端真报的 total）
+        if (ev.usage) {
+          const tid = turnTaskId ?? pinnedTaskId
+          if (tid && ev.usage.totalTokens !== null) {
+            deps.tasks?.recordUsage(tid, { totalTokens: ev.usage.totalTokens })
+          }
+          deps.usageSeen?.(ev.usage)
+        }
         const t = turns.value[idx]
         if (ev.reason === 'tool' && t.status !== 'error') {
           if (wrapUp) {

@@ -397,7 +397,7 @@ describe('useCron 硬化接线：坏档不花钱、provider 不换家', () => {
 })
 
 describe('调度统一第一刀：定时执行也落任务账本（2026-12-21）', () => {
-  it('tick 触发建任务；usage 记到任务 run；done 后 settle done 并 attachRun 会话', async () => {
+  it('tick 触发建任务；done.usage 记到任务级累计；done 后 settle done 并 attachRun 会话', async () => {
     const ledger = createTasks(memoryStorage(), () => 1000)
     const { cron } = makeCron({ seed: seedTask(), tasks: ledger })
     cron.tick()
@@ -406,20 +406,14 @@ describe('调度统一第一刀：定时执行也落任务账本（2026-12-21）
     expect(ledger.tasks.value[0]!.status).toBe('running')
     await Promise.resolve()
     const push = FakeChannel.last!.onmessage as (ev: unknown) => void
-    push({ t: 'usage', usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 } })
     push({ t: 'text', delta: '早安' })
-    push({ t: 'done', reason: 'stop' })
+    push({ t: 'done', reason: 'stop', usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 } })
     await Promise.resolve()
     const t = ledger.tasks.value[0]!
     expect(t.status).toBe('done')
     expect(t.conversationId).toBe('conv-1')
     expect(t.runs[0]!.conversationId).toBe('conv-1')
-    expect(t.runs[0]!.usage).toEqual({
-      promptTokens: 10,
-      completionTokens: 5,
-      totalTokens: 15,
-      calls: 1,
-    })
+    expect(t.usage).toEqual({ totalTokens: 15 })
   })
 
   it('找不到 provider ⇒ 也落一条 failed 的任务；有 provider 时错误帧 ⇒ settle failed', async () => {

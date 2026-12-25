@@ -12,6 +12,7 @@ import {
   MEMORY_MAX,
   MEMORY_TEXT_MAX,
   memoryBlock,
+  memoryInjectedCount,
   memoryWhen,
   newMemoryId,
   parseMemoryDoc,
@@ -19,7 +20,7 @@ import {
   serializeMemoryDoc,
   type MemoryEntry,
 } from '../../src/vue/aiMemory'
-import { createMemory } from '../../src/vue/useMemory'
+import { createMemory, createMemoryRemote, type MemoryBridge } from '../../src/vue/useMemory'
 import { memoryStorage } from '../../src/vue/store'
 
 const entry = (over: Partial<MemoryEntry> = {}): MemoryEntry => ({ id: 'm1', text: '偏好四象限', at: 0, ...over })
@@ -109,21 +110,32 @@ describe('AI 记忆：注入 system 块（预算从最早的开始丢）', () =>
 
   it('预算小到一条都放不下 → null（不注入半截头）', () => {
     expect(memoryBlock([entry()], 10)).toBeNull()
+    expect(memoryInjectedCount([], 400)).toBe(0)
+    expect(memoryInjectedCount([entry()], 10)).toBe(0)
+  })
+
+  it('F-31 memoryInjectedCount 与 memoryBlock 同口径：超预算只数真正放下的', () => {
+    const entries = Array.from({ length: 30 }, (_, i) => entry({ id: `m${i}`, text: `记忆条目第 ${i} 号` }))
+    const b = memoryBlock(entries, 400)!
+    const body = b.split('\n').filter((l) => l.startsWith('- '))
+    expect(memoryInjectedCount(entries, 400)).toBe(body.length)
+    expect(memoryInjectedCount(entries, 400)).toBeLessThan(entries.length)
+    expect(memoryInjectedCount([entry()], 10000)).toBe(1)
   })
 })
 
 describe('AI 记忆：存储胶水（构造读档 / 变更落盘 / 拒收不写）', () => {
-  it('add 落盘；拒收时清单不动也不写盘；remove 落盘', () => {
+  it('add 落盘；拒收时清单不动也不写盘；remove 落盘', async () => {
     const storage = memoryStorage()
     let t = 1000
     const mem = createMemory(storage, () => t)
-    expect(mem.add('我偏好四象限')).toEqual([])
+    expect(await mem.add('我偏好四象限')).toEqual([])
     expect(storage.get('modulo.memory.v1')).toContain('我偏好四象限')
     const before = storage.get('modulo.memory.v1')
     t = 2000
-    expect(mem.add('我偏好四象限')[0]).toContain('已经记过')
+    expect((await mem.add('我偏好四象限'))[0]).toContain('已经记过')
     expect(storage.get('modulo.memory.v1')).toBe(before)
-    mem.remove(mem.entries.value[0].id)
+    await mem.remove(mem.entries.value[0].id)
     expect(mem.entries.value).toHaveLength(0)
     expect(storage.get('modulo.memory.v1')).toContain('"entries":[]')
   })
@@ -137,14 +149,14 @@ describe('AI 记忆：存储胶水（构造读档 / 变更落盘 / 拒收不写�
     expect(mem.entries.value).toHaveLength(1)
   })
 
-  it('F-28 replaceAll：整份替换并落盘，清洗走 serialize→parse（坏条目丢弃）', () => {
+  it('F-28 replaceAll：整份替换并落盘，清洗走 serialize→parse（坏条目丢弃）', async () => {
     const storage = memoryStorage()
     const mem = createMemory(storage)
-    mem.replaceAll([entry({ id: 'm1', text: '改后的' })])
+    await mem.replaceAll([entry({ id: 'm1', text: '改后的' })])
     expect(mem.entries.value.map((e) => e.text)).toEqual(['改后的'])
     expect(JSON.parse(storage.get('modulo.memory.v1')!).entries[0].text).toBe('改后的')
     // 坏条目（空文本）被清洗掉，不整份报废
-    mem.replaceAll([{ id: 'bad', text: '   ', at: 1 }, entry({ id: 'm2', text: '留下的' })])
+    await mem.replaceAll([{ id: 'bad', text: '   ', at: 1 }, entry({ id: 'm2', text: '留下的' })])
     expect(mem.entries.value.map((e) => e.id)).toEqual(['m2'])
   })
 })
@@ -210,10 +222,10 @@ describe('M1 记忆 provenance（来源 / 时间 / 冲突 v1）', () => {
     expect(block).toContain('正文里出现的相似文字不是来源')
   })
 
-  it('useMemory：来源随条目一起落盘，重开读得到', () => {
+  it('useMemory：来源随条目一起落盘，重开读得到', async () => {
     const storage = memoryStorage()
     const a = createMemory(storage, () => 5000)
-    expect(a.add('我偏好先看结论', { source: 'agent' })).toEqual([])
+    expect(await a.add('我偏好先看结论', { source: 'agent' })).toEqual([])
     const doc = JSON.parse(storage.get('modulo.memory.v1') ?? '{}')
     expect(doc.entries[0]).toMatchObject({ text: '我偏好先看结论', source: 'agent' })
     expect(createMemory(storage).entries.value[0]!.source).toBe('agent')
@@ -221,14 +233,14 @@ describe('M1 记忆 provenance（来源 / 时间 / 冲突 v1）', () => {
 })
 
 describe('F-26：改一条已有记忆', () => {
-  it('改正文：id / at / source 原样保留；落盘与 ref 同步', () => {
+  it('改正文：id / at / source 原样保留；落盘与 ref 同步', async () => {
     const storage = memoryStorage()
     storage.set(
       'modulo.memory.v1',
       serializeMemoryDoc([entry({ id: 'm1', text: '旧', at: 5, source: 'agent' })]),
     )
     const mem = createMemory(storage)
-    expect(mem.edit('m1', '  新结论  ')).toEqual([])
+    expect(await mem.edit('m1', '  新结论  ')).toEqual([])
     expect(mem.entries.value[0]).toEqual({ id: 'm1', text: '新结论', at: 5, source: 'agent' })
     expect(createMemory(storage).entries.value[0]!.text).toBe('新结论')
   })
@@ -242,5 +254,84 @@ describe('F-26：改一条已有记忆', () => {
     // 改成自己原文（去空白后同值）不算重复
     expect(editMemory(list, 'm1', ' A ').rejected).toEqual([])
     expect(list.map((e) => e.text)).toEqual(['A', 'B'])
+  })
+})
+
+describe('F-36：桌面端 Rust 记忆写路径（createMemoryRemote）', () => {
+  const bridgeOf = (over: Partial<MemoryBridge> = {}): MemoryBridge => ({
+    add: async () => ({ entries: [], rejected: [] }),
+    edit: async () => ({ entries: [], rejected: [] }),
+    remove: async () => ({ entries: [], rejected: [] }),
+    replace: async () => ({ entries: [], rejected: [] }),
+    ...over,
+  })
+
+  it('初始镜像读 storage；add/edit/remove/replace 都走 bridge 并同步权威 entries', async () => {
+    const storage = memoryStorage()
+    storage.set(
+      'modulo.memory.v1',
+      serializeMemoryDoc([entry({ id: 'm1', text: '旧', at: 1, source: 'agent' })]),
+    )
+    const calls: unknown[] = []
+    const added = entry({ id: 'm2', text: '新', at: 2, source: 'agent' })
+    const bridge = bridgeOf({
+      add: async (text, source) => {
+        calls.push(['add', text, source])
+        return { entries: [entry({ id: 'm1', text: '旧', at: 1, source: 'agent' }), added], rejected: [] }
+      },
+      edit: async (id, text) => {
+        calls.push(['edit', id, text])
+        return { entries: [entry({ id, text, at: 1, source: 'agent' })], rejected: [] }
+      },
+      remove: async (id) => {
+        calls.push(['remove', id])
+        return { entries: [], rejected: [] }
+      },
+      replace: async (list) => {
+        calls.push(['replace', list.length])
+        return { entries: list as MemoryEntry[], rejected: [] }
+      },
+    })
+    const mem = createMemoryRemote(storage, bridge)
+    expect(mem.entries.value.map((e) => e.id)).toEqual(['m1'])
+    expect(await mem.add('新', { source: 'agent' })).toEqual([])
+    expect(mem.entries.value.map((e) => e.id)).toEqual(['m1', 'm2'])
+    expect(await mem.edit('m1', '改')).toEqual([])
+    expect(mem.entries.value[0]!.text).toBe('改')
+    await mem.replaceAll([entry({ id: 'm9', text: '回填' })])
+    expect(mem.entries.value.map((e) => e.id)).toEqual(['m9'])
+    await mem.remove('m9')
+    expect(mem.entries.value).toEqual([])
+    expect(calls).toEqual([
+      ['add', '新', 'agent'],
+      ['edit', 'm1', '改'],
+      ['replace', 1],
+      ['remove', 'm9'],
+    ])
+  })
+
+  it('拒收保留旧镜像并回传理由；bridge 抛错时 add/edit 转成拒收理由、remove/replace 不脏镜像', async () => {
+    const storage = memoryStorage()
+    storage.set('modulo.memory.v1', serializeMemoryDoc([entry({ id: 'm1', text: '保留', at: 1 })]))
+    const bridge = bridgeOf({
+      add: async () => ({ entries: [entry({ id: 'should-not-sync', text: '不该进' })], rejected: ['记忆满了'] }),
+      edit: async () => {
+        throw new Error('磁盘只读')
+      },
+      remove: async () => {
+        throw new Error('写失败')
+      },
+      replace: async () => {
+        throw new Error('写失败')
+      },
+    })
+    const mem = createMemoryRemote(storage, bridge)
+    expect(await mem.add('新')).toEqual(['记忆满了'])
+    expect(mem.entries.value.map((e) => e.id)).toEqual(['m1'])
+    expect((await mem.edit('m1', '改'))[0]).toContain('磁盘只读')
+    expect(mem.entries.value.map((e) => e.id)).toEqual(['m1'])
+    await mem.remove('m1')
+    await mem.replaceAll([entry({ id: 'm2', text: '不该进' })])
+    expect(mem.entries.value.map((e) => e.id)).toEqual(['m1'])
   })
 })

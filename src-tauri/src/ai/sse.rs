@@ -9,7 +9,7 @@
 
 use serde::Deserialize;
 
-use super::events::TokenUsage;
+use super::events::Usage;
 use super::tools::ToolCallDelta;
 
 // ---- SSE 行解析 ----
@@ -27,13 +27,12 @@ pub(crate) struct SseFrame {
     pub content: Option<String>,
     /// 工具调用增量（一帧可能带多个 index 的片）
     pub tool_calls: Vec<ToolCallDelta>,
+    /// F-32：服务端在收尾 chunk 报的 token 用量（可能没有，或只有部分字段）
+    pub usage: Option<Usage>,
     /// 流内错误帧（HTTP 200 的 SSE 里也可能带 `{"error": …}`）。
     /// 以前这种帧的 `choices` 缺省为空，会被当"什么都没带"静默跳过 —— 整轮反而按
     /// 正常收尾结算。这里如实搬出来，由命令层记成 Error。
     pub error: Option<String>,
-    /// 服务端报告的 token 用量（通常在最后一个块）。开了 `stream_options.include_usage`
-    /// 的服务端会另发一个 `choices: []` 的独立帧 —— 它也必须被解析，不能因为没 choices 被丢。
-    pub usage: Option<TokenUsage>,
 }
 
 /// 流内错误 → 一句能给用户看的文本（折成一行、限 200 字；空 / 畸形给稳定兜底）。
@@ -51,6 +50,14 @@ fn sse_error_text(err: &serde_json::Value) -> String {
     }
 }
 
+/// 线上 `usage` 的原始形状（snake_case；缺字段合法）。
+#[derive(Deserialize, Default)]
+struct WireUsage {
+    prompt_tokens: Option<u64>,
+    completion_tokens: Option<u64>,
+    total_tokens: Option<u64>,
+}
+
 /// 一行 `data:` 载荷 → 一帧。忽略注释行/心跳/畸形行（诚实跳过，不中断流）；
 /// 什么都没带的帧（role 帧、空增量）返回 `None`，省一次 IPC。
 pub(crate) fn parse_sse_data_line(line: &str) -> Option<SseFrame> {
@@ -65,18 +72,11 @@ pub(crate) fn parse_sse_data_line(line: &str) -> Option<SseFrame> {
     struct Wire {
         #[serde(default)]
         choices: Vec<WireChoice>,
+        #[serde(default)]
+        usage: Option<WireUsage>,
         /// OpenAI 兼容服务的流内错误形状：`{"error":{"message":"…"}}` 或 `{"error":"…"}`
         #[serde(default)]
         error: Option<serde_json::Value>,
-        /// OpenAI 兼容的 `usage`：有多余键（cached_tokens 等）由 serde 忽略
-        #[serde(default)]
-        usage: Option<WireUsage>,
-    }
-    #[derive(Deserialize)]
-    struct WireUsage {
-        prompt_tokens: Option<u64>,
-        completion_tokens: Option<u64>,
-        total_tokens: Option<u64>,
     }
     #[derive(Deserialize)]
     struct WireChoice {
@@ -111,39 +111,28 @@ pub(crate) fn parse_sse_data_line(line: &str) -> Option<SseFrame> {
             ..SseFrame::default()
         });
     }
-    let usage = wire.usage.and_then(|u| {
-        // 一个数字都没有 = 没有可用用量，不造一个全 0 的 "usage" 出来
-        if u.prompt_tokens.is_none() && u.completion_tokens.is_none() && u.total_tokens.is_none() {
-            return None;
-        }
-        let prompt = u.prompt_tokens.unwrap_or(0);
-        let completion = u.completion_tokens.unwrap_or(0);
-        let total = u.total_tokens.unwrap_or(prompt.saturating_add(completion));
-        Some(TokenUsage {
-            prompt_tokens: prompt,
-            completion_tokens: completion,
-            total_tokens: total,
+    // F-32：usage 帧可能是 `choices: []` 的独立收尾 chunk —— 必须独立于 choices 认领，
+    // 否则那句 `.next()?` 会把用量直接丢掉。
+    let usage = wire.usage.and_then(normalize_usage);
+    let delta = wire.choices.into_iter().next().map(|c| c.delta);
+    // 空串不是增量：每轮开头都有一帧只带 role 的 delta，推给前端只是白跑一次 IPC
+    let content = delta
+        .as_ref()
+        .and_then(|d| d.content.clone())
+        .filter(|c| !c.is_empty());
+    let tool_calls: Vec<ToolCallDelta> = delta
+        .map(|d| d.tool_calls)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| ToolCallDelta {
+            index: t.index,
+            // 空 id / 空 name 等于没带：`None` 的意思是"这一片没说"，
+            // 不能落成空串让上层以为"说了一个空名字"
+            id: t.id.filter(|s| !s.is_empty()),
+            name: t.function.name.filter(|s| !s.is_empty()),
+            args: t.function.arguments,
         })
-    });
-    let mut content = None;
-    let mut tool_calls: Vec<ToolCallDelta> = Vec::new();
-    if let Some(choice) = wire.choices.into_iter().next() {
-        let delta = choice.delta;
-        // 空串不是增量：每轮开头都有一帧只带 role 的 delta，推给前端只是白跑一次 IPC
-        content = delta.content.filter(|c| !c.is_empty());
-        tool_calls = delta
-            .tool_calls
-            .into_iter()
-            .map(|t| ToolCallDelta {
-                index: t.index,
-                // 空 id / 空 name 等于没带：`None` 的意思是"这一片没说"，
-                // 不能落成空串让上层以为"说了一个空名字"
-                id: t.id.filter(|s| !s.is_empty()),
-                name: t.function.name.filter(|s| !s.is_empty()),
-                args: t.function.arguments,
-            })
-            .collect();
-    }
+        .collect();
     if content.is_none() && tool_calls.is_empty() && usage.is_none() {
         return None;
     }
@@ -151,8 +140,26 @@ pub(crate) fn parse_sse_data_line(line: &str) -> Option<SseFrame> {
         done: false,
         content,
         tool_calls,
-        error: None,
         usage,
+        error: None,
+    })
+}
+
+/// 把服务端 `usage` 归一成事件形状：三个字段都为 null 视为「没报」；
+/// 有 prompt + completion 而缺 total 时用两者之和（精确相加，不是估算）。
+fn normalize_usage(u: WireUsage) -> Option<Usage> {
+    if u.prompt_tokens.is_none() && u.completion_tokens.is_none() && u.total_tokens.is_none() {
+        return None;
+    }
+    let total = u.total_tokens.or_else(|| {
+        u.prompt_tokens
+            .zip(u.completion_tokens)
+            .map(|(p, c)| p.saturating_add(c))
+    });
+    Some(Usage {
+        prompt_tokens: u.prompt_tokens,
+        completion_tokens: u.completion_tokens,
+        total_tokens: total,
     })
 }
 
@@ -222,6 +229,46 @@ mod tests {
         assert_eq!(frame.tool_calls[0].args.as_deref(), Some("{}"));
     }
 
+    /// F-32：独立 usage chunk（`choices: []`）也要认领；缺 total 用 p+c 精确和；
+    /// 空 usage 对象不算用量；正文与 usage 同帧两件都留。
+    #[test]
+    fn sse_usage帧与正文同帧都不丢() {
+        let f = parse_sse_data_line(
+            r#"data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":5,"total_tokens":17}}"#,
+        )
+        .expect("独立 usage 帧");
+        assert!(f.content.is_none());
+        assert!(f.tool_calls.is_empty());
+        assert_eq!(
+            f.usage,
+            Some(Usage {
+                prompt_tokens: Some(12),
+                completion_tokens: Some(5),
+                total_tokens: Some(17),
+            })
+        );
+        let sum = parse_sse_data_line(
+            r#"data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":4}}"#,
+        )
+        .expect("缺 total 的 usage 帧");
+        assert_eq!(sum.usage.unwrap().total_tokens, Some(14));
+        let part = parse_sse_data_line(r#"data: {"choices":[],"usage":{"total_tokens":9}}"#)
+            .expect("只带 total 的 usage 帧");
+        let u = part.usage.unwrap();
+        assert!(u.prompt_tokens.is_none() && u.completion_tokens.is_none());
+        assert_eq!(u.total_tokens, Some(9));
+        assert!(
+            parse_sse_data_line(r#"data: {"choices":[],"usage":{}}"#).is_none(),
+            "空 usage 不算用量，整帧无内容应忽略"
+        );
+        let both = parse_sse_data_line(
+            r#"data: {"choices":[{"delta":{"content":"完"}}],"usage":{"total_tokens":3}}"#,
+        )
+        .expect("正文 + usage 同帧");
+        assert_eq!(both.content.as_deref(), Some("完"));
+        assert_eq!(both.usage.unwrap().total_tokens, Some(3));
+    }
+
     /// 流内错误帧以前被 "choices 为空" 静默跳过 —— 用户看到的是半截回答按正常收尾。
     #[test]
     fn sse_流内错误如实搬出() {
@@ -232,6 +279,7 @@ mod tests {
         assert_eq!(frame.error.as_deref(), Some("upstream overloaded"));
         assert!(frame.content.is_none());
         assert!(frame.tool_calls.is_empty());
+        assert!(frame.usage.is_none());
         assert!(!frame.done);
         // 字符串形状仍然收；空 message 给稳定兜底；换行折成一行
         let as_string = parse_sse_data_line(r#"data: {"error":"rate limited"}"#).unwrap();
@@ -240,36 +288,5 @@ mod tests {
         assert_eq!(empty.error.as_deref(), Some("模型服务在流中报错"));
         let wrapped = parse_sse_data_line("data: {\"error\":{\"message\":\"a\\nb\"}}").unwrap();
         assert_eq!(wrapped.error.as_deref(), Some("a b"));
-    }
-
-    /// include_usage 的末块通常 choices=[]、只有 usage —— 以前 choices 为空就整帧被丢。
-    #[test]
-    fn sse_空choices的usage帧照样解析() {
-        let frame = parse_sse_data_line(
-            r#"data: {"id":"x","choices":[],"usage":{"prompt_tokens":120,"completion_tokens":30,"total_tokens":150,"extra":1}}"#,
-        )
-        .expect("usage 帧没有 choices 也不能被丢");
-        let u = frame.usage.expect("应解析出 usage");
-        assert_eq!(u.prompt_tokens, 120);
-        assert_eq!(u.completion_tokens, 30);
-        assert_eq!(u.total_tokens, 150);
-        assert!(frame.content.is_none());
-        assert!(frame.tool_calls.is_empty());
-        assert!(!frame.done);
-        // 缺 total_tokens 时用 prompt + completion 补齐；缺的单个数字按 0
-        let partial = parse_sse_data_line(r#"data: {"usage":{"prompt_tokens":7}}"#).unwrap();
-        let p = partial.usage.unwrap();
-        assert_eq!(p.prompt_tokens, 7);
-        assert_eq!(p.completion_tokens, 0);
-        assert_eq!(p.total_tokens, 7);
-        // usage:{} 没有任何数字 ⇒ 不产帧（不造全 0 的假用量）
-        assert!(parse_sse_data_line(r#"data: {"usage":{}}"#).is_none());
-        // 带 finish_reason 的末块同时带 usage：两件都留下
-        let both = parse_sse_data_line(
-            r#"data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":6,"total_tokens":11}}"#,
-        )
-        .expect("末块");
-        assert_eq!(both.usage.unwrap().total_tokens, 11);
-        assert!(both.content.is_none());
     }
 }

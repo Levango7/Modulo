@@ -6,6 +6,8 @@
 
 pub mod history;
 pub mod keys;
+pub mod knowledge;
+pub mod memory;
 // F-15 §2.2：「两端唯一真相」的事件契约（AiEvent / DoneReason / ToolSpec）。
 // 单独成文件是为了让「形状」有一处可指认的家：前端 `src/vue/aiChat.ts` 那份 TS
 // 类型与它逐字对应，改这里必须同时改那边。
@@ -22,6 +24,7 @@ pub mod protocol;
 // 从 openai_compat 拆出来才测得动（那边连的是 reqwest 与 Channel，本机编不了）。
 pub mod request;
 pub mod settings;
+pub mod skills;
 // SSE 行解析（原 protocol.rs 的一段，F-15 §2.3 因工具调用分片而独立成文件）
 pub mod sse;
 pub mod tools;

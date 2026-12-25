@@ -39,6 +39,7 @@ fn cfg(mode: &str) -> ServerCfg {
         command: "node".to_string(),
         args: vec![FIXTURE.to_string(), format!("--mode={mode}")],
         enabled: true,
+        env: Default::default(),
     }
 }
 
@@ -52,6 +53,7 @@ fn cfg_with(extra: &[&str]) -> ServerCfg {
         command: "node".to_string(),
         args,
         enabled: true,
+        env: Default::default(),
     }
 }
 
@@ -408,6 +410,7 @@ fn allowlist_列清单失败保留旧清单() {
                 format!("--counter={}", counter.to_string_lossy()),
             ],
             enabled: true,
+            env: Default::default(),
         };
         let d = doc(vec![c.clone()]);
         let state = McpState::default();
@@ -876,4 +879,127 @@ fn 子进程不继承父进程密钥类环境变量() {
             "HOME / USERPROFILE 应保留：{text}"
         );
     })
+}
+
+/// F-40：配置级显式 env 在系统白名单之后应用（真 node 子进程 + 协议回显）。
+#[test]
+fn 显式环境变量传给子进程() {
+    block_on(async {
+        let mut c = cfg_with(&["--env-echo"]);
+        c.env
+            .insert("MODULO_EXPLICIT".to_string(), "from-config".to_string());
+        let mut s = Session::spawn_with_timeout(&c, Duration::from_secs(5))
+            .expect("显式 env 的会话应当起得来");
+        s.ensure_ready().await.expect("initialize 应当成功");
+        let v = s
+            .request(
+                "tools/call",
+                Some(pure::call_params("env_probe", Some(json!({})))),
+            )
+            .await
+            .expect("tools/call 应当成功");
+        let r = parse_call_tool_result(&v).expect("结果形状应当合法");
+        let text = r
+            .content
+            .iter()
+            .filter_map(|c| c.text.as_deref())
+            .collect::<Vec<_>>()
+            .join("");
+        let dump: Value = serde_json::from_str(&text).expect("假服务应当回 JSON 环境快照");
+        assert_eq!(
+            dump["explicit"], "from-config",
+            "显式 env 应当传给子进程：{text}"
+        );
+        assert!(dump["secret"].is_null(), "父进程密钥仍不该出现：{text}");
+    })
+}
+
+/// F-35：会话 Drop 后，作业对象必须把孙进程一起收掉（旧实现只 kill 直接子进程，
+/// wrapper 派生的孙进程会留在后台继续写心跳）。
+#[cfg(windows)]
+#[test]
+fn 会话结束时作业对象收掉孙进程() {
+    block_on(async {
+        let beat = counter_path("grandchild-drop");
+        let c = cfg_wrapper(&beat, "ok");
+        let mut s = Session::spawn(&c).expect("进程应当能起来");
+        s.ensure_ready().await.expect("带孙进程的服务仍应握手成功");
+        let len1 = wait_beat_nonzero(&beat);
+        assert!(len1 > 0, "假服务的孙进程应当开始写心跳：{}", beat.display());
+        std::thread::sleep(Duration::from_millis(250));
+        let len2 = beat_len(&beat);
+        assert!(
+            len2 > len1,
+            "会话存续期间孙进程心跳应当增长：{len1} -> {len2}"
+        );
+        drop(s);
+        std::thread::sleep(Duration::from_millis(250));
+        let stop1 = beat_len(&beat);
+        std::thread::sleep(Duration::from_millis(300));
+        let stop2 = beat_len(&beat);
+        assert_eq!(
+            stop1, stop2,
+            "会话结束后孙进程还在写心跳（作业对象没杀掉整棵进程树）"
+        );
+        let _ = std::fs::remove_file(&beat);
+    })
+}
+
+/// F-35：超时终止路径也要把整棵进程树收掉，而不是只杀直接子进程。
+#[cfg(windows)]
+#[test]
+fn 超时终止也会收掉孙进程() {
+    block_on(async {
+        let beat = counter_path("grandchild-timeout");
+        let c = cfg_wrapper(&beat, "hang");
+        let mut s =
+            Session::spawn_with_timeout(&c, Duration::from_millis(2000)).expect("进程应当能起来");
+        let err = s.ensure_ready().await.expect_err("不回话的服务应当超时");
+        assert!(err.contains("没回话"), "错误里应当说明超时：{err}");
+        assert!(s.is_failed(), "超时之后会话必须判死");
+        let len = wait_beat_nonzero(&beat);
+        assert!(len > 0, "超时前孙进程应当已开始写心跳");
+        std::thread::sleep(Duration::from_millis(250));
+        let stop1 = beat_len(&beat);
+        std::thread::sleep(Duration::from_millis(300));
+        let stop2 = beat_len(&beat);
+        assert_eq!(stop1, stop2, "超时终止后孙进程还在写心跳");
+        let _ = std::fs::remove_file(&beat);
+    })
+}
+
+#[cfg(windows)]
+fn cfg_wrapper(beat: &std::path::Path, mode: &str) -> ServerCfg {
+    const WRAPPER: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/fake-mcp-wrapper.cmd"
+    );
+    ServerCfg {
+        id: "s1".to_string(),
+        name: "假服务".to_string(),
+        command: "cmd".to_string(),
+        args: vec![
+            "/C".to_string(),
+            WRAPPER.to_string(),
+            beat.to_string_lossy().into_owned(),
+            mode.to_string(),
+        ],
+        enabled: true,
+        env: Default::default(),
+    }
+}
+
+fn beat_len(p: &std::path::Path) -> u64 {
+    std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+}
+
+fn wait_beat_nonzero(p: &std::path::Path) -> u64 {
+    for _ in 0..40 {
+        let n = beat_len(p);
+        if n > 0 {
+            return n;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    0
 }

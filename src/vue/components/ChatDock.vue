@@ -72,7 +72,7 @@ import ChatTimeline from './ChatTimeline.vue'
 import { toolElapsedMs } from '../toolExec'
 import { toolEntryOfAction } from '../toolRegistry'
 import type { TasksApi } from '../useTasks'
-import type { TaskAcceptance, TaskResumeRequest, ToolTrace } from '../tasks'
+import type { ArtifactTarget, TaskAcceptance, TaskResumeRequest, ToolTrace } from '../tasks'
 import {
   planStatusOf,
   planStepDraft,
@@ -86,6 +86,16 @@ import type { ActionExecApi } from '../actionExec'
 import type { AgentForegroundApi } from '../agentForeground'
 import AgentLanePanel from './AgentLanePanel.vue'
 import { historyCharsOf, historyMaxFor, historyNoteText } from '../historyPolicy'
+import { providerPrice } from '../aiSettings'
+import {
+  budgetBlockedReason,
+  budgetState,
+  globalBudgetBlockedReason,
+  globalBudgetNote,
+  globalBudgetState,
+  tokenNoteText,
+  usageCost,
+} from '../tokenBudget'
 import ChatComposer from './ChatComposer.vue'
 import ChatEmpty from './ChatEmpty.vue'
 
@@ -99,6 +109,25 @@ const knowledge = inject<KnowledgeApi>('knowledge')!
 const skills = inject<SkillsApi>('skills')!
 /** B2a：台前运行宿主（App 级）；坞只读它的状态、调它的动作 */
 const foreground = inject<AgentForegroundApi>('agentForeground')!
+/** F-31：上下文来源回执里的 chip 点击 → 复用 F-21/F-22 的深链窄口（App 提供） */
+const artifactTarget = inject<{
+  has: (t: ArtifactTarget) => boolean
+  open: (t: ArtifactTarget) => boolean
+} | null>('artifactTarget', null)
+
+type SourceKind = 'card' | 'knowledge' | 'skill'
+const SOURCE_KIND_LABEL: Record<SourceKind, string> = { card: '卡片', knowledge: '资料', skill: '技能' }
+function sourceKindOf(c: CardChoice): SourceKind {
+  if (c.module === 'knowledge') return 'knowledge'
+  if (c.module === 'skills') return 'skill'
+  return 'card'
+}
+function sourceLabel(c: CardChoice): string {
+  return `${SOURCE_KIND_LABEL[sourceKindOf(c)]}《${c.label}》`
+}
+function openSource(c: CardChoice): void {
+  artifactTarget?.open({ kind: sourceKindOf(c), id: c.id })
+}
 
 /**
  * C11.3：一轮对话的类型随运行循环搬到 `agentTurn.ts`（`Turn`）。
@@ -117,6 +146,8 @@ const notice = foreground.notice
 const providers = foreground.providers
 const providerId = foreground.providerId
 const thinking = foreground.thinking
+const budgetConfig = foreground.budgetConfig
+const usageStats = foreground.usageStats
 const excerptOf = foreground.excerptOf
 
 /** 作废旧的这一轮：token 前移 + 清挂起的审批（顺序不能反 —— 先清再前移也行，但不许只前移） */
@@ -214,6 +245,50 @@ const permLine = computed(() =>
   permNote(chips.value.length - chipsDocs.value - chipsSkills.value, chipsDocs.value, chipsSkills.value),
 )
 const filesNote = computed(() => filesSummary(files.value))
+/** F-32：当前 provider 的单会话 token 上限 + 本会话已用（只认服务端返回的 usage） */
+const tokenBudget = computed(
+  () => (providers.value.find((p) => p.id === providerId.value) ?? providers.value[0])?.tokenBudget ?? null,
+)
+const budget = computed(() => budgetState(turns.value, tokenBudget.value))
+const tokenNote = computed(() => tokenNoteText(budget.value))
+/** F-34：全局 / 月度预算（按历史落盘 usage 聚合；未加载时如实提示，不假装 0） */
+const globalBudget = computed(() =>
+  globalBudgetState(usageStats.value, budgetConfig.value.globalTokenBudget, budgetConfig.value.monthlyTokenBudget),
+)
+const globalNote = computed(() => globalBudgetNote(usageStats.value, globalBudget.value))
+const globalBlocked = computed(() => globalBudgetBlockedReason(usageStats.value, globalBudget.value))
+const globalOver = computed(() => globalBudget.value.globalOver || globalBudget.value.monthlyOver)
+/** F-34：当前 provider 的单价配置 → 本会话估算费用（不做汇率换算；实际以服务商账单为准） */
+const costNote = computed(() => {
+  const price = providerPrice(currentProvider.value)
+  const c = price ? usageCost(turns.value, price) : null
+  if (!price || !c) return null
+  const sym = price.currency === 'CNY' ? '¥' : '$'
+  const amount = c.cost === 0 ? '0' : c.cost < 0.01 ? c.cost.toFixed(4) : c.cost.toFixed(2)
+  const unknown = c.unknownTurns > 0 ? `（${c.unknownTurns} 轮缺 prompt/completion）` : ''
+  return `估算 ${sym}${amount}（${c.turns} 轮，按配置单价）${unknown}`
+})
+/** F-34：单任务预算预检（当前会话已绑定任务的累计用量；接回任务由宿主 runTurn 兜底） */
+function taskBudgetBlocked(): string | null {
+  const limit = budgetConfig.value.taskTokenBudget
+  if (limit === undefined) return null
+  const conv = sessions.activeId.value
+  const target = conv ? tasks?.findByConversation(conv) : undefined
+  const used = target?.usage?.totalTokens ?? 0
+  if (used >= limit) {
+    return `本任务 token 已用 ${used} / 上限 ${limit} —— 请到设置里提高上限，或开始新任务再继续`
+  }
+  return null
+}
+watch(
+  budgetConfig,
+  (b) => {
+    if (b.globalTokenBudget !== undefined || b.monthlyTokenBudget !== undefined) {
+      void foreground.refreshUsageStats()
+    }
+  },
+  { immediate: true },
+)
 
 /** `@` 能引用的东西：资料 / 技能在前、版面卡片在后（三者同一形状，选择/删除/预算一条路） */
 const choices = computed(() => [
@@ -392,6 +467,15 @@ function selectedAcceptance(): TaskAcceptance | undefined {
 async function send(): Promise<void> {
   const text = draft.value.trim()
   if (!text) return
+  // F-32 / F-34：本会话 / 全局 / 本月 / 单任务预算任一超限 → 拒绝发起新请求（保留草稿，给出人话原因）
+  if (budgetConfig.value.globalTokenBudget !== undefined || budgetConfig.value.monthlyTokenBudget !== undefined) {
+    await foreground.refreshUsageStats()
+  }
+  const blocked = budgetBlockedReason(budget.value) ?? globalBlocked.value ?? taskBudgetBlocked()
+  if (blocked) {
+    notice.value = blocked
+    return
+  }
   // 没有可用服务：先让宿主写 notice 并保留草稿/验收选择，别清掉一个根本没发出去的声明
   if (foreground.missingProvider()) return
   // C9：宿主 beginTask 消费掉交接后拿不到 UI 的 resumeText；这里按同一条件补清
@@ -463,7 +547,7 @@ function actsHead(t: Turn): string {
  * `cardData` 的写进内容历史 ⇒ **卡片改动 Ctrl+Z 撤得掉**；记忆 / 资料 / 技能的新增不进
  * 撤销栈，提示里要说真话（`actionsNote` → `undoHint`）。往哪写在那里，"能不能做"在纯层。
  */
-function runActs(i: number): void {
+async function runActs(i: number): Promise<void> {
   const t = turns.value[i]
   // `busy` 门：新轮流式期间旧提议块不许点（否则执行/记账会与正在跑的 run 交叠）
   if (!t?.actions?.length || t.actionsState !== 'pending' || busy.value) return
@@ -501,14 +585,14 @@ function runActs(i: number): void {
   // 整批「照做」属于同一条任务；actTaskId 固定为本轮 task id，逐条动作共用
   const actionTaskId = turnTaskId ?? planTaskId ?? null
   const writeScope = foreground.actionScope(actionTaskId)
-  const tracedApply = (a: AiAction): ApplyOutcome | void => {
+  const tracedApply = async (a: AiAction): Promise<ApplyOutcome | void> => {
     const from = Date.now()
     let ok = false
     let failure: string | null = null
     let target: ApplyOutcome['target']
     let readOut: string | undefined
     try {
-      const out = actionExec.apply(a, writeScope)
+      const out = await actionExec.apply(a, writeScope)
       ok = true
       target = out.target
       readOut = out.value
@@ -564,7 +648,7 @@ function runActs(i: number): void {
       }
     }
   }
-  const r = runActions(t.actions, tracedApply)
+  const r = await runActions(t.actions, tracedApply)
   const note = actionsNote(t.actions, r)
   const actSteps = actStepStatuses(t.actions, r)
   // 计划逐步写回：**状态来自同一份 `actSteps`**（不另算一遍），计划的一段对应批次的一段
@@ -635,6 +719,14 @@ const canSummarize = computed(() => chips.value.length > 0 || draft.value.trim()
 /** 一次性摘要：走 `ai_summarize` 的 `plain` 档，无 Channel。结果**不写历史** */
 async function summarize(): Promise<void> {
   if (busy.value || !canSummarize.value) return
+  if (budgetConfig.value.globalTokenBudget !== undefined || budgetConfig.value.monthlyTokenBudget !== undefined) {
+    await foreground.refreshUsageStats()
+  }
+  const blocked = budgetBlockedReason(budget.value) ?? globalBlocked.value
+  if (blocked) {
+    notice.value = blocked
+    return
+  }
   if (foreground.missingProvider()) return
   const text = summaryText(chips.value, draft.value, excerptOf)
   if (!text) return
@@ -773,6 +865,41 @@ onBeforeUnmount(() => {
             <span v-if="t.content">{{ t.content }}</span>
             <span v-else-if="t.status === 'streaming'" class="muted">{{ t.summary ? '摘要中…' : '…' }}</span>
           </p>
+          <!-- F-31：这一轮注入给模型的上下文来源回执（会话内；不声称模型实际引用了哪条） -->
+          <div v-if="t.sources" class="ctx-sources" data-chat-sources>
+            <span class="ctx-sources-head">本轮上下文来源</span>
+            <button
+              v-for="c in t.sources.chips"
+              :key="'src-' + c.module + '-' + c.id"
+              class="ctx-source ctx-source-link"
+              :data-source-kind="sourceKindOf(c)"
+              :data-source-id="c.id"
+              :title="`打开来源：${sourceLabel(c)}`"
+              @click="openSource(c)"
+            >
+              {{ sourceLabel(c) }}
+            </button>
+            <span
+              v-for="f in t.sources.files"
+              :key="'file-' + f.name"
+              class="ctx-source"
+              data-source-kind="file"
+              :title="`${f.chars} 字${f.truncated ? '（原文件更长，已截断）' : ''}`"
+            >
+              文件《{{ f.name }}》{{ f.truncated ? '（截断）' : '' }}
+            </span>
+            <span
+              v-if="t.sources.memory.total > 0"
+              class="ctx-source"
+              data-source-kind="memory"
+              :title="`按预算注入 ${t.sources.memory.included} / ${t.sources.memory.total} 条（新的优先）`"
+            >
+              常驻记忆 {{ t.sources.memory.included }} 条<template v-if="t.sources.memory.included < t.sources.memory.total">（较早 {{ t.sources.memory.total - t.sources.memory.included }} 条未注入）</template>
+            </span>
+            <span v-if="t.sources.truncated" class="ctx-source-warn" data-source-truncated>
+              引用内容过长，已截断
+            </span>
+          </div>
           <p v-if="t.error" class="err" data-chat-error>{{ t.error }}</p>
           <ChatTimeline
             v-if="t.actions?.length || t.badActions?.length || t.tools?.steps.length"
@@ -827,6 +954,12 @@ onBeforeUnmount(() => {
         :accept-kind="acceptKind"
         :provider-model="providerModel"
         :usage="usage"
+        :token-note="tokenNote"
+        :token-over="budget.over"
+        :global-token-note="globalNote"
+        :global-token-over="globalOver"
+        :cost-note="costNote"
+        :budget-blocked="budget.over || globalBlocked !== null"
         :history-note="historyNote"
         :perm-line="permLine"
         :files-note="filesNote"
@@ -993,6 +1126,43 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 12px;
   color: var(--c-red);
+}
+/* F-31：用户气泡下的本轮上下文来源回执（只读事实；chip 可点开来源） */
+.ctx-sources {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+.ctx-sources-head {
+  opacity: 0.9;
+}
+.ctx-source {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border: 1px solid var(--border-soft);
+  border-radius: 5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ctx-source-link {
+  background: none;
+  font: inherit;
+  font-size: 10.5px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.ctx-source-link:hover {
+  border-color: var(--accent);
+  color: var(--text-1);
+}
+.ctx-source-warn {
+  color: var(--warn, #8a5a20);
 }
 /* 「工具结果」回喂的合成消息：不是用户说的话，渲染成一条小注而不是气泡 */
 .tool-note {

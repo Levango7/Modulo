@@ -25,6 +25,16 @@ const props = defineProps<{
   acceptKind: string
   providerModel: string
   usage: { cards: number; used: number; max: number; over: boolean }
+  /** F-32：本会话 token 用量短句（无预算无用量时 null） */
+  tokenNote: string | null
+  tokenOver: boolean
+  /** F-34：全局 / 月度预算用量短句 */
+  globalTokenNote: string | null
+  globalTokenOver: boolean
+  /** F-34：本会话估算费用（未配单价 / 无可用轮次时 null） */
+  costNote: string | null
+  /** F-32/F-34：本会话或全局/月度 token 已达上限（或统计未加载）—— 发送/排队/摘要一并禁用 */
+  budgetBlocked: boolean
   /** 没有引用时的权限行（`permNote` 的返回值，无卡无资料时是 null） */
   permLine: string | null
   filesNote: string | null
@@ -61,9 +71,11 @@ const FILE_ACCEPT =
   '.txt,.md,.markdown,.json,.csv,.tsv,.log,.yml,.yaml,.toml,.ini,.xml,.html,.css,.js,.ts,.vue,.py,.rs,.go,.java,.sh'
 
 const thinkingHint = computed(() => THINKING_LEVELS.find((l) => l.id === props.thinking)?.hint ?? '')
-const canSend = computed(() => !props.busy && props.draft.trim().length > 0)
-/** C10：忙碌时还能把草稿排到下一棒（摘要等非流式忙碌不算） */
-const canQueue = computed(() => props.busy && props.stoppable && props.draft.trim().length > 0)
+const canSend = computed(() => !props.busy && !props.budgetBlocked && props.draft.trim().length > 0)
+/** C10：忙碌时还能把草稿排到下一棒（摘要等非流式忙碌不算；F-32 超预算时也不许排） */
+const canQueue = computed(
+  () => props.busy && props.stoppable && !props.budgetBlocked && props.draft.trim().length > 0,
+)
 const showingPicker = computed(() => props.picker.length > 0)
 
 function pickFiles(): void {
@@ -137,6 +149,18 @@ defineExpose({
       <span v-if="usage.cards" class="ctl ctx" :class="{ over: usage.over }" data-chat-ctx>
         上下文 {{ usage.used }}/{{ usage.max }}
       </span>
+      <span v-if="tokenNote" class="ctl tokens" :class="{ over: tokenOver }" data-chat-tokens>
+        {{ tokenNote }}
+      </span>
+      <span
+        v-if="globalTokenNote"
+        class="ctl tokens"
+        :class="{ over: globalTokenOver }"
+        data-chat-global-tokens
+      >
+        {{ globalTokenNote }}
+      </span>
+      <span v-if="costNote" class="ctl cost" data-chat-cost>{{ costNote }}</span>
       <span v-if="permLine" class="ctl perm" data-chat-perm>{{ permLine }}</span>
       <span v-if="filesNote" class="ctl file-note" data-chat-files-note>{{ filesNote }}</span>
       <span v-if="historyNote" class="ctl hist" data-chat-history>{{ historyNote }}</span>
@@ -192,13 +216,21 @@ defineExpose({
         <button
           class="send secondary"
           data-chat-summarize
-          :disabled="busy || !canSummarize"
+          :disabled="busy || !canSummarize || budgetBlocked"
           title="把引用的卡片 / 这段文字总结成 3~5 句（不保存）"
           @click="emit('summarize')"
         >
           {{ busy ? '摘要中…' : '摘要' }}
         </button>
-        <button class="send" data-chat-send :disabled="!canSend" @click="emit('send')">发送</button>
+        <button
+          class="send"
+          data-chat-send
+          :disabled="!canSend"
+          :title="budgetBlocked ? 'token 预算已达上限或被阻塞 —— 提高上限或开新对话' : undefined"
+          @click="emit('send')"
+        >
+          发送
+        </button>
       </template>
     </div>
 

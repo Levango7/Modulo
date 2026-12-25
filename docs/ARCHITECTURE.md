@@ -80,7 +80,7 @@ F:\Nexus\Modulo\
 └─ docs\ARCHITECTURE.md
 ```
 
-上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-21 重写，旧数字见 CHANGELOG）—— `tests/` 下 **181 个文件**、单测 **3370 条**、E2E **249 条**、受测层分支覆盖 **≥95%**（实测 95.45%）、JS **835.20 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **280 条**（另有 2 条 ，CI 不跑）。 <!-- facts -->
+上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-26 合并最新 master 后重写，旧数字见 CHANGELOG）—— `tests/` 下 **180 个文件**、单测 **3413 条**、E2E **255 条**、受测层分支覆盖 **≥95%**（实测 95.58%）、JS **854.82 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **305 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 > **2026-10-12 说明（为什么数字从这里搬走了）**：上面那棵树原先在注释里带着三个规模数字> （`engine` 47 个文件 / `property` 5 条断言 / `e2e` 22 条），而**代码块里的数字挂不了门禁** ——
 > `docs-check` 认的是行尾的 `<!-- facts -->`，而这个标记放进代码块会**原样渲染成可见文本**。
 > 代价已经付过两次：批次 5 把单测推到 1091 条、文件推到 75 个、E2E 推到 26 条时，
@@ -434,7 +434,7 @@ MVP 先做 A1，A2 留一个 `projection.a2.test.ts` 做对照实验。不在没
 
 另外去掉了一处观感缺陷：编辑器标签条与卡片自身表头重复显示同一个名字（"便签 / 便签"），改为卡片在编辑态走 `chromeless`，每格只保留一层头部。
 
-当前状态（2026-12-21 重写，本机实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3370 条 / 181 个文件**、E2E **249 条**、受测层分支覆盖 **≥95%**（实测 95.45%）、JS **835.20 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **280 条**（另有 2 条 ，CI 不跑）。 <!-- facts -->
+当前状态（2026-12-26 合并最新 master 后重写，本机实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3413 条 / 180 个文件**、E2E **255 条**、受测层分支覆盖 **≥95%**（实测 95.58%）、JS **854.82 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **305 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 
 上面那些交互断言原来只是我手动跑的脚本，等于没有防线。现在：
 
@@ -8900,3 +8900,349 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
   **没有配置级显式 env 通道**（本轮不做 schema/UI）；依赖父进程自定义环境变量的 MCP server
   会看不到那些变量（需改用显式配置的后续切片）；本地 JS 写路径仍未下沉 Rust；配置本身
   仍是信任根。
+
+### 12.177 F-31 上下文来源回执 v1（RAG 溯源，2026-12-19）
+
+- **补哪一格**：用户 `@` 资料 / 技能 / 卡片、挂附件、常驻记忆都会进 system 上下文，但发送后
+  chip 被清空，对话里看不到这一轮到底把哪些来源喂给了模型（PRODUCT §2 缺口「RAG 与来源溯源」）。
+  F-31 给每轮用户首轮补一条**每轮注入来源回执**。
+- **只记确定事实**：`aiChat` 新增 `ContextReceipt` 与纯函数 `contextReceipt(chips, files,
+  memoryEntries, excerptOf, max)` —— chips 快照、files `{name, chars, truncated}`、memory
+  `{included, total}`（`aiMemory.memoryInjectedCount` 与 `memoryBlock` 共用同一条预算挑选
+  `pickMemoryLines`，超预算从最早丢，回执显示实际注入条数）、`truncated` =
+  `contextUsage(...).over`（引用块超 2000 字，块尾已明说截断）。全空时返回 null。
+  `ChatTurn.sources?: ContextReceipt`；`agentTurn.streamTurn` 只在 `round === 1 && origin ===
+  'user'` 挂上（自动续轮 / 工具回喂 / 自纠不重复记）。
+- **界面**：用户气泡下渲染 `[data-chat-sources]`：标题「本轮上下文来源」；chips 显示为
+  `资料《label》` / `技能《label》` / `卡片《label》` 的按钮（`data-source-kind` =
+  `knowledge|skill|card`，`data-source-id`），点击经 `artifactTarget.open` 复用 F-21/F-22 深链；
+  附件为 `文件《name》`（title 带字数 / 截断）；记忆为 `常驻记忆 N 条`（有不注入时补
+  「较早 M 条未注入」）；引用块截断时显示 `[data-source-truncated]` 提示。
+- **判据**：`aiChat` +4 条（空 → null；chip + 附件 + 记忆 + truncated；只有文件 / 只有记忆；
+  记忆超预算 included < total）；`aiMemory` +1 条（`memoryInjectedCount` 与 `memoryBlock`
+  同一预算口径、0 预算 / 空表边界）；`agentTurn` +1 条（用户首轮挂回执、自动续轮不挂）；
+  真浏览器 +1 条（seed 资料 → `@` 选中 → 发送后 `[data-chat-sources]` 显示
+  `资料《验收清单.md》` 且 id 正确 → 点击跳到知识库页）。
+- **数字对拍**：单测 **3275 → 3281 条 / 177 文件**（+6）；E2E **249 → 250 条**（+1）；
+  受测层分支 **95.20% → 95.21%（≥90%）**、JS **819.13 → 821.25 kB**、CSS
+  **213.84 → 214.48 kB**、Rust **271 条** 不变。
+- **边界（不得宣称）**：回执只证明「这一轮把哪些来源放进了请求」，**不证明模型实际引用 /
+  采用了哪一条**；不是自动语义检索 —— 来源仍来自用户 `@` / 附件 / 常驻记忆，不做向量召回；
+  回执是**会话内内存态**，刷新从历史回放时没有（未改 Rust 历史 schema / 未落盘）；记忆只报
+  条数不列正文；引用块被截断时列出全部已选 chip 并只给整体截断提示，不逐个标注哪张被切；
+  自动续轮不重复回执；附件正文依旧不落历史。
+
+### 12.178 F-32 token 用量与单会话上限 v1（成本上限第一刀，2026-12-21）
+
+- **补哪一格**：此前流式对话完全不抓 provider 的 token 用量，也没有任何预算上限（PRODUCT §2
+  「多模型路由与成本上限」缺口）。F-32 做「真实 usage 采集 → 会话内累计 → 可设上限 → 超限
+  拒绝继续发」。
+- **Rust 线**：`request::chat_body` 在 `stream: true` 时加 `stream_options: {include_usage:
+  true}`（非流式摘要不发）；`sse.rs` 的 `SseFrame` 增 `usage`，独立于 `choices` 认领（服务端
+  收尾常是 `choices: []` 的独立 usage chunk）；`normalize_usage` 缺 total 时用 prompt +
+  completion 精确相加（溢出不算）、全空视为没报；`events.rs` 增 `Usage`（camelCase 字段）
+  与 `AiEvent::Done { reason, #[serde(skip_serializing_if)] usage: Option<Usage> }`（无 usage
+  时旧形状逐字不变）；`openai_compat::run_chat` 把流尾 usage 带回 `ChatOutcome`，成功路径
+  `Done` 带上、错误路径 `usage: None`。
+- **前端判定层**：`tokenBudget.ts` 新增 `normalizeUsage` / `usageSummary` / `budgetState` /
+  `tokenNoteText` / `budgetBlockedReason`。只统计**当前 turns** 里 `role=assistant &&
+  status=done && !summary` 的轮次：有合法 `totalTokens` 计入 `total` + `knownTurns`，没有则
+  记 `unknownTurns`（不估算）。`budgetState`：`tokenBudget` 缺省/非数/≤0 按不限；`total >=
+  budget` 为 `over`，`total >= 80%` 为 `near`（非 over 时）。`aiChat.ts` 的 `AiEvent.done`
+  带可选 `usage`、`normalizeEvent` 校验（坏 usage 不写键）、`ChatTurn.usage` 由 `applyEvent`
+  在 done 时挂上。
+- **配置与界面**：`AiProvider` / `ProviderDraft` 新增前端字段 `tokenBudget?: number`（范围
+  `100..10_000_000`，留空 / 越界 / 小数按不限；Rust `ProviderCfg` 按未知键忽略，与
+  `historyChars` 同一条纪律）；AiLabSection 列表显示「token 上限：N / 不限」、表单新增输入。
+  ChatDock 控件行显示 `[data-chat-tokens]`：`已用 X / Y token`（无预算 `已用 X token`；接近 /
+  已达上限带后缀；有未知轮补「N 轮未返回用量」；全无预算且无轮次时不占位）。`over` 时发送 /
+  排队 / 摘要按钮禁用，`ChatDock.send` / `summarize` 与 `agentForeground.runTurn`（含「照做」
+  自动续轮）都先查 `budgetBlockedReason` 并写 notice，保留草稿 —— 不再发 `ai_chat`。
+- **判据**：Rust：`sse` +1 条（独立空 choices usage 帧 / 缺 total 相加 / 空 usage 忽略 / 正文
+  与 usage 同帧）、`events` 形状对拍补 done+usage（旧 done 形状仍逐字相等）、`request` 断言
+  `stream_options.include_usage` 且非流式不带；TS：`tokenBudget` 10 条（normalize 边界 /
+  summary 过滤 / budget 边界 / 文案与拒绝理由）、`aiChat` +2 条（done.usage 归一 + applyEvent；
+  无/坏 usage 保持旧形状）、`aiSettings` +3 条（checkDraft / 解析序列化 / 增改）、
+  `agentForeground` +2 条（done.usage 累计后超限不发请求并写 notice；无 usage 不挡记 unknown）；
+  真浏览器 +1 条（stub 设 `__STUB_AI_USAGE__` + provider `tokenBudget:100` → 发送后显示
+  `已用 120 / 100 token · 已达上限`、发送按钮禁用、回车再发被 notice 拦下且 `ai_chat` 只 1 次）。
+- **数字对拍**：单测 **3281 → 3298 条 / 177 → 178 文件**（+17，新增 `tokenBudget.test.ts`）；
+  E2E **250 → 251 条**（+1）；受测层分支 **95.21% → 95.23%（≥90%）**、JS
+  **821.25 → 824.91 kB**、CSS **214.48 kB** 不变、Rust **271 → 272 条**（+1）。
+- **边界（不得宣称）**：只统计**服务端真正返回 usage** 的轮次，不按字数估 token、不换算货币 /
+  单价；没有全局 / 月度 / 任务级预算，上限是**当前会话内存内累计**（刷新、切换会话、新对话
+  清零，历史回放不带 usage）；错误轮 / 流式中 / 摘要轮不计入（摘要走非流式、无 usage）；
+  `stream_options` 对不认这个字段的严格服务端可能不兼容（无开关，属 v1 已知边界）；
+  上限只在「发起新请求」时检查 —— 已开始的一轮里的工具往返 / 自动续跑不在中途截断；
+  未知轮不计入累计但会在文案标出，已确认用量 ≥ 上限时仍会拦。
+
+### 12.179 F-33 用量持久化 + usage 统计兼容开关（成本上限 v2，2026-12-21）
+
+- **补哪两格**：① F-32 的 usage 只在当前 turns 内存里 —— 刷新 / 切会话回来累计清零、单会话
+  上限跟着失效；② F-32 的 `stream_options.include_usage` 无条件发，不认该字段的严格服务端会
+  400 且无开关可关。
+- **Rust 历史持久化**：`history::HistoryMsg` 增可选 `usage: Option<Usage>`
+  （`#[serde(default, skip_serializing_if = "Option::is_none")]`，camelCase；旧档不写键）；
+  `Usage` 补 `Deserialize`。`attach_usage` 只把本轮 usage 挂到**本次追加的最后一条 assistant**
+  上（末尾是 user —— 空回复只落 user —— 不挂，绝不误挂窗口里更早的助手消息）；`upsert_conversation`
+  加 `usage: Option<&Usage>`；`openai_compat` 只在回复非空（真 push 了 assistant）时把
+  `out.usage.as_ref()` 传进去。
+- **前端历史还原**：`HistoryMsg.usage?: unknown`；`turnsFromHistory` 对 assistant 消息调
+  `normalizeUsage` 校验后挂回 `ChatTurn.usage`（坏值 / 旧档缺省不挂 → 按未知轮算，预算不会
+  假装知道）。于是切会话 / 刷新后 `usageSummary` / `budgetState` 继续累计、单会话上限继续生效。
+- **usage 统计兼容开关**：Rust `ProviderCfg` 增 `#[serde(default = "default_true")] usage_stream`
+  （camelCase `usageStream`；旧配置缺键 = true）；`chat_body` 加 `include_usage: bool`，只有
+  `stream && include_usage` 才发 `stream_options`；`run_chat` 增 `include_usage` 参数（8 参，
+  显式 `#[allow(clippy::too_many_arguments)]`）；`ai_summarize` 非流式传 false。前端
+  `AiProvider` / `ProviderDraft` 增可选 `usageStream`（只有 false 才写盘，缺省不写、按 true
+  解释，老文档形状不变）；AiLab 表单复选框默认勾选、列表关闭时显示 `usage 统计：关`。
+- **判据**：Rust：`settings` +1（旧配置缺 usageStream 解析为 true / false 生效）、`request`
+  +1（include_usage=false 时流式不带 stream_options）、`history` +1（usage 只挂最后 assistant /
+  空回复 user 结尾不挂 / camelCase 往返 / 旧消息不写键）→ Rust **272 → 275 条**；TS：
+  `aiChat` +1（turnsFromHistory 校验还原 usage：user / 旧档 / 坏值不挂）、`aiSettings` +2
+  （usageStream 缺省不写按 true / false 写盘往返 / 增改保留）；真浏览器 +1（取消勾选 →
+  `usageStream:false` 落盘 + 列表标关 + 再编辑回显未勾选）。
+- **数字对拍**：单测 **3298 → 3301 条 / 178 文件**（+3）；E2E **251 → 252 条**（+1）；
+  受测层分支 **95.23% → 95.24%（≥90%）**、JS **824.91 → 825.96 kB**、CSS **214.48 kB** 不变、
+  Rust **272 → 275 条**（+3）。
+- **边界（不得宣称）**：仍**没有全局 / 月度 / 任务级预算**，上限仍是「每个会话」的累计（现在
+  跨刷新 / 切会话保留，靠历史里的 usage 逐轮回填）；**空回复轮**的 usage 不落历史（下次加载
+  变未知轮）；历史里旧 assistant 消息没有 usage → 该轮计入 unknown；关掉 usage 统计后这一路
+  对话用量记未知（未知轮不计入累计但文案标出，已确认用量 ≥ 上限仍会拦）；不按字数估 token、
+  不换算货币；错误 / 摘要轮不计；工具往返 / 自纠仍不中途截断。
+
+### 12.180 F-34 全局 / 月度 / 任务级预算与费用估算（成本上限 v3，2026-12-21）
+
+- **补哪几格**：F-32/F-33 只有「每个会话」上限；没有跨会话的全局 / 本月用量，没有单任务
+  累计，也没有费用展示。
+- **历史聚合**：Rust `history.rs` 新增 `UsageStats { total_tokens, since_tokens, known_messages,
+  unknown_messages }` 与 `ai_usage_stats(since)` 命令（只读历史，汇总全部会话的 assistant 消息）：
+  `usage_total_tokens` 取 `totalTokens` 或 `prompt+completion` 精确和（饱和加 `saturating_add`
+  防溢出），`ts >= since` 计入 `sinceTokens`；无可用 usage 的 assistant 消息计入
+  `unknownMessages`（不改写历史、不估算）。
+- **纯判定层**：`tokenBudget.ts` 新增 `normalizeUsageStats`、`monthStartSec`（本机时区当月 1 日
+  Unix 秒）、`globalBudgetState / globalBudgetNote / globalBudgetBlockedReason`（80% near、≥上限
+  over；设了预算但 stats 为 null 时如实说「未加载」并拒绝，不假装 0）、`usageCost(turns, price)`
+  （按配置单价 × 服务端 `promptTokens/completionTokens` 每百万 token 估算，不做汇率换算）。
+- **配置与持久化**：AI 文档顶层新增可选 `globalTokenBudget / monthlyTokenBudget /
+  taskTokenBudget`（100–10,000,000，留空不限；`parseAiBudget` 独立读侧，坏值丢弃；老文档无这些
+  键逐字不变）；provider 新增可选 `currency`（CNY/USD）/ `inputPricePerM` / `outputPricePerM`
+  （成对校验 0–1,000,000；`providerPrice` 缺省币种按 CNY）。AiLab 设置页新增三项预算输入 +
+  保存按钮（就地红字校验），表单新增币种 / 输入单价 / 输出单价，列表显示单价。
+- **拦截与展示**：`agentForeground.budgetBlock`（`send` 与 `runTurn` 共用）与 `ChatDock.send/summarize`
+  在发起新请求前核验：本会话上限（F-32）、全局 / 本月上限（先刷新统计；未加载或超限均拒绝）、
+  单任务上限（按任务账本累计）；超限写 notice 并保留草稿（`send` 返回 `ignored`）。`agentTurn`
+  每收到带 usage 的 done：按 `turnTaskId ?? pinnedTaskId` 调 `tasks.recordUsage` 累加
+  （`Task.usage.totalTokens`，安全整数防溢出），并通知宿主刷新全局 / 月度统计。ChatDock 控件行
+  显示 `[data-chat-global-tokens]`（全局 / 本月已用 / 上限）与 `[data-chat-cost]`（`估算 ¥…` /
+  `$…`，轮数与缺失提示）；TaskPanel 显示任务 `[data-task-usage]`。
+- **判据**：Rust `history` +1（`usage_stats按since分账并统计unknown`）→ **275 → 276 条**；
+  TS：`tokenBudget` +8（stats 归一 / monthStartSec / 全局与月度状态、文案、拒绝理由 / 费用估算
+  边界与未知轮）、`aiSettings` +3（parseAiBudget / serializeAiDoc 顶层预算 / 单价校验与往返）、
+  `tasks` +3（addTaskUsage 累加/越界与坏值、读档清洗）、`useTasks` +1（recordUsage 落盘）、
+  `agentForeground` +6（done.usage 任务累计与刷新 / 全局超限 / 月度超限 / 统计未加载 /
+  任务级超限 / send 接回任务预算拦截）；真浏览器 +3（全局预算拦截、用量累计 + 任务页 + 费用
+  估算、设置页预算与单价校验落盘）。单测 **3301 → 3322 条 / 178 文件**、E2E **252 → 255 条**、
+  受测层分支覆盖 **95.24% → 95.26%**、JS **825.96 → 837.2 kB**、CSS **214.48 kB** 不变、
+  Rust **275 → 276 条**。
+- **边界（不得宣称）**：全局 / 本月统计只读**已落盘历史**的 assistant 消息（当前会话尚未写入
+  历史的轮次只有在落盘后计入；空回复轮 / 关掉 usage 统计的轮次计入 unknown，不估算）；月度
+  起点按本机时区计算；单任务预算按前端任务账本累计（同样只认服务端 totalTokens，且只在发起
+  新请求前拦截，不在工具往返 / 自纠中途截断）；费用是「按用户配置单价 × usage」的估算，
+  **不做汇率换算**、不代表服务商实际账单；摘要轮 / 错误轮 / 流式中轮不计；`ai_chat` wire 与
+  Rust 侧预算强制未做。
+
+### 12.181 F-35 MCP 子进程作业对象收容（OS 层进程树约束 v1，2026-12-22）
+
+- **补哪一格**：MCP 子进程的 `Session::drop` 只 `kill` 直接子进程；`npx` / wrapper 脚本派生
+  的孙进程会在会话结束 / 超时后留在后台（判据④ 的 OS 层缺口之一，不是权限隔离）。
+- **实现**：新增 `ai/mcp/containment.rs`（`unsafe` 与平台分支集中于此）。Windows 上用
+  `CreateJobObjectW` 建作业对象，`JOBOBJECT_EXTENDED_LIMIT_INFORMATION` 只设
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`（不设 ActiveProcess / 内存 / CPU 上限，不设
+  breakaway）。`spawn_contained` 的固定顺序：`CREATE_SUSPENDED` 起子进程 → `OpenProcess` →
+  `AssignProcessToJobObject` → ToolHelp 按 PID 找主线程 + `ResumeThread` → 才返回给
+  `Session`；任一步失败都 terminate/kill/wait 并返回错误，**绝不回落到裸 spawn**。`Session`
+  持有 `Job` 句柄：`Drop` 与 `recv_matching` 超时分支先 `TerminateJobObject` 再 kill/wait
+  直接子进程；spawn 后续设置失败（拿不到管道 / 读线程起不来）同样先终止作业。非 Windows
+  返回错误（fail closed，与 `client_confirm` 同口径）。
+- **Cargo**：`windows` crate 增 `Win32_Security` / `Win32_System_JobObjects` /
+  `Win32_System_Diagnostics_ToolHelp` 三个 feature（同版本 0.62.2，不新增 crate）。
+- **判据**：测试夹具 `fake-mcp-wrapper.cmd` 用 `cmd.exe` 派生 `fake-grandchild-beat.js`
+  孙进程（每 40ms 追加心跳），`client_tests` +2 条真子进程用例：① 会话 Drop 后心跳停止
+  （旧实现下孙进程会继续写）；② 超时终止后心跳停止；既有 114 条 MCP 测试全绿（MCP 共
+  **116 条**，Rust 总 **276 → 278 条**）。
+- **边界（不得宣称）**：只是**进程树生命周期收容**，不是权限沙箱 —— 不限制文件系统、网络、
+  注册表或令牌权限，也不做资源配额；只覆盖 MCP `Session` 的 spawn，meeting / loom / launcher
+  等其它子进程路径未覆盖；非 Windows 无实现；**本地 JS 写路径仍未下沉 Rust**，判据④仍为
+  **部分成立**，不得宣称「完整 OS 沙箱」「绕过 UI 无效」或判据④成立。
+- **数字**：单测 **3322 条 / 178 文件** 不变、E2E **255 条** 不变、受测层分支覆盖 **95.26%**
+  不变、JS **837.2 kB** / CSS **214.48 kB** 不变、Rust **276 → 278 条**（+2）。
+
+### 12.182 F-36 本地写路径下沉 v1：AI 记忆域 Rust 命令（2026-12-22）
+
+- **补哪一格**：判据④ ① —— 本地 JS 写路径（卡片 / 记忆等）此前由前端纯层计算、再经通用
+  `write_doc` 落盘；本刀把 **AI 记忆域**（`modulo.memory.v1`）的校验与落盘整体搬到 Rust，
+  作为产品数据写入下沉的首个垂直切片。
+- **Rust 域命令**：新增 `ai/memory.rs`（纯逻辑 + 4 条命令，测试在 `memory_tests.rs`）：
+  `memory_add` / `memory_edit` / `memory_remove` / `memory_replace`，返回 `{entries, rejected}`
+  （与 `aiMemory.ts` 纯层同口径：40 条上限、200 字 UTF-16 上限、折叠空白判重、来源枚举
+  `agent/manual`、拒收理由同一句人话；id 用 `m<now_ms base36>`，撞号加 `-1`…）。命令经
+  `storage::read_doc_raw` / 新增的 `storage::write_doc_raw` 原子读写；拒收不写盘。
+- **前端适配**：`MemoryApi.add/edit/remove/replaceAll` 改为异步；`createMemory` 保留给 web /
+  单测（仍是纯层 + StorageAdapter），新增 `createMemoryRemote(storage, bridge)` 桌面实现
+  （`tauriMemoryBridge` 用四条字面 `invoke` 调 Rust，镜像只认 Rust 返回的权威 entries；
+  拒收保留旧镜像并回传理由；bridge 抛错时 add/edit 转成拒收理由、remove/replace 不脏镜像）。
+  `App.vue` 按 `isDesktop` 选择；`actionExec.apply` / `runOneAction` / `runActions` 改为异步，
+  `ChatDock.runActs` await 整批；App 任务页改记忆 await `memory.edit`；AI 实验室删除改为
+  异步触发；内容撤销栈的 `replaceAll` 后台落盘。`lib.rs` 注册四条命令；`tauri-stub.js`
+  以同形 `{entries, rejected}` 实现并写同一 `modulo.__stubdoc.modulo.memory.v1`。
+- **判据**：Rust `ai::memory` +4（解析清洗/封顶、新增校验与 id、改正文保原字段、删除/替换/
+  序列化往返）→ Rust **278 → 282 条**；TS `aiMemory` +2（remote bridge 四条命令与镜像同步 /
+  拒收与 bridge 抛错不脏镜像）→ 单测 **3322 → 3324 条 / 178 文件**（3323 passed + 1 skipped）；
+  E2E 条数不变 **255**，但既有 3 条用例加强为断言 `memory_add` / `memory_edit` /
+  `memory_replace` / `memory_remove` 真被调用且不再经 `write_doc` 落 memory 键。
+- **数字**：E2E **255 条** 不变、受测层分支覆盖 **95.26%** 不变、JS **837.2 → 838.22 kB**、
+  CSS **214.48 kB** 不变、Rust **282 条**。
+- **边界（不得宣称）**：只覆盖 **AI 记忆**域，且仅桌面端（web 仍走 localStorage JS 实现）；
+  卡片 / 资料 / 技能 / 版面 / 设置 / 任务账本等写路径仍在 TS；审批语义与同意边界未变
+  （仍是 UI 审批，Rust 校验的是文档语义与上限，不证明用户点过允许）；通用 `write_doc`
+  仍为备份 / 恢复 / 其它域保留，能执行前端代码的调用方仍可走它；**判据④仍为部分成立**，
+  不得宣称「绕过 UI 无效」或「本地写路径已全部下沉」。
+
+### 12.183 F-37 本地写路径下沉 v2：资料域 + 技能域 Rust 命令（2026-12-24）
+
+- **补哪一格**：沿用 F-36 模式，把 `modulo.knowledge.v1` 与 `modulo.skills.v1` 两个纯文本
+  文档域的校验与落盘整体下沉 Rust（判据④ 本地写路径第二刀）。
+- **Rust 域命令**：新增 `ai/knowledge.rs` + `ai/skills.rs`（测试各自独立 `*_tests.rs`）：
+  资料 `knowledge_add / knowledge_edit / knowledge_remove / knowledge_clear / knowledge_replace`
+  （返回 `{docs, rejected}`），技能 `skills_add / skills_edit / skills_remove / skills_clear /
+  skills_replace`（返回 `{skills, rejected}`）。校验与 TS 纯层同口径：资料 12 份 / 名字 200
+  码点 / 正文 20000 码点（截断并记 `truncated`）/ CRLF 归一 / NUL / 非 UTF-8 拒收 / 同名 /
+  id `k<now36><idx>`；技能 12 条 / 名字 40 码点 / 正文双闸门（≤1200 码点且 ≤1200 UTF-16
+  单元、整条拒收不截断）/ CRLF / NUL / 同名 / id `s<now36><idx>`；拒收文案逐字同 TS。
+  `add` 仅在有新增时写盘；`edit` 仅在无拒收时写盘；`remove / clear / replace` 无条件写；
+  经 `storage::write_doc_raw` 原子落盘。
+- **前端适配**：`KnowledgeApi` / `SkillsApi` 五法全部异步化；`useKnowledge.ts` /
+  `useSkills.ts` 各新增 `createKnowledgeRemote` / `createSkillsRemote` + 字面 `invoke` bridge
+  （权威镜像；部分入库 + 拒收时仍以 Rust 返回的 docs / skills 为准并回传理由；bridge 抛错时
+  add/edit 转成拒收理由、remove/clear/replace 不脏镜像）。`App.vue` 按 `isDesktop` 选择；
+  `actionExec` 的 knowledge.add / skill.add await；`KnowledgePanel` 导入 await、移除异步；
+  `SessionRail` 存技能 await、移除异步；任务页改资料 / 技能正文 await；`lib.rs` 注册 10 条
+  命令；`tauri-stub.js` 以同形实现写同一 stub 文档。
+- **判据**：Rust `ai::knowledge` +4、`ai::skills` +4 → **282 → 290 条**；TS `useKnowledge` /
+  `useSkills` 各 +3（remote bridge 五命令 / 部分入库与抛错 / 字面 invoke 参数与坏响应兜底）→
+  单测 **3324 → 3330 条 / 178 文件**（3329 passed + 1 skipped）；E2E 条数不变 **255**，既有
+  资料导入 / 技能新增 / AI v1.10 用例加强为断言 `knowledge_add`、`skills_add`、
+  `knowledge_remove`、`skills_remove` 真被调用且不经 `write_doc` 落对应键。顺手把 F-35
+  `超时终止也会收掉孙进程` 用例注入超时 400ms → 2000ms（并行全量跑时 `cmd` wrapper 启动
+  偶发超过 400ms，导致心跳文件尚未生成就被误判失败）。
+- **数字**：E2E **255 条** 不变、受测层分支覆盖 **95.26% → 95.28%**、JS **838.22 → 840.2 kB**、
+  CSS **214.48 kB** 不变、Rust **290 条**。
+- **边界（不得宣称）**：覆盖桌面端记忆 / 资料 / 技能三个纯文本域，**不含**卡片 / 版面 / 设置 /
+  任务账本等其它写路径；web 端仍走 localStorage JS；审批语义与同意边界未变；通用
+  `write_doc` 仍为备份 / 恢复 / 其它域保留；判据④仍为部分成立，不得宣称「绕过 UI 无效」或
+  本地写路径已全部下沉。
+
+### 12.184 F-38 本地写路径下沉 v3：MCP 配置域 Rust 命令（2026-12-25）
+
+- **补哪一格**：`modulo.mcp.v1` 是外部进程的 command / args 与功能总开关，安全敏感；把它的
+  add / update / remove / toggle / gate 整体下沉 Rust（判据④ 本地写路径第三刀）。
+- **Rust 域命令**：新增 `ai/mcp/config.rs` + `config_tests.rs`（`pure.rs` 的
+  `point_count` / `has_control` / `next_id` 升为 `pub(crate)` 复用）。五条命令
+  `mcp_config_add / mcp_config_update / mcp_config_remove / mcp_config_toggle /
+  mcp_config_gate`，统一返回 `{servers, gate, error}`（成功 `error` 为 `null`，拒收为要念给
+  用户听的那句人话且不写盘）。`split_args` / `check_fields` / `validate_draft` 与
+  `mcpCore.ts` 逐字同口径（名字 40 / 命令 260 / 参数 12×260 码点、换行 / NUL / U+2028 /
+  U+2029 / 双引号 / 全角空格拒收、同一文案与顺序）；上限 8、id 取最小空位、新增强制
+  `enabled:true`、update 保留 id / enabled、remove / toggle 无条件写、gate 写入显式 bool；
+  序列化形状 `{version:1, gate, servers}`，经 `storage::write_doc_raw` 原子落盘。
+- **前端适配**：`McpApi` 五个方法全部异步化；`useMcp.ts` 新增 `createMcpRemote` + 字面
+  `invoke` bridge（`mcp_config_*`；权威镜像 servers / gate；error 原样回传、bridge 抛错转文案
+  或不脏旧镜像；坏响应按空列表 / 推导 gate 兜底）。`App.vue` 按 `isDesktop` 选择；
+  `McpSection.vue` 的 submit / removeOne / toggleOne 与 `LoomSection.vue` 的 enableLoom 改为
+  await；`lib.rs` 注册 5 条命令；`tauri-stub.js` 以同形实现写同一 stub 文档。
+- **判据**：Rust `ai::mcp::config` +3 → **290 → 293 条**；TS `useMcp` +7（remote 五命令与
+  权威镜像 / error 与抛错不脏镜像 / 字面 invoke 参数与坏响应兜底）→ 单测 **3330 → 3333 条 /
+  178 文件**（3332 passed + 1 skipped），`useMcp.ts` 分支覆盖保持 100%；E2E 条数不变
+  **255**，MCP 配置面 / 执行半 / 对话坞消费 22 条全绿，既有配置面用例加强为断言
+  `mcp_config_add/remove/toggle/gate` 真被调用、非法输入也真的走到 Rust 命令判定且不经
+  `write_doc` 落 `modulo.mcp.v1`。
+- **数字**：E2E **255 条** 不变、受测层分支覆盖 **95.28% → 95.30%**、JS **840.2 → 841.38 kB**、
+  CSS **214.48 kB** 不变、Rust **293 条**。
+- **边界（不得宣称）**：只覆盖 `modulo.mcp.v1` 配置文档；MCP 执行链
+  （`mcp_confirm` / `mcp_list_tools` / `mcp_call`）行为与审批语义未变；卡片 / 版面 / AI 设置 /
+  任务账本等其它写路径仍在 TS；web 端仍走 localStorage JS；通用 `write_doc` 仍为备份 / 恢复 /
+  其它域保留；判据④仍为部分成立，不得宣称「绕过 UI 无效」或本地写路径已全部下沉。
+
+### 12.185 F-39 MCP 子进程作业对象资源上限 v1（2026-12-25）
+
+- **补哪一格**：F-35 的 Windows Job Object 只设了 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`，
+  PRODUCT 判据④ 仍写着「也无资源配额」；本笔补作业级上限。
+- **实现**：`ai/mcp/containment.rs` 抽 `create_job()` 统一设置三项限额标志：
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`（保生命周期收容）+ `JOB_OBJECT_LIMIT_ACTIVE_PROCESS`
+  （活动进程上限 **64**，含根进程与孙进程）+ `JOB_OBJECT_LIMIT_JOB_MEMORY`（作业提交内存上限
+  **2 GiB**，`MCP_JOB_MEMORY_MAX`）。`spawn_contained` 改用 `create_job()`；`CREATE_SUSPENDED`
+  → assign → resume、失败清理拒绝与非 Windows fail closed 均不变。
+- **判据**：新增 Rust 单测 `作业对象带上限且带杀树标志`，用 `QueryInformationJobObject`
+  回读内核实际接受的三项 flags 与两个限额值 → Rust **293 → 294 条**；既有 MCP 真子进程
+  收容用例（会话结束 / 超时收掉孙进程）在限额下继续通过。TS / E2E 未改。
+- **数字**：单测 **3333 条 / 178 文件** 不变、E2E **255 条** 不变、受测层分支覆盖 **95.30%**
+  不变、JS **841.38 kB** 不变、CSS **214.48 kB** 不变、Rust **293 → 294 条**。
+- **边界（不得宣称）**：限额是固定宽松默认（无 per-server / 用户配置）；只有内存与进程数
+  两项，**没有** CPU / 磁盘 / 网络配额；仍不是权限沙箱（不限制文件系统 / 网络 / 令牌权限）；
+  判据④仍为部分成立，不得宣称完整 OS 沙箱或资源隔离已闭环。
+
+### 12.186 F-40 MCP 配置级显式 env 通道（2026-12-25）
+
+- **补哪一格**：F-30 把 MCP 子进程环境收紧成系统白名单，但 PRODUCT 判据④ 仍记「无配置级显式
+  env 通道」—— 需要自定义环境变量（如代理、路径、调试开关）的 server 没有受控入口。
+- **数据模型**：`McpServer` 新增可选 `env?: Record<string,string>`（空则不写键，旧档形状不变）；
+  表单 `McpDraft.env?: string` 用多行 `KEY=VALUE` 编辑；界面显示「N 个环境变量」。
+- **校验（TS `mcpCore.ts` / `mcpDoc.ts` 与 Rust `pure.rs` / `config.rs` 同口径）**：最多 16 项；
+  key 匹配 `^[A-Za-z_][A-Za-z0-9_]*$` 且 ≤64 字符；value ≤1024 码点、不含 NUL；key/value 去首尾
+  空白；重复 key 按大小写不敏感拒收；`NODE_OPTIONS`（大小写不敏感）不放行（会向子进程注入
+  代码）；坏 env 的盘上条目整条丢弃。拒收文案逐字一致（`第 N 行：…`）。
+- **Rust 应用与指纹**：`wire.rs` 在 `env_clear()` + 系统白名单之后应用显式 env（可覆盖白名单项，
+  另对 `NODE_OPTIONS` 双保险跳过）；`policy::fingerprint` 改为 `command + args + env`（域标记 +
+  长度前缀，env 用 BTreeMap 排序），改 env 旧确认 / 原生列清单授权 / 会话复用全部失效；
+  `McpServerOut` 空 env 不写键；`mcp_config_*` 五条命令形状不变。
+- **前端**：`useMcp` 协议不变（draft 多带 env）；`McpSection` 增加 textarea 与 env 计数、`connKey`
+  纳入 env；`LoomSection` 更新 loom 条目时保留既有 env；`tauri-stub.js` 同形实现 env 解析 / 校验 /
+  保存 / 读取。
+- **判据**：Rust `ai::mcp::config` +1、`ai::mcp::client` +1（真 node 子进程 `--env-echo` 证明
+  显式 env 到达子进程且父进程密钥仍不可见）、`ai::mcp::policy` +1（改 env / 改值指纹变化）→
+  Rust **294 → 297 条**；TS `mcp.test.ts` +4（splitEnv/formatEnv 往返与逐条拒收、validateDraft /
+  add / update / 清空、盘上 env 清洗与序列化）→ 单测 **3333 → 3337 条 / 178 文件**（3336 passed +
+  1 skipped）；E2E 条数不变 **255**，既有配置面用例加强为新增 env 往返 / reload 仍在 / 环境变量
+  计数 / 4 条 env 非法输入走 Rust 命令判定且不写盘。
+- **数字**：E2E **255 条** 不变、受测层分支覆盖 **95.30% → 95.34%**、JS **841.38 → 844.25 kB**、
+  CSS **214.48 → 214.72 kB**、Rust **294 → 297 条**。
+- **边界（不得宣称）**：显式 env 明文存在 `modulo.mcp.v1`（不是凭据库，**别放密钥**）；
+  `NODE_OPTIONS` 不放行但用户仍控制 command / args；仍不是权限沙箱（不限制文件系统 / 网络 /
+  令牌权限）；其它写路径域与审批语义未变；判据④仍为部分成立。
+
+### 12.187 F-41 本地写路径下沉 v4：AI 设置域 Rust 命令（2026-12-25）
+
+- **补哪一格**：`ai-settings.v1`（provider 列表 / autoCorrect / 全局·月度·任务预算）此前由
+  `AiLabSection` 直接 `storage.set`（桌面走通用 `write_doc`）；Rust 早已读这份文档（`ai::settings`），
+  本笔把写侧也收回 Rust 命令。
+- **Rust 域命令**：`ai/settings.rs` + `settings_tests.rs` 新增 `ai_settings_save(providers, autoCorrect,
+  budget)`：逐条校验 / 规范化（id 非空唯一、kind 枚举、baseUrl 走 `validate_base_url`、model 非空、
+  historyChars 2000–200000 整数、tokenBudget 100–10,000,000 整数、单价成对且 0–1,000,000、currency
+  仅 CNY/USD、usageStream 只写 false；预算三字段 100–10,000,000 整数），返回
+  `{providers, autoCorrect, budget}`，经 `storage::write_doc_raw` 原子落盘；`lib.rs` 注册命令；
+  密钥仍只走 `ai_set_key` 凭据库。
+- **前端**：新增 `src/vue/useAiSettings.ts`（`createAiSettings` 本地 / `createAiSettingsRemote` +
+  字面 `invoke` bridge；Rust 为权威镜像）；`App.vue` 创建并 provide 单例，agentRuntime / cron /
+  workflow / agentForeground 的 providers / autoCorrect / budget 改读共享 ref；
+  `AiLabSection` 注入该 API（不再直接 `storage.set`），保存 / 开关 / 预算 / 删除适配 await；
+  `CronPanel` / `SessionRail` 改读共享 ref；`tauri-stub.js` 增 `ai_settings_save` 同形实现。
+- **判据**：Rust `ai::settings` +2 → **297 → 299 条**；TS `useAiSettings.test.ts` +3（本地 save /
+  远端 bridge / 抛错与坏响应兜底）→ 单测 **3337 → 3340 条 / 179 文件**（3339 passed + 1 skipped）；
+  E2E 条数不变 **255**，既有 AI 设置用例加强为断言 `ai_settings_save` 真被调用、错地址零 IPC、
+  配置不再经 `write_doc` 落 `ai-settings.v1`；定向 AI / 定时 / 工作流 / 设置 E2E 28 条通过。
+- **数字**：E2E **255 条** 不变、受测层分支覆盖 **95.34%** 不变、JS **844.25 → 845.37 kB**、
+  CSS **214.72 kB** 不变、Rust **297 → 299 条**。
+- **边界（不得宣称）**：只覆盖 `ai-settings.v1`（密钥不入文档，仍走凭据库）；卡片 / 版面 / 任务账本
+  等写路径仍在 TS；web 端仍走 localStorage JS；审批语义未变；通用 `write_doc` 仍保留；判据④仍为
+  部分成立。

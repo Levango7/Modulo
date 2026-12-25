@@ -15,7 +15,6 @@ import { MCP_DOC_KEY } from './mcp'
 import { ART_DOC_KEY } from './artifactPanel'
 import { TASKS_DOC_KEY } from './tasks'
 import { TASK_QUEUE_DOC_KEY } from './taskQueue'
-import { USAGE_DOC_KEY } from './usageLedger'
 
 /**
  * 桌面壳的数据落盘。
@@ -111,7 +110,6 @@ export const DATA_KEYS: readonly string[] = [
   TASK_QUEUE_DOC_KEY,
   // 本地用量台账（v3）：按月的 token 累计 + 月预算。漏登记的症状是「重开就归零」。
   // 与任务账本同一条取舍：不进备份/同步（显式清单）。
-  USAGE_DOC_KEY,
 ]
 
 

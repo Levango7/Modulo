@@ -27,6 +27,7 @@ import {
   MAX_OUTPUT_TOKENS_MAX,
   MAX_OUTPUT_TOKENS_MIN,
 } from './tokenBudget'
+import type { PriceConfig } from './tokenBudget'
 
 /** 配置文档名。**必须与 Rust 的 `ai::settings::SETTINGS_DOC` 一字不差** —— 它按名字读盘 */
 export const AI_DOC_KEY = 'ai-settings.v1'
@@ -34,6 +35,10 @@ export const AI_DOC_KEY = 'ai-settings.v1'
 /** 契约枚举（与 Rust `ProviderCfg.kind` 同名） */
 export type ProviderKind = 'openai-compatible' | 'ollama'
 export const PROVIDER_KINDS: readonly ProviderKind[] = ['openai-compatible', 'ollama']
+
+/** F-32：单会话 token 上限范围（前端配置字段；0 / 缺省 = 不限） */
+export const TOKEN_BUDGET_MIN = 100
+export const TOKEN_BUDGET_MAX = 10_000_000
 
 export interface AiProvider {
   id: string
@@ -48,11 +53,19 @@ export interface AiProvider {
    */
   historyChars?: number
   /**
-   * 用量计量 v1：为 true 时 Rust 的 `ai_chat` 请求体会带
-   * `stream_options: { include_usage: true }`。缺省 false —— 不认识这个字段的网关
-   * 请求体与老版本逐字一致。
+   * F-32：单会话 token 预算上限（缺省 = 不限）。前端配置字段（Rust 按未知键忽略）；
+   * 只在当前会话内累计 usage 判断，超限拒绝发起新消息。
    */
-  streamUsage?: boolean
+  tokenBudget?: number
+  /**
+   * F-33：流式请求是否带 `stream_options.include_usage`（缺省 true；写 false 才落盘）。
+   * 关掉可兼容不认该字段的服务商，代价是这一路对话用量记未知。
+   */
+  usageStream?: boolean
+  /** F-34：费用估算单价（每百万 token，非负数字；两项都填才算费用；仅前端展示用） */
+  currency?: 'CNY' | 'USD'
+  inputPricePerM?: number
+  outputPricePerM?: number
   /** 上下文预算 v2：模型窗口（tokens）；缺省 = 不启用 token-aware 裁剪（老行为） */
   contextWindow?: number
   /** 上下文预算 v2：单次输出上限（tokens）；配了才发 max_tokens 并从窗口里预留 */
@@ -78,8 +91,14 @@ export interface ProviderDraft {
   supportsTools: boolean
   /** 可空 = 默认 8000；给值就必须在 HISTORY_CHARS_MIN..MAX 内 */
   historyChars?: number
-  /** 用量计量 v1：是否请求流式 usage（默认不勾） */
-  streamUsage?: boolean
+  /** F-32：单会话 token 上限；可空 = 不限，给值必须在 TOKEN_BUDGET_MIN..MAX 内 */
+  tokenBudget?: number
+  /** F-33：是否请求流式 usage 统计（缺省 true；仅 false 落盘） */
+  usageStream?: boolean
+  /** F-34：费用估算单价（两项同时给才生效；货币留空 = CNY） */
+  currency?: 'CNY' | 'USD'
+  inputPricePerM?: number
+  outputPricePerM?: number
   /** 上下文预算 v2：模型窗口（tokens，可空 = 不启用） */
   contextWindow?: number
   /** 上下文预算 v2：输出上限（tokens，可空 = 不设 max_tokens） */
@@ -168,6 +187,31 @@ export function checkDraft(draft: ProviderDraft): string | null {
   ) {
     return '输出上限必须小于上下文窗口'
   }
+  if (
+    draft.tokenBudget !== undefined &&
+    (!Number.isInteger(draft.tokenBudget) ||
+      draft.tokenBudget < TOKEN_BUDGET_MIN ||
+      draft.tokenBudget > TOKEN_BUDGET_MAX)
+  ) {
+    return `token 上限需为 ${TOKEN_BUDGET_MIN}–${TOKEN_BUDGET_MAX} 的整数（留空 = 不限）`
+  }
+  const hasInputPrice = draft.inputPricePerM !== undefined
+  const hasOutputPrice = draft.outputPricePerM !== undefined
+  if (hasInputPrice || hasOutputPrice) {
+    if (!hasInputPrice || !hasOutputPrice) {
+      return '输入 / 输出单价需同时填写（每百万 token 价格，都留空 = 不显示费用）'
+    }
+    if (
+      !Number.isFinite(draft.inputPricePerM) ||
+      !Number.isFinite(draft.outputPricePerM) ||
+      draft.inputPricePerM! < 0 ||
+      draft.outputPricePerM! < 0 ||
+      draft.inputPricePerM! > 1_000_000 ||
+      draft.outputPricePerM! > 1_000_000
+    ) {
+      return '单价需为 0–1,000,000 的数字（每百万 token）'
+    }
+  }
   return null
 }
 
@@ -189,6 +233,78 @@ function asIntInRange(v: unknown, min: number, max: number): number | undefined 
   if (typeof v !== 'number' || !Number.isFinite(v) || !Number.isInteger(v)) return undefined
   if (v < min || v > max) return undefined
   return v
+}
+
+/** F-32：token 上限只认范围内的整数；缺键 / 坏值 / 超界都不猜，按不限处理 */
+function asTokenBudget(v: unknown): number | undefined {
+  if (typeof v !== 'number' || !Number.isFinite(v) || !Number.isInteger(v)) return undefined
+  if (v < TOKEN_BUDGET_MIN || v > TOKEN_BUDGET_MAX) return undefined
+  return v
+}
+
+/** F-34：单价只认 0..1e6 的有限数（允许小数，如 0.5 元/百万）；否则 undefined */
+function asPrice(v: unknown): number | undefined {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1_000_000) return undefined
+  return v
+}
+
+function asCurrency(v: unknown): 'CNY' | 'USD' | undefined {
+  return v === 'USD' ? 'USD' : v === 'CNY' ? 'CNY' : undefined
+}
+
+/** F-34：价格字段只在输入 / 输出单价都合法时成组返回（单边/坏值整组丢弃） */
+function priceFields(src: {
+  currency?: unknown
+  inputPricePerM?: unknown
+  outputPricePerM?: unknown
+} | null | undefined): Pick<AiProvider, 'currency' | 'inputPricePerM' | 'outputPricePerM'> {
+  if (!src) return {}
+  const inputPricePerM = asPrice(src.inputPricePerM)
+  const outputPricePerM = asPrice(src.outputPricePerM)
+  if (inputPricePerM === undefined || outputPricePerM === undefined) return {}
+  const currency = asCurrency(src.currency)
+  return { inputPricePerM, outputPricePerM, ...(currency ? { currency } : {}) }
+}
+
+/** F-34：provider 的可用单价配置（给费用估算用；没配返回 null） */
+export function providerPrice(
+  p: Pick<AiProvider, 'currency' | 'inputPricePerM' | 'outputPricePerM'> | null | undefined,
+): PriceConfig | null {
+  const f = priceFields(p)
+  if (f.inputPricePerM === undefined || f.outputPricePerM === undefined) return null
+  return {
+    currency: f.currency === 'USD' ? 'USD' : 'CNY',
+    inputPerM: f.inputPricePerM,
+    outputPerM: f.outputPricePerM,
+  }
+}
+
+/** F-34：顶层预算配置（存在同一份 AI 文档；与 provider 列表读侧分开） */
+export interface AiBudgetConfig {
+  globalTokenBudget?: number
+  monthlyTokenBudget?: number
+  taskTokenBudget?: number
+}
+
+/** F-34：读顶层预算（坏值 / 缺键都丢；范围同 TOKEN_BUDGET_MIN..MAX） */
+export function parseAiBudget(raw: string | null): AiBudgetConfig {
+  if (!raw) return {}
+  let obj: unknown
+  try {
+    obj = JSON.parse(raw)
+  } catch {
+    return {}
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {}
+  const o = obj as Record<string, unknown>
+  const out: AiBudgetConfig = {}
+  const g = asTokenBudget(o.globalTokenBudget)
+  const m = asTokenBudget(o.monthlyTokenBudget)
+  const t = asTokenBudget(o.taskTokenBudget)
+  if (g !== undefined) out.globalTokenBudget = g
+  if (m !== undefined) out.monthlyTokenBudget = m
+  if (t !== undefined) out.taskTokenBudget = t
+  return out
 }
 
 /**
@@ -217,9 +333,9 @@ export function parseAiDoc(raw: string | null): AiProvider[] {
     if (!id || seen.has(id)) continue
     seen.add(id)
     const historyChars = asHistoryChars(o.historyChars)
-    const streamUsage = o.streamUsage === true
     const contextWindow = asIntInRange(o.contextWindow, CONTEXT_WINDOW_MIN, CONTEXT_WINDOW_MAX)
     const maxOutputTokens = asIntInRange(o.maxOutputTokens, MAX_OUTPUT_TOKENS_MIN, MAX_OUTPUT_TOKENS_MAX)
+    const tokenBudget = asTokenBudget(o.tokenBudget)
     out.push({
       id,
       kind: asKind(o.kind),
@@ -227,9 +343,11 @@ export function parseAiDoc(raw: string | null): AiProvider[] {
       model: asText(o.model),
       supportsTools: o.supportsTools === true,
       ...(historyChars !== undefined ? { historyChars } : {}),
-      ...(streamUsage ? { streamUsage: true } : {}),
       ...(contextWindow !== undefined ? { contextWindow } : {}),
       ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+      ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+      ...(o.usageStream === false ? { usageStream: false } : {}),
+      ...priceFields(o),
     })
   }
   return out
@@ -258,12 +376,20 @@ export function parseAiAutoCorrect(raw: string | null): boolean {
  * 悄悄带回去。`historyChars` 是 C12 的前端配置字段（Rust `ProviderCfg` 按未知键忽略），
  * 只有设置过才写 —— 老文档的形状逐字不变。`autoCorrect`（F-20）同理：只在打开时写 true。
  */
-export function serializeAiDoc(list: readonly AiProvider[], autoCorrect = false): string {
+export function serializeAiDoc(
+  list: readonly AiProvider[],
+  autoCorrect = false,
+  budget: AiBudgetConfig = {},
+): string {
+  const globalTokenBudget = asTokenBudget(budget.globalTokenBudget)
+  const monthlyTokenBudget = asTokenBudget(budget.monthlyTokenBudget)
+  const taskTokenBudget = asTokenBudget(budget.taskTokenBudget)
   return JSON.stringify({
     providers: list.map((p) => {
       const historyChars = asHistoryChars(p.historyChars)
       const contextWindow = asIntInRange(p.contextWindow, CONTEXT_WINDOW_MIN, CONTEXT_WINDOW_MAX)
       const maxOutputTokens = asIntInRange(p.maxOutputTokens, MAX_OUTPUT_TOKENS_MIN, MAX_OUTPUT_TOKENS_MAX)
+      const tokenBudget = asTokenBudget(p.tokenBudget)
       return {
         id: p.id,
         kind: p.kind,
@@ -271,12 +397,17 @@ export function serializeAiDoc(list: readonly AiProvider[], autoCorrect = false)
         model: p.model,
         supportsTools: p.supportsTools,
         ...(historyChars !== undefined ? { historyChars } : {}),
-        ...(p.streamUsage === true ? { streamUsage: true } : {}),
         ...(contextWindow !== undefined ? { contextWindow } : {}),
         ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+        ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+        ...(p.usageStream === false ? { usageStream: false } : {}),
+        ...priceFields(p),
       }
     }),
     ...(autoCorrect ? { autoCorrect: true } : {}),
+    ...(globalTokenBudget !== undefined ? { globalTokenBudget } : {}),
+    ...(monthlyTokenBudget !== undefined ? { monthlyTokenBudget } : {}),
+    ...(taskTokenBudget !== undefined ? { taskTokenBudget } : {}),
   })
 }
 
@@ -301,6 +432,7 @@ export function addProvider(list: readonly AiProvider[], id: string, draft: Prov
   const historyChars = asHistoryChars(draft.historyChars)
   const contextWindow = asIntInRange(draft.contextWindow, CONTEXT_WINDOW_MIN, CONTEXT_WINDOW_MAX)
   const maxOutputTokens = asIntInRange(draft.maxOutputTokens, MAX_OUTPUT_TOKENS_MIN, MAX_OUTPUT_TOKENS_MAX)
+  const tokenBudget = asTokenBudget(draft.tokenBudget)
   return [
     ...list,
     {
@@ -310,9 +442,11 @@ export function addProvider(list: readonly AiProvider[], id: string, draft: Prov
       model: draft.model.trim(),
       supportsTools: draft.supportsTools,
       ...(historyChars !== undefined ? { historyChars } : {}),
-      ...(draft.streamUsage === true ? { streamUsage: true } : {}),
       ...(contextWindow !== undefined ? { contextWindow } : {}),
       ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+      ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+      ...(draft.usageStream === false ? { usageStream: false } : {}),
+      ...priceFields(draft),
     },
   ]
 }
@@ -326,6 +460,7 @@ export function updateProvider(list: readonly AiProvider[], id: string, draft: P
   const historyChars = asHistoryChars(draft.historyChars)
   const contextWindow = asIntInRange(draft.contextWindow, CONTEXT_WINDOW_MIN, CONTEXT_WINDOW_MAX)
   const maxOutputTokens = asIntInRange(draft.maxOutputTokens, MAX_OUTPUT_TOKENS_MIN, MAX_OUTPUT_TOKENS_MAX)
+  const tokenBudget = asTokenBudget(draft.tokenBudget)
   return list.map((p) =>
     p.id === id
       ? {
@@ -335,9 +470,11 @@ export function updateProvider(list: readonly AiProvider[], id: string, draft: P
           model: draft.model.trim(),
           supportsTools: draft.supportsTools,
           ...(historyChars !== undefined ? { historyChars } : {}),
-          ...(draft.streamUsage === true ? { streamUsage: true } : {}),
           ...(contextWindow !== undefined ? { contextWindow } : {}),
           ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+          ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+          ...(draft.usageStream === false ? { usageStream: false } : {}),
+          ...priceFields(draft),
         }
       : p,
   )

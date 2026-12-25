@@ -20,7 +20,6 @@ import { computed, inject, nextTick, ref, type Ref } from 'vue'
 import type { AiSessionsApi } from '../useAiSessions'
 import type { CommandBus } from '../commandBus'
 import type { TasksApi } from '../useTasks'
-import type { UsageLedgerApi } from '../useUsageLedger'
 import type { ScheduledApproval, ScheduledApprovalsApi } from '../scheduledAgent'
 import type { Task, TaskArtifact, TaskCorrection, TaskResumeRequest } from '../tasks'
 import {
@@ -36,8 +35,6 @@ import {
   resumePrompt,
   runDuration,
   runListLabel,
-  taskUsageTotal,
-  usageText,
   type ArtifactTarget,
   type TaskRun,
   type ToolTrace,
@@ -46,8 +43,6 @@ import { PLAN_STATUS_LABEL, planSummary, type PlanStep } from '../plan'
 import { isDesktop } from '../useShell'
 
 const api = inject<TasksApi | null>('tasks', null)
-/** v3：本地月用量台账（App 提供；没有就隐藏本月行）。 */
-const usageLedger = inject<UsageLedgerApi | null>('usageLedger', null)
 const sessions = inject<AiSessionsApi | null>('aiSessions', null)
 const bus = inject<CommandBus | null>('commandBus', null)
 /** B2b：只读窄口 —— 判断「查看会话」是不是正在跑的同一条（不拿宿主控件面） */
@@ -76,27 +71,12 @@ const artifactTarget = inject<{
 const artifactEdit = inject<{
   canEdit: (t: ArtifactTarget) => boolean
   value: (t: ArtifactTarget) => string | null
-  save: (t: ArtifactTarget, text: string) => string | null
+  save: (t: ArtifactTarget, text: string) => string | null | Promise<string | null>
 } | null>('artifactEdit', null)
 
 const list = computed(() => api?.tasks.value ?? [])
-const monthUsageText = computed(() => {
-  const m = usageLedger?.month.value
-  return m ? usageText(m) : null
-})
-const monthBudgetText = computed<string | null>(() => {
-  const s = usageLedger?.state.value
-  if (!s || s.budget === null) return null
-  return `月预算 ${s.budget.toLocaleString('en-US')} tokens（已用 ${s.usedPercent ?? 0}%${s.over ? '，已超出' : ''}）`
-})
 const confirm = ref<string | null>(null)
 const openRuns = ref<string | null>(null)
-
-/** 任务行上的累计用量（没有一次 run 回报过 usage ⇒ null，界面不显示）。 */
-function taskUsageLine(t: Task): string | null {
-  const u = taskUsageTotal(t)
-  return u ? usageText(u) : null
-}
 
 function toggleRuns(id: string): void {
   openRuns.value = openRuns.value === id ? null : id
@@ -156,9 +136,9 @@ function cancelEditArtifact(): void {
   editError.value = null
 }
 
-function saveEditArtifact(a: TaskArtifact): void {
+async function saveEditArtifact(a: TaskArtifact): Promise<void> {
   if (!a.target || !artifactEdit) return
-  const err = artifactEdit.save(a.target, editDraft.value)
+  const err = await artifactEdit.save(a.target, editDraft.value)
   if (err) {
     editError.value = err
     return
@@ -399,9 +379,6 @@ async function resume(t: Task): Promise<void> {
           </li>
         </ul>
       </section>
-      <p v-if="monthUsageText" class="tp-note" data-month-usage>
-        本月累计：{{ monthUsageText }}<template v-if="monthBudgetText"> · {{ monthBudgetText }}</template>
-      </p>
       <p v-if="!list.length" class="tp-empty" data-task-empty>
         还没有任务。开一段对话、说出你想让它做的事，这里就会多一条。
       </p>
@@ -417,7 +394,7 @@ async function resume(t: Task): Promise<void> {
           已自动纠正 1 次{{ t.verification?.ok ? '，随后通过核验' : '' }}
         </p>
         <p v-if="lastTools(t)" class="tp-tools" :data-task-tools="t.id">{{ lastTools(t) }}</p>
-        <p v-if="taskUsageLine(t)" class="tp-tools" :data-task-usage="t.id">累计用量：{{ taskUsageLine(t) }}</p>
+        <p v-if="t.usage" class="tp-tools" :data-task-usage="t.id">token 用量：{{ t.usage.totalTokens }}</p>
         <div v-if="t.plan?.length" class="tp-plan" :data-task-plan="t.id">
           <span class="tp-plan-head">
             计划：{{ t.plan.filter((s) => s.status === 'done').length }} / {{ t.plan.length }} 完成
@@ -561,7 +538,6 @@ async function resume(t: Task): Promise<void> {
               >
                 上次停在工具循环第 {{ r.checkpoint.round }} 轮 · {{ r.checkpoint.pending.length }} 条工具结果没回灌
               </p>
-              <p v-if="r.usage" class="tp-run-usage" :data-run-usage="t.id + ':' + i">用量：{{ usageText(r.usage) }}</p>
               <!-- F-16：这次运行的动作计划（采纳后逐条写回状态；与执行链同一次运行） -->
               <details v-if="runPlan(r).length" class="tp-run-plan" :data-run-plan="t.id + ':' + i">
                 <summary>

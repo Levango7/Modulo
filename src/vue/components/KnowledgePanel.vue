@@ -78,7 +78,7 @@ async function onPicked(e: Event): Promise<void> {
       screen.rejected.push(`${f.name} 读不出来（可能不是文本文件）`)
     }
   }
-  const why = [...screen.rejected, ...(knowledge?.add(read) ?? [])]
+  const why = [...screen.rejected, ...((await knowledge?.add(read)) ?? [])]
   if (!why.length) {
     docNotice.value = null
     return
@@ -123,7 +123,7 @@ function dropDoc(id: string, e: MouseEvent): void {
   }
   disarm()
   if (openDoc.value === id) openDoc.value = null
-  knowledge?.remove(id)
+  void knowledge?.remove(id)
 }
 
 onBeforeUnmount(disarm)

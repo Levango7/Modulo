@@ -16,6 +16,7 @@ import {
   charsLabel,
   compactHistory,
   contextBlock,
+  contextReceipt,
   contextUsage,
   excerptFor,
   filesSummary,
@@ -240,28 +241,6 @@ describe('normalizeEvent：一帧 → 事件数组（唯一的解析入口）', 
       { t: 'error', message: '模型服务报了个错，但没给原因' },
     ])
     expect(normalizeEvent({ t: 'error' })).toEqual([{ t: 'error', message: '模型服务报了个错，但没给原因' }])
-  })
-
-  it('usage：只收非负有限数、向下取整、坏值按 0；不是对象就忽略（不打断流）', () => {
-    expect(
-      normalizeEvent({ t: 'usage', usage: { promptTokens: 120.9, completionTokens: 30, totalTokens: 150 } }),
-    ).toEqual([{ t: 'usage', usage: { promptTokens: 120, completionTokens: 30, totalTokens: 150 } }])
-    expect(
-      normalizeEvent({ t: 'usage', usage: { promptTokens: -1, completionTokens: 'x', totalTokens: NaN } }),
-    ).toEqual([{ t: 'usage', usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } }])
-    expect(normalizeEvent({ t: 'usage', usage: { promptTokens: Number.POSITIVE_INFINITY } })).toEqual([
-      { t: 'usage', usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 } },
-    ])
-    expect(normalizeEvent({ t: 'usage', usage: null })).toEqual([])
-    expect(normalizeEvent({ t: 'usage' })).toEqual([])
-    // usage 不动气泡 / 不动时间线（它只进任务账本）
-    const streaming = turn({ status: 'streaming' })
-    expect(applyEvent(streaming, { t: 'usage', usage: { promptTokens: 1, completionTokens: 2, totalTokens: 3 } })).toBe(
-      streaming,
-    )
-    expect(applyToolEvent(undefined, { t: 'usage', usage: { promptTokens: 1, completionTokens: 2, totalTokens: 3 } })).toBe(
-      TOOL_STATE_EMPTY,
-    )
   })
 
   it('旧形状 {delta,done,error}（≤0.8.12）仍能读：错的帧拆成 error + done{reason:error}', () => {
@@ -709,6 +688,49 @@ describe('组装请求', () => {
     const u2 = contextUsage([choice()], () => 'x'.repeat(5000))
     expect(u2.over, '5000 字远超 2000 预算 ⇒ over').toBe(true)
     expect(u2.cards).toBe(1)
+  })
+})
+
+describe('F-31：上下文来源回执（RAG 溯源 v1）', () => {
+  const chip = choice({ id: 'd1', module: 'knowledge', title: '验收清单.md', label: '验收清单.md' })
+  const file = { name: 'a.txt', content: 'x', chars: 1, truncated: true }
+
+  it('什么都没带 → null（不渲染空气回执）', () => {
+    expect(contextReceipt([], [], [], () => '')).toBeNull()
+  })
+
+  it('chip + 附件 + 记忆照实记；引用块超预算标 truncated', () => {
+    const r = contextReceipt([chip], [file], [{ id: 'm1', text: '偏好', at: 1 }], () => '正文')!
+    expect(r).toEqual({
+      chips: [chip],
+      files: [{ name: 'a.txt', chars: 1, truncated: true }],
+      memory: { included: 1, total: 1 },
+      truncated: false,
+    })
+    const over = contextReceipt([chip], [], [], () => 'x'.repeat(5000))!
+    expect(over.truncated).toBe(true)
+    expect(over.memory).toEqual({ included: 0, total: 0 })
+  })
+
+  it('只带文件 / 只带记忆也能成立（chips 为空不是 null）', () => {
+    expect(contextReceipt([], [file], [], () => '')?.files).toEqual([
+      { name: 'a.txt', chars: 1, truncated: true },
+    ])
+    const memOnly = contextReceipt([], [], [{ id: 'm1', text: '偏好', at: 1 }], () => '')!
+    expect(memOnly.chips).toEqual([])
+    expect(memOnly.memory).toEqual({ included: 1, total: 1 })
+  })
+
+  it('记忆超预算：included < total 如实标注入了几条', () => {
+    const entries = Array.from({ length: 30 }, (_, i) => ({
+      id: `m${i}`,
+      text: `记忆条目第 ${i} 号` + '长'.repeat(150),
+      at: 1,
+    }))
+    const r = contextReceipt([], [], entries, () => '')!
+    expect(r.memory.total).toBe(30)
+    expect(r.memory.included).toBeGreaterThan(0)
+    expect(r.memory.included).toBeLessThan(30)
   })
 })
 
@@ -1328,5 +1350,58 @@ describe('标准工具消息协议 applyNativeToolProtocol（2026-12-21）', () 
     expect(out[0]).toMatchObject({ role: 'assistant', content: '被裁掉' })
     expect(out[0]!.tool_calls[0]).toMatchObject({ id: 'call_1' })
     expect(out[1]).toMatchObject({ role: 'tool', tool_call_id: 'call_1' })
+  })
+})
+
+describe('F-32 usage 事件（done.usage）', () => {
+  it('done 带合法 usage：normalizeEvent 保留、applyEvent 挂到 turn 上', () => {
+    const evs = normalizeEvent({
+      t: 'done',
+      reason: 'stop',
+      usage: { promptTokens: 12, completionTokens: 5, totalTokens: 17 },
+    })
+    expect(evs).toEqual([
+      { t: 'done', reason: 'stop', usage: { promptTokens: 12, completionTokens: 5, totalTokens: 17 } },
+    ])
+    const t = applyEvent(
+      turn({ role: 'assistant', content: '答', status: 'streaming' }),
+      evs[0] as AiEvent,
+    )
+    expect(t.status).toBe('done')
+    expect(t.usage).toEqual({ promptTokens: 12, completionTokens: 5, totalTokens: 17 })
+  })
+
+  it('done 无 usage / 坏 usage：不写 usage 键（旧形状不变）；applyEvent 不覆盖已有 usage', () => {
+    expect(normalizeEvent({ t: 'done', reason: 'stop' })).toEqual([{ t: 'done', reason: 'stop' }])
+    expect(normalizeEvent({ t: 'done', reason: 'stop', usage: { oops: 1 } })).toEqual([
+      { t: 'done', reason: 'stop' },
+    ])
+    const existed = { promptTokens: 1, completionTokens: 1, totalTokens: 2 }
+    const t = applyEvent(
+      turn({ role: 'assistant', status: 'streaming', usage: existed }),
+      { t: 'done', reason: 'stop' },
+    )
+    expect(t.status).toBe('done')
+    expect(t.usage).toEqual(existed)
+  })
+})
+
+describe('F-33 历史 usage 还原', () => {
+  it('turnsFromHistory 把 assistant 的 usage 校验后挂回；user / 旧档 / 坏 usage 不挂', () => {
+    const turns = turnsFromHistory([
+      { role: 'user', content: '问', ts: 1, usage: { promptTokens: 99 } },
+      {
+        role: 'assistant',
+        content: '答',
+        ts: 2,
+        usage: { promptTokens: 12, completionTokens: 5, totalTokens: 17 },
+      },
+      { role: 'assistant', content: '旧的', ts: 3 },
+      { role: 'assistant', content: '坏的', ts: 4, usage: { oops: 1 } },
+    ])
+    expect(turns[0]!.usage).toBeUndefined()
+    expect(turns[1]!.usage).toEqual({ promptTokens: 12, completionTokens: 5, totalTokens: 17 })
+    expect(turns[2]!.usage).toBeUndefined()
+    expect(turns[3]!.usage).toBeUndefined()
   })
 })

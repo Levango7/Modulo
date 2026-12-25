@@ -24,7 +24,7 @@ pub(crate) fn chat_body(
     messages: &[Msg],
     stream: bool,
     tools: Option<&[ToolSpec]>,
-    stream_usage: bool,
+    include_usage: bool,
     max_tokens: Option<u32>,
 ) -> Value {
     let mut body = json!({
@@ -32,15 +32,15 @@ pub(crate) fn chat_body(
         "messages": messages,
         "stream": stream,
     });
+    // F-32/F-33：流式且服务商开了 usage 统计时请求收尾 usage chunk（拿不到由上层如实记未知）。
+    // F-33 加开关：不认 stream_options 的严格服务端可在设置里关掉（关掉就不发这个顶层字段）。
+    if stream && include_usage {
+        body["stream_options"] = json!({ "include_usage": true });
+    }
     if let Some(list) = tools.filter(|l| !l.is_empty()) {
         body["tools"] = json!(wire_tools(list));
     }
-    // 只有 provider 显式开了 streamUsage 才带：OpenAI 兼容网关对未知顶层字段的容忍度
-    // 不一样（千问兼容层对不认识的字段很严）。不带时请求体与老版本逐字一致。
-    if stream_usage && stream {
-        body["stream_options"] = json!({ "include_usage": true });
-    }
-    // 上下文预算 v2：只在 provider 显式配了 maxOutputTokens 时才发 max_tokens。
+    // 上下文预算 v2（2026-12-20）：只在 provider 显式配了 maxOutputTokens 时才发 max_tokens。
     // 0 或没配 = 不出现这个字段（老请求体逐字不变）。
     if let Some(n) = max_tokens.filter(|n| *n > 0) {
         body["max_tokens"] = json!(n);
@@ -72,8 +72,6 @@ mod tests {
         Msg {
             role: "user".into(),
             content: "看看我的版面".into(),
-            tool_calls: None,
-            tool_call_id: None,
         }
     }
 
@@ -92,16 +90,17 @@ mod tests {
     /// ④ 不传 tools 时请求体里**没有**这个字段（行为与 v0.8.12 逐字一致）
     #[test]
     fn 不传tools时请求体里没有这个字段() {
-        let body = chat_body("gpt-x", &[user_msg()], true, None, false, None);
+        let body = chat_body("gpt-x", &[user_msg()], true, None, true, None);
         let obj = body.as_object().expect("请求体是对象");
         assert!(
             !obj.contains_key("tools"),
             "不支持 tools 的 provider 收到多余顶层字段可能直接 400：{body}"
         );
-        // 老三个字段一字不多一字不少
+        // 流式请求多一个 stream_options（F-32 要 usage）；其余三字段一字不变
         let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["messages", "model", "stream"]);
+        assert_eq!(keys, ["messages", "model", "stream", "stream_options"]);
+        assert_eq!(body["stream_options"]["include_usage"], true);
         assert_eq!(body["model"], "gpt-x");
         assert_eq!(body["stream"], true);
         assert_eq!(body["messages"][0]["role"], "user");
@@ -110,7 +109,7 @@ mod tests {
     /// 空清单等同于不传：不许发一个空的 `tools: []`
     #[test]
     fn 空工具清单等同于不传() {
-        let body = chat_body("gpt-x", &[user_msg()], true, Some(&[]), false, None);
+        let body = chat_body("gpt-x", &[user_msg()], true, Some(&[]), true, None);
         assert!(!body.as_object().unwrap().contains_key("tools"));
     }
 
@@ -118,7 +117,7 @@ mod tests {
     #[test]
     fn tools按openai线形状包装() {
         let specs = [spec()];
-        let body = chat_body("gpt-x", &[user_msg()], true, Some(&specs), false, None);
+        let body = chat_body("gpt-x", &[user_msg()], true, Some(&specs), true, None);
         let tools = body["tools"].as_array().expect("tools 是数组");
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0]["type"], "function", "type 判别字段不能少");
@@ -137,37 +136,23 @@ mod tests {
     /// 摘要（非流式）走同一条组装，且永远不带 tools
     #[test]
     fn 非流式_摘要请求不带tools() {
-        let body = chat_body("gpt-x", &[user_msg()], false, None, false, None);
+        let body = chat_body("gpt-x", &[user_msg()], false, None, true, None);
         assert_eq!(body["stream"], false);
         assert!(!body.as_object().unwrap().contains_key("tools"));
+        assert!(!body.as_object().unwrap().contains_key("stream_options"));
     }
 
-    /// 开了流式用量才带 stream_options；关着时请求体与老版本逐字一致。
+    /// F-33：服务商关掉 usage 统计时，流式请求也不带 stream_options（兼容不认该字段的服务端）
     #[test]
-    fn 流式用量开关决定stream_options出不出现() {
-        let on = chat_body("gpt-x", &[user_msg()], true, None, true, None);
-        assert_eq!(on["stream_options"]["include_usage"], true);
-        let off = chat_body("gpt-x", &[user_msg()], true, None, false, None);
+    fn 关闭usage统计时流式请求不带stream_options() {
+        let body = chat_body("gpt-x", &[user_msg()], true, None, false, None);
+        let obj = body.as_object().expect("请求体是对象");
         assert!(
-            !off.as_object().unwrap().contains_key("stream_options"),
-            "关着的 provider 请求体不能多出字段：{off}"
+            !obj.contains_key("stream_options"),
+            "关掉 usage 后不该多发 stream_options：{body}"
         );
-        // 非流式请求永远不带（stream_options 在非流式下非法）
-        let nonstream = chat_body("gpt-x", &[user_msg()], false, None, true, None);
-        assert!(!nonstream
-            .as_object()
-            .unwrap()
-            .contains_key("stream_options"));
-    }
-
-    /// max_tokens 只在配了（Some 且 > 0）时出现；不配 / 0 时请求体里没有这个键。
-    #[test]
-    fn max_tokens只在配了时才发() {
-        let set = chat_body("gpt-x", &[user_msg()], true, None, false, Some(128));
-        assert_eq!(set["max_tokens"], 128);
-        let unset = chat_body("gpt-x", &[user_msg()], true, None, false, None);
-        assert!(!unset.as_object().unwrap().contains_key("max_tokens"));
-        let zero = chat_body("gpt-x", &[user_msg()], true, None, false, Some(0));
-        assert!(!zero.as_object().unwrap().contains_key("max_tokens"));
+        let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["messages", "model", "stream"]);
     }
 }

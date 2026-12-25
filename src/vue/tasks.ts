@@ -57,8 +57,6 @@ export const TASK_ARTIFACT_TARGET_ID_MAX = 64
 /** F-28：追加式更正的上限与正文帽（不改原产物，只在后面追一条） */
 export const TASK_CORRECTIONS_MAX = 20
 export const TASK_CORRECTION_TEXT_MAX = 120
-/** 用量计量 v1：单个数字的钳制上限（防坏档 / 溢出；正常用量远小于它） */
-export const RUN_USAGE_MAX = 1_000_000_000_000
 /** Loop v2：run.rounds（最后一次请求的轮次号，1 起）的钳制上限（只防坏档） */
 export const TASK_RUN_ROUNDS_MAX = 1_000_000
 /** Loop v2：单次运行保留多少条「已成功执行的 tool call」幂等键（环形保留最近的） */
@@ -151,6 +149,11 @@ export interface TaskCorrection {
   artifactId: string
   text: string
   at: number
+}
+
+/** F-34：任务级累计 token 用量（只累计服务端返回的 usage；没有 total 的轮次不计） */
+export interface TaskUsage {
+  totalTokens: number
 }
 
 /**
@@ -285,8 +288,6 @@ export interface TaskRun {
   okTools?: string[]
   /** F-16：这次运行里被采纳的动作计划（可选；旧档没有字段 = 无计划） */
   plan?: PlanStep[]
-  /** 用量计量 v1：本次运行里所有模型调用的 token 合计（旧档没有 = 无用量） */
-  usage?: RunUsage
   /** Loop v2：本次运行最后一次请求的 round 号（1 起；含收尾总结轮）——旧档没有 = 未知 */
   rounds?: number
   /**
@@ -313,24 +314,6 @@ export interface TaskRunCheckpoint {
   at: number
 }
 
-/**
- * 一次运行累计的 token 用量（2026-12-20）。
- * 数字只来自服务端 `usage`（`aiChat.TokenUsage`）；`calls` 是实际回报过用量的调用次数。
- */
-export interface RunUsage {
-  promptTokens: number
-  completionTokens: number
-  totalTokens: number
-  calls: number
-}
-
-/** 一次 `usage` 事件的三数（与 `aiChat.TokenUsage` 同形；tasks.ts 不 import aiChat，避免环） */
-export interface UsageDelta {
-  promptTokens: number
-  completionTokens: number
-  totalTokens: number
-}
-
 export interface Task {
   id: string
   /** 用户那条消息（截到 TASK_GOAL_MAX）—— 任务页只显示它，不复制消息正文 */
@@ -347,6 +330,8 @@ export interface Task {
   artifacts?: TaskArtifact[]
   /** F-28：产物的追加式更正 / 备注（只增不改；可选，旧档没有字段 = 无） */
   corrections?: TaskCorrection[]
+  /** F-34：任务级累计 token 用量（可选，旧档没有字段 = 未记录） */
+  usage?: TaskUsage
   /** 2026-12-08：最近一次完成前核验（可选，旧档没有字段 = 未核验） */
   verification?: TaskVerification
   /** F-19：任务级验收条件（可选，旧档没有字段 = 不启用） */
@@ -575,23 +560,6 @@ function cleanToolTrace(v: unknown): ToolTrace | null {
   return trace
 }
 
-/** 读档清洗：四个数只收非负有限数；坏形状整条丢弃；上限钳到 `RUN_USAGE_MAX`。 */
-function cleanRunUsage(v: unknown): RunUsage | undefined {
-  if (!isRec(v)) return undefined
-  const promptTokens = num(v.promptTokens)
-  const completionTokens = num(v.completionTokens)
-  const totalTokens = num(v.totalTokens)
-  if (promptTokens === null || completionTokens === null || totalTokens === null) return undefined
-  const calls = num(v.calls)
-  const cap = (n: number): number => Math.min(RUN_USAGE_MAX, Math.floor(n))
-  return {
-    promptTokens: cap(promptTokens),
-    completionTokens: cap(completionTokens),
-    totalTokens: cap(totalTokens),
-    calls: calls === null || calls < 1 ? 1 : cap(calls),
-  }
-}
-
 /** Loop v2 checkpoint 读档清洗：坏形状 / 坏 round / 空 pending ⇒ undefined（丢字段不丢 run）。 */
 function cleanRunCheckpoint(v: unknown): TaskRunCheckpoint | undefined {
   if (!isRec(v)) return undefined
@@ -628,7 +596,6 @@ function cleanRun(v: unknown): TaskRun | null {
   }
   // F-16：坏步骤丢它自己、序号重排；旧档没有 plan 键 = 无计划（不是坏 run）
   const plan = sanitizePlan(v.plan)
-  const usage = cleanRunUsage(v.usage)
   const rawRounds = num(v.rounds)
   const rawLabel = typeof v.label === 'string' ? v.label.replace(/\s+/g, ' ').trim() : ''
   const label = Array.from(rawLabel).slice(0, TASK_RUN_LABEL_MAX).join('')
@@ -656,7 +623,6 @@ function cleanRun(v: unknown): TaskRun | null {
     ...(tools.length ? { tools: tools.slice(-TASK_RUN_TOOLS_MAX) } : {}),
     ...(okUnique.length ? { okTools: okUnique } : {}),
     ...(plan.length ? { plan } : {}),
-    ...(usage ? { usage } : {}),
     ...(rawRounds !== null && rawRounds >= 1
       ? { rounds: Math.min(TASK_RUN_ROUNDS_MAX, Math.floor(rawRounds)) }
       : {}),
@@ -817,6 +783,35 @@ function cleanCorrections(v: unknown, artifactIds: ReadonlySet<string>): TaskCor
     out.push({ id, artifactId: x.artifactId, text, at })
   }
   return out.length ? out : undefined
+}
+
+/** 读档清洗：任务用量只认非负安全整数的 totalTokens；坏值整个丢掉。 */
+function cleanTaskUsage(v: unknown): TaskUsage | undefined {
+  if (!isRec(v)) return undefined
+  const total = v.totalTokens
+  if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0) return undefined
+  return { totalTokens: total }
+}
+
+/**
+ * F-34：给任务累加一笔 token 用量（只增不减；找不到任务 / 坏值 / 合计溢出安全整数 ⇒ 原样返回）。
+ */
+export function addTaskUsage(
+  tasks: readonly Task[],
+  id: string,
+  usage: TaskUsage,
+  at: number,
+): readonly Task[] {
+  if (!id) return tasks
+  const one = cleanTaskUsage(usage)
+  if (!one) return tasks
+  const idx = tasks.findIndex((t) => t.id === id)
+  if (idx < 0) return tasks
+  const task = tasks[idx]!
+  const total = (task.usage?.totalTokens ?? 0) + one.totalTokens
+  if (!Number.isSafeInteger(total)) return tasks
+  const next: Task = { ...task, usage: { totalTokens: total }, updatedAt: at }
+  return tasks.map((t, i) => (i === idx ? next : t))
 }
 
 /** 读档：核验结果只认 `{ok, reason, at}` 形状；坏值整个丢掉（旧档没有字段 = 未核验）。 */
@@ -995,6 +990,8 @@ function cleanTask(v: unknown): Task | null {
   if (artifacts) task.artifacts = artifacts
   const corrections = cleanCorrections(v.corrections, new Set((artifacts ?? []).map((a) => a.id)))
   if (corrections) task.corrections = corrections
+  const usage = cleanTaskUsage(v.usage)
+  if (usage) task.usage = usage
   const verification = cleanVerification(v.verification)
   if (verification) task.verification = verification
   const accept = cleanAcceptance(v.accept)
@@ -1269,35 +1266,6 @@ export function appendToolTraceToTask(
 }
 
 /**
- * 用量计量 v1：把一次模型调用的 usage 累加到**最近一次运行**上（多轮工具续跑 / 自纠
- * 补轮都落在同一个 run）。跑满 `RUN_USAGE_MAX` 后停在那里（只防溢出，不是预算）。
- * 找不到任务 / 没有 run ⇒ 原样返回同一引用（调用方据此跳过落盘）。
- */
-export function addRunUsage(
-  tasks: readonly Task[],
-  id: string,
-  usage: UsageDelta,
-  at: number,
-): readonly Task[] {
-  const idx = tasks.findIndex((t) => t.id === id)
-  if (idx < 0) return tasks
-  const task = tasks[idx]!
-  const runIdx = task.runs.length - 1
-  const run = task.runs[runIdx]
-  if (!run) return tasks
-  const prev = run.usage ?? { promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0 }
-  const add = (a: number, b: number): number => Math.min(RUN_USAGE_MAX, a + b)
-  const next: RunUsage = {
-    promptTokens: add(prev.promptTokens, usage.promptTokens),
-    completionTokens: add(prev.completionTokens, usage.completionTokens),
-    totalTokens: add(prev.totalTokens, usage.totalTokens),
-    calls: add(prev.calls, 1),
-  }
-  const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, usage: next } : r))
-  return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
-}
-
-/**
  * Loop v2：把「这次运行最后一次请求的轮次号」记在最近一次 run 上（`streamTurn` 发请求前调）。
  * 只增不减（同 run 重试不会把轮次写小）；找不到任务 / 没有 run / 轮次没变大 / 非法轮次 ⇒ 原引用。
  */
@@ -1500,30 +1468,6 @@ export function markToolSigExecuted(
   const executedCalls = [...prev, key].slice(-TASK_RUN_EXECUTED_MAX)
   const runs = task.runs.map((r, i) => (i === runIdx ? { ...r, executedCalls } : r))
   return tasks.map((t, i) => (i === idx ? { ...t, runs, updatedAt: at } : t))
-}
-
-/** 整条任务的用量累计（所有 run 相加）；一个 run 都没有 usage ⇒ null（界面不显示）。 */
-export function taskUsageTotal(task: Task): RunUsage | null {
-  let out: RunUsage | null = null
-  for (const r of task.runs) {
-    const u = r.usage
-    if (!u) continue
-    out = out
-      ? {
-          promptTokens: out.promptTokens + u.promptTokens,
-          completionTokens: out.completionTokens + u.completionTokens,
-          totalTokens: out.totalTokens + u.totalTokens,
-          calls: out.calls + u.calls,
-        }
-      : { ...u }
-  }
-  return out
-}
-
-/** 任务页那行用量的人话。 */
-export function usageText(u: RunUsage): string {
-  const fmt = (n: number): string => n.toLocaleString('en-US')
-  return `${fmt(u.calls)} 次调用 · 输入 ${fmt(u.promptTokens)} / 输出 ${fmt(u.completionTokens)} / 合计 ${fmt(u.totalTokens)} tokens`
 }
 
 /**

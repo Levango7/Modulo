@@ -127,6 +127,16 @@ interface Seed {
   workflow?: { flows: unknown[]; runs?: unknown[] }
   /** 预置资料（知识库，PR-F1）：写进 `modulo.__stubdoc.modulo.knowledge.v1`（v1.7 找东西用例） */
   docs?: { id: string; name: string; text: string }[]
+  /** F-32：给预置 provider 加单会话 token 上限（测试用；缺省不写，旧形状不变） */
+  tokenBudget?: number
+  /** F-34：顶层全局 / 月度 / 单任务 token 预算（写进 AI 文档顶层；缺省不写） */
+  budget?: {
+    globalTokenBudget?: number
+    monthlyTokenBudget?: number
+    taskTokenBudget?: number
+  }
+  /** F-34：给预置 provider 加单价配置（缺省不写） */
+  price?: { currency?: 'CNY' | 'USD'; inputPricePerM?: number; outputPricePerM?: number }
   /** 预置技能（PR-F3）：写进 `modulo.__stubdoc.modulo.skills.v1`（v1.7 找东西用例） */
   skills?: { id: string; name: string; text: string }[]
   /**
@@ -202,7 +212,15 @@ async function open(seed: Seed = {}, errs?: string[]): Promise<Page> {
     seed.ai === false
       ? null
       : JSON.stringify(
-          seed.aiTools === true ? { providers: AI.providers.map((p) => ({ ...p, supportsTools: true })) } : AI,
+          {
+            providers: AI.providers.map((p) => ({
+              ...p,
+              ...(seed.aiTools === true ? { supportsTools: true } : {}),
+              ...(seed.tokenBudget !== undefined ? { tokenBudget: seed.tokenBudget } : {}),
+              ...(seed.price !== undefined ? seed.price : {}),
+            })),
+            ...(seed.budget ?? {}),
+          },
         ),
     seed.history ? JSON.stringify(seed.history) : null,
     seed.hang === true,
@@ -1092,6 +1110,15 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
       () => (localStorage.getItem('modulo.__stubdoc.modulo.memory.v1') ?? '').includes('我偏好三栏'),
       { timeout: 10000 },
     )
+    const afterEdit = await calls(page)
+    expect(
+      afterEdit.some(
+        (c) =>
+          c.cmd === 'memory_edit' &&
+          String(c.args.text) === '我偏好三栏' &&
+          typeof c.args.id === 'string',
+      ),
+    ).toBe(true)
 
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.())
     await page.keyboard.down('Control')
@@ -1104,6 +1131,7 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
       },
       { timeout: 10000 },
     )
+    expect((await calls(page)).some((c) => c.cmd === 'memory_replace'), '撤销回填走 memory_replace').toBe(true)
 
     await page.keyboard.down('Control')
     await page.keyboard.down('Shift')
@@ -1114,6 +1142,11 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
       () => (localStorage.getItem('modulo.__stubdoc.modulo.memory.v1') ?? '').includes('我偏好三栏'),
       { timeout: 10000 },
     )
+    const allCalls = await calls(page)
+    expect(
+      allCalls.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.memory.v1'),
+      '整条链路不应回落 write_doc',
+    ).toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 
@@ -1156,6 +1189,153 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
       JSON.stringify(JSON.parse(localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}').tasks?.[0]?.artifacts),
     )
     expect(artifactAfter, '原产物记录不被改写').toBe(artifactBefore)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('F-31 上下文来源回执：@资料 发送后用户气泡下列出注入来源，点开跳知识库', async () => {
+    const errs: string[] = []
+    const page = await open(
+      { docs: [{ id: 'k-ctx', name: '验收清单.md', text: '交付 A' }], reply: '好。' },
+      errs,
+    )
+    await expand(page)
+    await page.type('[data-chat-input]', '@')
+    await page.waitForSelector('[data-chat-picker] [data-pick]', { timeout: 10000 })
+    await click(page, '[data-chat-picker] [data-pick]')
+    await ask(page, '按资料列要点')
+    await page.waitForSelector('[data-chat-sources]', { timeout: 15000 })
+    const srcText = await text(page, '[data-chat-sources]')
+    expect(srcText).toContain('本轮上下文来源')
+    expect(srcText).toContain('资料《验收清单.md》')
+
+    const chip = await page.$eval('[data-chat-sources] [data-source-kind="knowledge"]', (el) => ({
+      id: el.getAttribute('data-source-id'),
+      text: el.textContent?.trim() ?? '',
+    }))
+    expect(chip).toEqual({ id: 'k-ctx', text: '资料《验收清单.md》' })
+
+    await page.click('[data-chat-sources] [data-source-kind="knowledge"]')
+    await page.waitForSelector('[data-knowledge-page]', { timeout: 10000 })
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('F-32 token 用量与单会话上限：显示已用/上限，超限禁用发送并拒绝再发', async () => {
+    const errs: string[] = []
+    const page = await open({ tokenBudget: 100, reply: '好。' }, errs)
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_USAGE__?: unknown }).__STUB_AI_USAGE__ = {
+        promptTokens: 80,
+        completionTokens: 40,
+        totalTokens: 120,
+      }
+    })
+    await expand(page)
+    await ask(page, '第一问')
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-tokens]')?.textContent ?? '').includes('已达上限'),
+      { timeout: 15000 },
+    )
+    expect(await text(page, '[data-chat-tokens]')).toContain('已用 120 / 100 token')
+    expect(
+      await page.$eval('[data-chat-send]', (el) => (el as HTMLButtonElement).disabled),
+      '超限后发送按钮禁用',
+    ).toBe(true)
+
+    // 直接回车尝试再发：仍被拦下并写 notice，ai_chat 不再增加
+    await page.type('[data-chat-input]', '第二问')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-notice]')?.textContent ?? '').includes('token 已用'),
+      { timeout: 10000 },
+    )
+    const chats = (await calls(page)).filter((c) => c.cmd === 'ai_chat')
+    expect(chats).toHaveLength(1)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('F-34 全局预算：历史 usage 聚合超限 → 控件行显示已用/上限，禁用发送并拒绝再发', async () => {
+    const errs: string[] = []
+    const nowSec = Math.floor(Date.now() / 1000)
+    const page = await open(
+      {
+        budget: { globalTokenBudget: 100 },
+        history: [
+          {
+            id: 'c-old',
+            title: '旧对话',
+            updatedAt: nowSec,
+            messages: [
+              { role: 'user', content: '旧问', ts: nowSec - 10 },
+              {
+                role: 'assistant',
+                content: '旧答',
+                ts: nowSec - 5,
+                usage: { promptTokens: 80, completionTokens: 40, totalTokens: 120 },
+              },
+            ],
+          },
+        ],
+      },
+      errs,
+    )
+    await expand(page)
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-global-tokens]')?.textContent ?? '').includes('已达上限'),
+      { timeout: 15000 },
+    )
+    expect(await text(page, '[data-chat-global-tokens]')).toContain('全局 120 / 100 token')
+    expect(
+      await page.$eval('[data-chat-send]', (el) => (el as HTMLButtonElement).disabled),
+      '全局超限后发送按钮禁用',
+    ).toBe(true)
+    await page.type('[data-chat-input]', '还想再问')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-notice]')?.textContent ?? '').includes('全局 token 已用'),
+      { timeout: 10000 },
+    )
+    expect((await calls(page)).filter((c) => c.cmd === 'ai_chat')).toHaveLength(0)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  }, 60_000)
+
+  it('F-34 用量与费用：done.usage 累计进任务账本、任务页显示用量，按配置单价显示估算费用', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        reply: '好。',
+        price: { currency: 'CNY', inputPricePerM: 2, outputPricePerM: 8 },
+      },
+      errs,
+    )
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_USAGE__?: unknown }).__STUB_AI_USAGE__ = {
+        promptTokens: 80,
+        completionTokens: 40,
+        totalTokens: 120,
+      }
+    })
+    await expand(page)
+    await ask(page, '记一下费用')
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-tokens]')?.textContent ?? '').includes('已用 120 token'),
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () => (document.querySelector('[data-chat-cost]')?.textContent ?? '').includes('估算 ¥0.0005'),
+      { timeout: 10000 },
+    )
+    expect(await text(page, '[data-chat-cost]')).toContain('1 轮，按配置单价')
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? '{}'
+        const doc = JSON.parse(raw) as { tasks?: { usage?: { totalTokens?: number } }[] }
+        return doc.tasks?.[0]?.usage?.totalTokens === 120
+      },
+      { timeout: 15000 },
+    )
+    await gotoTasks(page)
+    await page.waitForSelector('[data-task-usage]', { timeout: 15000 })
+    expect(await text(page, '[data-task-usage]')).toContain('120')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   }, 60_000)
 
@@ -1968,6 +2148,13 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     await input!.uploadFile(file)
     await page.waitForSelector('[data-doc]', { timeout: 10000 })
     expect(await text(page, '[data-doc]')).toContain('验收清单.md')
+    // F-37：桌面端资料写入走 Rust 命令（knowledge_add），不再经 write_doc 落 knowledge 键
+    const kCalls = await calls(page)
+    expect(kCalls.some((c) => c.cmd === 'knowledge_add'), '导入应经 knowledge_add').toBe(true)
+    expect(
+      kCalls.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.knowledge.v1'),
+      '资料落盘不应再经 write_doc',
+    ).toBe(false)
 
     // **唯一宿主**断言（reviewer I-3，2026-11-29）：资料在 DOM 里只能有一份。
     // 会话栏若还留着资料节，它用 v-show 隐藏 —— `querySelector` 照样命中那一枚隐藏副本，
@@ -2020,6 +2207,11 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(await exists(page, '[data-doc]'), '第一次点击不删').toBe(true)
     await click(page, '[aria-label^="移除资料"]')
     await page.waitForFunction(() => !document.querySelector('[data-doc]'), { timeout: 5000 })
+    expect((await calls(page)).some((c) => c.cmd === 'knowledge_remove'), '移除走 knowledge_remove').toBe(true)
+    expect(
+      (await calls(page)).some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.knowledge.v1'),
+      '移除不应回落 write_doc',
+    ).toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -2484,6 +2676,21 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
       () => (localStorage.getItem('modulo.__stubdoc.modulo.memory.v1') ?? '').includes('用户偏好四象限'),
       { timeout: 10000 },
     )
+    // F-36：桌面端记忆写入走 Rust 命令（memory_add），不再经通用 write_doc 落 memory 键
+    const memCalls = await calls(page)
+    expect(
+      memCalls.some(
+        (c) =>
+          c.cmd === 'memory_add' &&
+          c.args.text === '用户偏好四象限' &&
+          c.args.source === 'agent',
+      ),
+      '桌面端应经 memory_add 落盘',
+    ).toBe(true)
+    expect(
+      memCalls.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.memory.v1'),
+      'memory 落盘不应再经 write_doc',
+    ).toBe(false)
     // v1.2 的自动续轮（第二次请求）里，system 块已经带着这条记忆 —— 两笔天然衔上
     await page.waitForFunction(
       () =>
@@ -2511,6 +2718,13 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     await click(page, '[data-skill-submit]')
     await page.waitForSelector('[data-skill]', { timeout: 10000 })
     expect(await text(page, '[data-skill]')).toContain('周报助手')
+    // F-37：桌面端技能写入走 Rust 命令（skills_add），不再经 write_doc 落 skills 键
+    const sCalls = await calls(page)
+    expect(sCalls.some((c) => c.cmd === 'skills_add'), '存技能应经 skills_add').toBe(true)
+    expect(
+      sCalls.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.skills.v1'),
+      '技能落盘不应再经 write_doc',
+    ).toBe(false)
 
     // 点开看到的就是 @ 选中时展开的那一段全文（不是摘录、不是另一种样子）
     await click(page, '[data-skill]')
@@ -2556,6 +2770,11 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
     expect(await exists(page, '[data-skill]'), '第一次点击不删').toBe(true)
     await click(page, '[aria-label^="移除技能"]')
     await page.waitForFunction(() => !document.querySelector('[data-skill]'), { timeout: 5000 })
+    expect((await calls(page)).some((c) => c.cmd === 'skills_remove'), '移除走 skills_remove').toBe(true)
+    expect(
+      (await calls(page)).some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.skills.v1'),
+      '技能移除不应回落 write_doc',
+    ).toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -2856,6 +3075,17 @@ describe.skipIf(skip)('聊天任脊柱（E1）', () => {
       },
       { timeout: 15000 },
     )
+    // F-37：两条 AI 写入也走 Rust 域命令，不再经 write_doc
+    const cmdCalls = await calls(page)
+    expect(cmdCalls.some((c) => c.cmd === 'knowledge_add')).toBe(true)
+    expect(cmdCalls.some((c) => c.cmd === 'skills_add')).toBe(true)
+    expect(
+      cmdCalls.some(
+        (c) =>
+          c.cmd === 'write_doc' &&
+          (c.args.name === 'modulo.knowledge.v1' || c.args.name === 'modulo.skills.v1'),
+      ),
+    ).toBe(false)
     // 刷新还在：从盘上读回来并**列出来**（不是只在内存里）。
     // 资料住在知识库页、技能住在会话栏 —— 两处分别断言，别让一处去等另一处的 DOM。
     await page.reload({ waitUntil: 'domcontentloaded' })

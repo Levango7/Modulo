@@ -15,32 +15,29 @@
  */
 import { computed, inject, ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
-import type { StorageAdapter } from '../store'
 import type { MemoryApi } from '../useMemory'
 import type { AiSessionsApi } from '../useAiSessions'
+import type { AiSettingsApi } from '../useAiSettings'
 import {
-  AI_DOC_KEY,
   addProvider,
   checkDraft,
   keySaveOutcome,
   makeProviderId,
   mergeProbe,
-  parseAiAutoCorrect,
-  parseAiDoc,
+  providerPrice,
   PROVIDER_KINDS,
   providerHost,
   removeProvider,
-  serializeAiDoc,
+  TOKEN_BUDGET_MAX,
+  TOKEN_BUDGET_MIN,
   updateProvider,
+  type AiBudgetConfig,
   type AiProvider,
   type ProviderDraft,
   type ProviderKind,
   type ProviderView,
 } from '../aiSettings'
 import { memorySourceLabel, memoryWhen } from '../aiMemory'
-import type { UsageLedgerApi } from '../useUsageLedger'
-import { USAGE_BUDGET_MAX, USAGE_BUDGET_MIN, cleanBudget } from '../usageLedger'
-import { usageText } from '../tasks'
 import {
   HISTORY_CHARS_DEFAULT,
   HISTORY_CHARS_MAX,
@@ -56,18 +53,24 @@ interface FormState {
   key: string
   /** 契约 §2.3：这位为真，`ai_chat` 才带 `tools`（动作提议才可能出现在回复里） */
   supportsTools: boolean
-  /** 用量计量 v1：这位为真，`ai_chat` 请求才带 stream_options.include_usage */
-  streamUsage: boolean
   /** C12：历史字符预算；空串 = 默认 8000。输入框里是字符串，保存时才转数字 */
   historyChars: string
   /** 上下文预算 v2：模型窗口 tokens；空串 = 不启用 token 预算 */
   contextWindow: string
   /** 上下文预算 v2：输出上限 tokens；空串 = 不设 max_tokens */
   maxOutputTokens: string
+  /** F-32：单会话 token 上限；空串 = 不限 */
+  tokenBudget: string
+  /** F-33：是否请求流式 usage 统计（缺省 true） */
+  usageStream: boolean
+  /** F-34：费用估算单价（输入框字符串；空 = 未填） */
+  currency: 'CNY' | 'USD'
+  inputPricePerM: string
+  outputPricePerM: string
   error: string | null
 }
 
-const storage = inject<StorageAdapter>('storage')!
+const aiSettings = inject<AiSettingsApi>('aiSettings')!
 /**
  * 「AI 记忆」（第十五笔）：清单与坞共用同一份（App provide）。
  * 删除走两步（第一次只是「待确认」，第二次同一行才真删）—— 与会议记录删除同款手法。
@@ -87,50 +90,23 @@ function askRemove(id: string): void {
     pendingRemove.value = id
     return
   }
-  memory.remove(id)
+  void memory.remove(id)
   pendingRemove.value = null
 }
-const providers = ref<AiProvider[]>(parseAiDoc(storage.get(AI_DOC_KEY)))
-/** F-20：核验未通过时自动补一轮（默认关；与 provider 同存一份 AI 文档的顶层字段） */
-const autoCorrect = ref(parseAiAutoCorrect(storage.get(AI_DOC_KEY)))
+/** F-41：provider / autoCorrect / 预算都来自 App 的共享 API（Rust 写路径落盘） */
+const { providers, autoCorrect, budget } = aiSettings
+const budgetDraft = ref({
+  global: budget.value.globalTokenBudget === undefined ? '' : String(budget.value.globalTokenBudget),
+  monthly: budget.value.monthlyTokenBudget === undefined ? '' : String(budget.value.monthlyTokenBudget),
+  task: budget.value.taskTokenBudget === undefined ? '' : String(budget.value.taskTokenBudget),
+})
+const budgetError = ref<string | null>(null)
 /** 探测结果与密钥状态：**不落盘**。它是一次探测的结果，重启后回到「未测试」，不假装记得 */
 const ready = ref<Record<string, boolean>>({})
 const keys = ref<Record<string, boolean>>({})
 const testing = ref<string | null>(null)
 const probeError = ref<Record<string, string>>({})
 const notice = ref<string | null>(null)
-
-/** v3：月用量台账（App 提供；组件单测 / 旧宿主可能没有 → 整块隐藏）。 */
-const usageLedger = inject<UsageLedgerApi | null>('usageLedger', null)
-const monthUsage = computed(() => usageLedger?.month.value ?? null)
-const monthBudgetLine = computed<string | null>(() => {
-  const s = usageLedger?.state.value
-  if (!s || s.budget === null) return null
-  const pct = s.usedPercent ?? 0
-  return `已用 ${pct}% · 预算 ${s.budget.toLocaleString('en-US')} tokens${s.over ? ' · 已超出本月预算（只提示，不拦截发送）' : ''}`
-})
-const initBudget = usageLedger?.state.value.budget
-const budgetDraft = ref(initBudget != null ? String(initBudget) : '')
-const budgetNotice = ref<string | null>(null)
-
-/** 保存月预算：留空清除；非法数字不猜（只提示，不送请求）。 */
-function saveBudget(): void {
-  if (!usageLedger) return
-  const raw = budgetDraft.value.trim()
-  if (!raw) {
-    usageLedger.setBudget(null)
-    budgetNotice.value = '已清除月预算'
-    return
-  }
-  const b = cleanBudget(Number(raw))
-  if (b === undefined) {
-    budgetNotice.value = `月预算需为 ${USAGE_BUDGET_MIN}–${USAGE_BUDGET_MAX} 的整数 tokens（留空 = 不设）`
-    return
-  }
-  usageLedger.setBudget(b)
-  budgetDraft.value = String(b)
-  budgetNotice.value = `月预算已设为 ${b.toLocaleString('en-US')} tokens（只提示，不拦截发送）`
-}
 
 const form = ref<FormState | null>(null)
 const confirmDelete = ref<string | null>(null)
@@ -145,21 +121,66 @@ const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 /** AI 配置共享版本号（cron 硬化批 2）：定时页据此刷新时不响应式的 provider 镜像 */
 const settingsVersion = inject<{ value: number } | null>('aiSettingsVersion', null)
 
-function persist(list: AiProvider[]): void {
-  providers.value = list
-  storage.set(AI_DOC_KEY, serializeAiDoc(list, autoCorrect.value))
+async function persist(list: AiProvider[]): Promise<string | null> {
+  const err = await aiSettings.save(list, autoCorrect.value, budget.value)
+  if (err) return err
+  if (settingsVersion) settingsVersion.value++
+  return null
+}
+
+/** F-20 开关：只改顶层字段；provider 列表与预算原样写回，不碰任何配置 */
+async function setAutoCorrect(e: Event): Promise<void> {
+  const el = e.target as HTMLInputElement
+  const next = el.checked
+  const err = await aiSettings.save(providers.value, next, budget.value)
+  if (err) {
+    el.checked = autoCorrect.value
+    notice.value = `配置保存失败：${err}`
+    return
+  }
+  autoCorrect.value = next
   if (settingsVersion) settingsVersion.value++
 }
 
-/** F-20 开关：只改顶层字段；provider 列表原样写回，不碰任何配置 */
-function setAutoCorrect(e: Event): void {
-  autoCorrect.value = (e.target as HTMLInputElement).checked
-  storage.set(AI_DOC_KEY, serializeAiDoc(providers.value, autoCorrect.value))
+/** F-34：保存顶层预算（空 = 不限；范围 / 整数校验与 provider token 上限同一口径） */
+async function saveBudget(): Promise<void> {
+  const read = (raw: string): number | undefined | 'bad' => {
+    const t = raw.trim()
+    if (!t) return undefined
+    const n = Number(t)
+    if (!Number.isInteger(n) || n < TOKEN_BUDGET_MIN || n > TOKEN_BUDGET_MAX) return 'bad'
+    return n
+  }
+  const g = read(budgetDraft.value.global)
+  const m = read(budgetDraft.value.monthly)
+  const t = read(budgetDraft.value.task)
+  if (g === 'bad' || m === 'bad' || t === 'bad') {
+    budgetError.value = `预算需为 ${TOKEN_BUDGET_MIN}–${TOKEN_BUDGET_MAX} 的整数（留空 = 不限）`
+    return
+  }
+  const next: AiBudgetConfig = {}
+  if (g !== undefined) next.globalTokenBudget = g
+  if (m !== undefined) next.monthlyTokenBudget = m
+  if (t !== undefined) next.taskTokenBudget = t
+  const err = await aiSettings.save(providers.value, autoCorrect.value, next)
+  if (err) {
+    budgetError.value = err
+    return
+  }
+  budget.value = next
+  budgetError.value = null
   if (settingsVersion) settingsVersion.value++
+}
+
+function priceText(p: AiProvider): string | null {
+  const price = providerPrice(p)
+  if (!price) return null
+  const symbol = price.currency === 'USD' ? '$' : '¥'
+  return `${symbol}${price.inputPerM} / ${symbol}${price.outputPerM} 每百万 token`
 }
 
 function openAdd(): void {
-  form.value = { id: null, kind: 'openai-compatible', baseUrl: '', model: '', key: '', supportsTools: false, streamUsage: false, historyChars: '', contextWindow: '', maxOutputTokens: '', error: null }
+  form.value = { id: null, kind: 'openai-compatible', baseUrl: '', model: '', key: '', supportsTools: false, historyChars: '', contextWindow: '', maxOutputTokens: '', tokenBudget: '', usageStream: true, currency: 'CNY', inputPricePerM: '', outputPricePerM: '', error: null }
   notice.value = null
 }
 
@@ -171,8 +192,12 @@ function openEdit(p: AiProvider): void {
     model: p.model,
     key: '',
     supportsTools: p.supportsTools,
-    streamUsage: p.streamUsage === true,
     historyChars: p.historyChars === undefined ? '' : String(p.historyChars),
+    tokenBudget: p.tokenBudget === undefined ? '' : String(p.tokenBudget),
+    usageStream: p.usageStream !== false,
+    currency: p.currency === 'USD' ? 'USD' : 'CNY',
+    inputPricePerM: p.inputPricePerM === undefined ? '' : String(p.inputPricePerM),
+    outputPricePerM: p.outputPricePerM === undefined ? '' : String(p.outputPricePerM),
     contextWindow: p.contextWindow === undefined ? '' : String(p.contextWindow),
     maxOutputTokens: p.maxOutputTokens === undefined ? '' : String(p.maxOutputTokens),
     error: null,
@@ -201,13 +226,23 @@ async function saveForm(): Promise<void> {
     f.error = '输出上限必须是整数（留空 = 不设 max_tokens）'
     return
   }
+  const rawTokenBudget = f.tokenBudget.trim()
+  const tokenBudget = rawTokenBudget ? Number(rawTokenBudget) : undefined
+  const rawInputPrice = f.inputPricePerM.trim()
+  const rawOutputPrice = f.outputPricePerM.trim()
+  const inputPricePerM = rawInputPrice ? Number(rawInputPrice) : undefined
+  const outputPricePerM = rawOutputPrice ? Number(rawOutputPrice) : undefined
   const draft: ProviderDraft = {
     kind: f.kind,
     baseUrl: f.baseUrl,
     model: f.model,
     supportsTools: f.supportsTools,
-    streamUsage: f.streamUsage,
+    usageStream: f.usageStream,
+    currency: f.currency,
     ...(historyChars !== undefined ? { historyChars } : {}),
+    ...(tokenBudget !== undefined ? { tokenBudget } : {}),
+    ...(inputPricePerM !== undefined ? { inputPricePerM } : {}),
+    ...(outputPricePerM !== undefined ? { outputPricePerM } : {}),
     ...(contextWindow !== undefined ? { contextWindow } : {}),
     ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
   }
@@ -217,7 +252,13 @@ async function saveForm(): Promise<void> {
     return
   }
   const id = f.id ?? makeProviderId(Date.now(), providers.value)
-  persist(f.id ? updateProvider(providers.value, f.id, draft) : addProvider(providers.value, id, draft))
+  const err = await persist(
+    f.id ? updateProvider(providers.value, f.id, draft) : addProvider(providers.value, id, draft),
+  )
+  if (err) {
+    f.error = err
+    return
+  }
   form.value = null
   // 表单里的密钥直接交给凭据库（不经过任何序列化）。失败时配置已经存下了 ——
   // 这句要说清"哪一步没成"，不要让人以为整条配置都没保存
@@ -273,7 +314,8 @@ async function removeOne(id: string): Promise<void> {
     return
   }
   keys.value = { ...keys.value, [id]: false }
-  persist(removeProvider(providers.value, id))
+  const err = await persist(removeProvider(providers.value, id))
+  if (err) notice.value = `这条配置没删掉：${err}`
 }
 
 /**
@@ -332,21 +374,44 @@ const keyLines = computed(() =>
       </span>
     </label>
 
-    <div v-if="usageLedger" class="usage-month" data-usage-month>
-      <p class="muted small">
-        本月用量（本地台账，按本地月份）：
-        <span data-usage-month-text>{{ monthUsage ? usageText(monthUsage) : '本月还没有收到过 usage（服务端需支持流式 usage 并在 provider 里勾选）' }}</span>
-      </p>
-      <div class="row">
-        <label class="field grow">
-          <span>月预算（tokens，可空；只提示不拦截）</span>
-          <input v-model="budgetDraft" type="text" inputmode="numeric" placeholder="例如 5000000" data-usage-budget />
-        </label>
-        <button data-usage-budget-save @click="saveBudget">保存月预算</button>
-      </div>
-      <p v-if="budgetNotice" class="small" data-usage-budget-notice>{{ budgetNotice }}</p>
-      <p v-if="monthBudgetLine" class="small" data-usage-budget-state>{{ monthBudgetLine }}</p>
+    <div class="row small" data-ai-budget>
+      <label class="field grow">
+        <span>全局 token 上限（可空）</span>
+        <input
+          v-model="budgetDraft.global"
+          type="text"
+          inputmode="numeric"
+          placeholder="不限"
+          data-ai-global-budget
+        />
+      </label>
+      <label class="field grow">
+        <span>本月 token 上限（可空）</span>
+        <input
+          v-model="budgetDraft.monthly"
+          type="text"
+          inputmode="numeric"
+          placeholder="不限"
+          data-ai-monthly-budget
+        />
+      </label>
+      <label class="field grow">
+        <span>单任务 token 上限（可空）</span>
+        <input
+          v-model="budgetDraft.task"
+          type="text"
+          inputmode="numeric"
+          placeholder="不限"
+          data-ai-task-budget
+        />
+      </label>
+      <button class="primary" data-ai-budget-save @click="saveBudget">保存预算</button>
     </div>
+    <p v-if="budgetError" class="err" role="alert" data-ai-budget-error>{{ budgetError }}</p>
+    <p class="hint" data-ai-budget-hint>
+      全局 / 本月按历史里已落盘的 usage 累计，单任务按任务累计；都按 token 计，不换算货币。
+      范围 {{ TOKEN_BUDGET_MIN }}–{{ TOKEN_BUDGET_MAX }}，留空 = 不限。
+    </p>
 
     <ul v-if="providers.length" class="list">
       <li v-for="p in providers" :key="p.id" :data-provider="p.id">
@@ -370,6 +435,11 @@ const keyLines = computed(() =>
         <p class="meta">
           <code>{{ p.baseUrl }}</code> · <code>{{ p.model }}</code> ·
           <span data-ai-history-budget>历史预算：{{ p.historyChars ?? HISTORY_CHARS_DEFAULT }} 字符</span> ·
+          <span data-ai-token-budget>token 上限：{{ p.tokenBudget ?? '不限' }}</span> ·
+          <span v-if="p.usageStream === false" data-ai-usage-stream-off>usage 统计：关</span>
+          <template v-if="p.usageStream === false"> ·</template>
+          <span v-if="priceText(p)" data-ai-price>单价：{{ priceText(p) }}</span>
+          <template v-if="priceText(p)"> ·</template>
           <span data-key-state>密钥：{{ keyLines[p.id] }}</span>
           <button class="link" data-ai-key-open @click="keyOpen = keyOpen === p.id ? null : p.id">
             {{ keyOpen === p.id ? '收起' : '设置密钥' }}
@@ -426,10 +496,12 @@ const keyLines = computed(() =>
           <input type="checkbox" v-model="form.supportsTools" data-ai-supports-tools />
           <em>仅当这个模型服务支持时才开；动作提议仍要你在对话里点「照做」才落地</em>
         </label>
+      </div>
+      <div class="row">
         <label class="field">
-          <span>流式用量（usage）</span>
-          <input type="checkbox" v-model="form.streamUsage" data-ai-stream-usage />
-          <em>开：请求带 stream_options.include_usage，服务端在流末尾回 token 用量，记进任务账本并在任务页显示；有些网关不认识这个字段会报 400，报错就关掉它。默认关，老行为不变。</em>
+          <span>流式 usage 统计（stream_options.include_usage）</span>
+          <input type="checkbox" v-model="form.usageStream" data-ai-usage-stream />
+          <em>默认开：流式请求向服务端要 token 用量，用于用量显示与单会话上限；若服务商不认这个字段（可能 400），关掉它 —— 代价是该服务用量记未知、上限不能按已知用量核验。</em>
         </label>
       </div>
       <div class="row">
@@ -469,6 +541,51 @@ const keyLines = computed(() =>
           <em>留空 = 不设 max_tokens；填了会发 max_tokens，并从上下文预算里预留这么多 token。</em>
         </label>
       </div>
+      <div class="row">
+        <label class="field grow">
+          <span>单会话 token 上限（可空）</span>
+          <input
+            v-model="form.tokenBudget"
+            type="text"
+            inputmode="numeric"
+            placeholder="不限"
+            data-ai-token-budget-input
+          />
+          <em>当前会话累计用量达到上限后拒绝继续发送；只统计模型服务返回的 usage，不给估算。可设 {{ TOKEN_BUDGET_MIN }}–{{ TOKEN_BUDGET_MAX }}，留空 = 不限。</em>
+        </label>
+      </div>
+      <div class="row">
+        <label class="field">
+          <span>费用币种</span>
+          <select v-model="form.currency" data-ai-currency>
+            <option value="CNY">人民币 ¥</option>
+            <option value="USD">美元 $</option>
+          </select>
+        </label>
+        <label class="field grow">
+          <span>输入单价（每百万 token，可空）</span>
+          <input
+            v-model="form.inputPricePerM"
+            type="text"
+            inputmode="decimal"
+            placeholder="例如 0.5"
+            data-ai-input-price
+          />
+        </label>
+        <label class="field grow">
+          <span>输出单价（每百万 token，可空）</span>
+          <input
+            v-model="form.outputPricePerM"
+            type="text"
+            inputmode="decimal"
+            placeholder="例如 2"
+            data-ai-output-price
+          />
+        </label>
+      </div>
+      <p class="hint">
+        两项单价都填才显示估算费用；只按配置单价 × 服务端 usage 计算，<b>不做汇率换算</b>，实际以服务商账单为准。
+      </p>
       <p v-if="form.error" class="err" role="alert" data-ai-form-error>{{ form.error }}</p>
       <div class="row">
         <button class="primary" data-ai-save @click="saveForm">保存</button>

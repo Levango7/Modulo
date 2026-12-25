@@ -132,10 +132,318 @@
     }
   }
   const aiHistSave = (list) => localStorage.setItem(AI_HIST, JSON.stringify(list))
+  /** F-36：AI 记忆域 Rust 写命令的桩（与 ai::memory 同形的 `{entries, rejected}`） */
+  const MEMORY_STUB_KEY = 'modulo.__stubdoc.modulo.memory.v1'
+  const memoryStubLoad = () => {
+    try {
+      const d = JSON.parse(localStorage.getItem(MEMORY_STUB_KEY) ?? '{}')
+      return Array.isArray(d.entries) ? d.entries : []
+    } catch {
+      return []
+    }
+  }
+  const memoryStubSave = (entries) =>
+    localStorage.setItem(MEMORY_STUB_KEY, JSON.stringify({ schemaVersion: 1, entries }))
+  const memorySame = (a, b) =>
+    String(a ?? '').replace(/\s+/g, ' ').trim() === String(b ?? '').replace(/\s+/g, ' ').trim()
+  /** F-37：资料域 / 技能域 Rust 写命令的桩（与 ai::knowledge / ai::skills 同形） */
+  const KNOWLEDGE_STUB_KEY = 'modulo.__stubdoc.modulo.knowledge.v1'
+  const SKILLS_STUB_KEY = 'modulo.__stubdoc.modulo.skills.v1'
+  const stubPoints = (s) => Array.from(String(s ?? '')).length
+  const stubCut = (s, max) => {
+    const a = Array.from(String(s ?? ''))
+    return { text: a.slice(0, max).join(''), truncated: a.length > max }
+  }
+  const stubFfmd = (s) => {
+    const a = Array.from(String(s ?? ''))
+    return a.length ? a.filter((c) => c === '\uFFFD').length / a.length : 0
+  }
+  const stubId = (prefix, i, taken) => {
+    const base = `${prefix}${Date.now().toString(36)}${i}`
+    let id = base
+    let n = 1
+    while (taken.some((x) => x.id === id)) id = `${base}-${n++}`
+    return id
+  }
+  const knowledgeStubClean = (list) => {
+    const out = []
+    const seen = new Set()
+    for (const it of list) {
+      if (!it || typeof it !== 'object') continue
+      if (typeof it.id !== 'string' || !it.id || seen.has(it.id)) continue
+      if (typeof it.name !== 'string' || !it.name.trim()) continue
+      if (typeof it.text !== 'string') continue
+      seen.add(it.id)
+      const name = stubCut(it.name.trim(), 200).text
+      const body = stubCut(it.text, 20000)
+      out.push({
+        id: it.id,
+        name,
+        text: body.text,
+        chars: stubPoints(body.text),
+        addedAt: typeof it.addedAt === 'number' && Number.isFinite(it.addedAt) ? it.addedAt : 0,
+        truncated: it.truncated === true || body.truncated,
+      })
+      if (out.length >= 12) break
+    }
+    return out
+  }
+  const knowledgeStubLoad = () => {
+    try {
+      const d = JSON.parse(localStorage.getItem(KNOWLEDGE_STUB_KEY) ?? '{}')
+      return knowledgeStubClean(Array.isArray(d.docs) ? d.docs : [])
+    } catch {
+      return []
+    }
+  }
+  const knowledgeStubSave = (docs) =>
+    localStorage.setItem(KNOWLEDGE_STUB_KEY, JSON.stringify({ schemaVersion: 1, docs }))
+  const skillStubClean = (list) => {
+    const out = []
+    const seen = new Set()
+    for (const it of list) {
+      if (!it || typeof it !== 'object') continue
+      if (typeof it.id !== 'string' || !it.id || seen.has(it.id)) continue
+      if (typeof it.name !== 'string' || !it.name.trim()) continue
+      const name = it.name.trim()
+      if (stubPoints(name) > 40) continue
+      if (typeof it.text !== 'string' || it.text.includes('\u0000')) continue
+      const text = it.text.replace(/\r\n/g, '\n')
+      if (!text.trim() || stubPoints(text) > 1200 || text.length > 1200) continue
+      seen.add(it.id)
+      out.push({
+        id: it.id,
+        name,
+        text,
+        chars: stubPoints(text),
+        addedAt: typeof it.addedAt === 'number' && Number.isFinite(it.addedAt) ? it.addedAt : 0,
+      })
+      if (out.length >= 12) break
+    }
+    return out
+  }
+  const skillsStubLoad = () => {
+    try {
+      const d = JSON.parse(localStorage.getItem(SKILLS_STUB_KEY) ?? '{}')
+      return skillStubClean(Array.isArray(d.skills) ? d.skills : [])
+    } catch {
+      return []
+    }
+  }
+  const skillsStubSave = (skills) =>
+    localStorage.setItem(SKILLS_STUB_KEY, JSON.stringify({ schemaVersion: 1, skills }))
+  /** F-38：MCP 配置域 Rust 写命令的桩（与 ai::mcp::config 同形 `{servers, gate, error}`） */
+  const MCP_STUB_KEY = 'modulo.__stubdoc.modulo.mcp.v1'
+  const mcpStubHasControl = (s) => /[\n\r\0\u2028\u2029]/.test(s)
+  const mcpStubSplit = (text) => {
+    const out = []
+    let cur = ''
+    let quoted = false
+    let started = false
+    for (const ch of String(text ?? '')) {
+      if (ch === '"') {
+        quoted = !quoted
+        started = true
+        continue
+      }
+      if (!quoted && (ch === ' ' || ch === '\t')) {
+        if (started) {
+          out.push(cur)
+          cur = ''
+          started = false
+        }
+        continue
+      }
+      cur += ch
+      started = true
+    }
+    if (quoted) return { ok: false, error: '参数里的双引号没有配对' }
+    if (started) out.push(cur)
+    return { ok: true, args: out }
+  }
+  const mcpStubEnvKey = (s) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s)
+  const mcpStubSplitEnv = (text) => {
+    const normalized = String(text ?? '').replace(/\r\n?/g, '\n')
+    const out = {}
+    const seen = new Set()
+    const lines = normalized.split('\n')
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]
+      const n = i + 1
+      if (!line.trim()) continue
+      const eq = line.indexOf('=')
+      if (eq < 0) return { ok: false, error: `第 ${n} 行：环境变量要写成 KEY=VALUE` }
+      const key = line.slice(0, eq).trim()
+      const value = line.slice(eq + 1).trim()
+      if (!mcpStubEnvKey(key)) {
+        return { ok: false, error: `第 ${n} 行：环境变量名只能由字母、数字、下划线组成，且不能以数字开头` }
+      }
+      if (stubPoints(key) > 64) return { ok: false, error: `第 ${n} 行：环境变量名最多 64 个字符` }
+      if (key.toUpperCase() === 'NODE_OPTIONS') {
+        return { ok: false, error: `第 ${n} 行：NODE_OPTIONS 不放行（会向子进程注入代码）` }
+      }
+      if (seen.has(key.toLowerCase())) {
+        return { ok: false, error: `第 ${n} 行：环境变量 ${key} 重复` }
+      }
+      if (value.includes('\0')) return { ok: false, error: `第 ${n} 行：环境变量 ${key} 的值不能包含 NUL` }
+      if (stubPoints(value) > 1024) {
+        return { ok: false, error: `第 ${n} 行：环境变量 ${key} 的值最多 1024 个字` }
+      }
+      if (Object.keys(out).length >= 16) {
+        return { ok: false, error: `第 ${n} 行：环境变量最多 16 个（每行 KEY=VALUE）` }
+      }
+      seen.add(key.toLowerCase())
+      out[key] = value
+    }
+    return { ok: true, env: out }
+  }
+  const mcpStubCleanEnv = (raw) => {
+    if (raw === undefined) return {}
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const entries = Object.entries(raw)
+    if (entries.length > 16) return null
+    const out = {}
+    const seen = new Set()
+    for (const [key, value] of entries) {
+      if (typeof value !== 'string') return null
+      if (!mcpStubEnvKey(key) || stubPoints(key) > 64 || key.toUpperCase() === 'NODE_OPTIONS') return null
+      if (seen.has(key.toLowerCase()) || value.includes('\0') || stubPoints(value) > 1024) return null
+      seen.add(key.toLowerCase())
+      out[key] = value
+    }
+    return out
+  }
+  const mcpStubCheck = (name, command, args, env = {}) => {
+    const nameTrim = String(name ?? '').trim()
+    if (!nameTrim) return { ok: false, error: '给它起个名字，方便在列表里认出来' }
+    if (mcpStubHasControl(nameTrim)) return { ok: false, error: '名字里不能有换行或 NUL' }
+    const nameLen = stubPoints(nameTrim)
+    if (nameLen > 40) return { ok: false, error: `名字最多 40 个字（现在 ${nameLen} 个）` }
+    const cmdTrim = String(command ?? '').trim()
+    if (!cmdTrim) return { ok: false, error: '命令不能为空，比如 npx' }
+    if (mcpStubHasControl(cmdTrim)) return { ok: false, error: '命令里不能有换行或 NUL' }
+    if (cmdTrim.includes('"')) return { ok: false, error: '命令里不能有双引号' }
+    if (cmdTrim.includes('\u3000')) return { ok: false, error: '命令里有全角空格，换成半角空格' }
+    const cmdLen = stubPoints(cmdTrim)
+    if (cmdLen > 260) return { ok: false, error: `命令最多 260 个字（现在 ${cmdLen} 个）` }
+    if (args.length > 12) return { ok: false, error: `参数最多 12 个（现在 ${args.length} 个）` }
+    for (let i = 0; i < args.length; i += 1) {
+      const a = args[i]
+      if (mcpStubHasControl(a)) return { ok: false, error: `第 ${i + 1} 个参数里有换行或 NUL` }
+      if (a.includes('"')) return { ok: false, error: `第 ${i + 1} 个参数里有双引号，这一层不支持转义` }
+      if (a.includes('\u3000')) return { ok: false, error: `第 ${i + 1} 个参数里有全角空格，换成半角空格` }
+      if (stubPoints(a) > 260) return { ok: false, error: `第 ${i + 1} 个参数太长（最多 260 个字）` }
+    }
+    return { ok: true, value: { name: nameTrim, command: cmdTrim, args: args.slice(), env: { ...env } } }
+  }
+  const mcpStubNextId = (list) => {
+    let n = 1
+    while (list.some((s) => s.id === `s${n}`)) n += 1
+    return `s${n}`
+  }
+  const mcpStubClean = (row, taken) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return null
+    if (typeof row.name !== 'string' || typeof row.command !== 'string') return null
+    if (!Array.isArray(row.args) || row.args.some((a) => typeof a !== 'string')) return null
+    const env = mcpStubCleanEnv(row.env)
+    if (!env) return null
+    const checked = mcpStubCheck(row.name, row.command, row.args, env)
+    if (!checked.ok) return null
+    const id =
+      typeof row.id === 'string' && /^s[1-9][0-9]*$/.test(row.id) && !taken.some((s) => s.id === row.id)
+        ? row.id
+        : mcpStubNextId(taken)
+    const base = { id, enabled: row.enabled === true, name: checked.value.name, command: checked.value.command, args: checked.value.args }
+    if (Object.keys(env).length > 0) base.env = checked.value.env
+    return base
+  }
+  const mcpStubLoad = () => {
+    let data = null
+    try {
+      data = JSON.parse(localStorage.getItem(MCP_STUB_KEY) ?? 'null')
+    } catch {
+      data = null
+    }
+    const rows = Array.isArray(data)
+      ? data
+      : data && typeof data === 'object' && Array.isArray(data.servers)
+        ? data.servers
+        : []
+    const servers = []
+    for (const row of rows) {
+      if (servers.length >= 8) break
+      const clean = mcpStubClean(row, servers)
+      if (clean) servers.push(clean)
+    }
+    const explicit =
+      data && typeof data === 'object' && !Array.isArray(data) && typeof data.gate === 'boolean'
+        ? data.gate
+        : null
+    const gate = explicit !== null ? explicit : servers.some((s) => s.enabled)
+    return { servers, gate }
+  }
+  const mcpStubSave = (servers, gate) =>
+    localStorage.setItem(MCP_STUB_KEY, JSON.stringify({ version: 1, gate, servers }))
+  const mcpStubResult = (servers, gate, error) => ({ servers, gate, error: error ?? null })
+  const mcpStubDraft = (draft) => {
+    const split = mcpStubSplit(draft?.args)
+    if (!split.ok) return { ok: false, error: split.error }
+    const env = mcpStubSplitEnv(draft?.env)
+    if (!env.ok) return { ok: false, error: env.error }
+    return mcpStubCheck(draft?.name, draft?.command, split.args, env.env)
+  }
   /** convId → 推帧函数：挂着不结束的流，等 ai_chat_cancel 来收尾 */
   const aiPending = new Map()
   /** MCP 确认记录：**只在内存**（Rust `McpState.confirmed` 同生命周期，刷新即清） */
   const mcpConfirmed = new Set()
+
+  /** F-41：AI 设置域 Rust 写命令的桩（与 ai::settings::ai_settings_save 同形） */
+  const aiSettingsStubSave = (args) => {
+    const outProviders = (Array.isArray(args?.providers) ? args.providers : []).map((p) => {
+      const out = {
+        id: String(p?.id ?? ''),
+        kind: p?.kind === 'ollama' ? 'ollama' : 'openai-compatible',
+        baseUrl: String(p?.baseUrl ?? ''),
+        model: String(p?.model ?? ''),
+        supportsTools: p?.supportsTools === true,
+      }
+      if (
+        typeof p?.historyChars === 'number' &&
+        Number.isInteger(p.historyChars) &&
+        p.historyChars >= 2000 &&
+        p.historyChars <= 200000
+      ) {
+        out.historyChars = p.historyChars
+      }
+      if (
+        typeof p?.tokenBudget === 'number' &&
+        Number.isInteger(p.tokenBudget) &&
+        p.tokenBudget >= 100 &&
+        p.tokenBudget <= 10000000
+      ) {
+        out.tokenBudget = p.tokenBudget
+      }
+      if (p?.usageStream === false) out.usageStream = false
+      if (typeof p?.inputPricePerM === 'number' && typeof p?.outputPricePerM === 'number') {
+        out.inputPricePerM = p.inputPricePerM
+        out.outputPricePerM = p.outputPricePerM
+        if (p.currency === 'USD' || p.currency === 'CNY') out.currency = p.currency
+      }
+      return out
+    })
+    const autoCorrect = args?.autoCorrect === true
+    const budget = {}
+    const b = args?.budget
+    for (const key of ['globalTokenBudget', 'monthlyTokenBudget', 'taskTokenBudget']) {
+      const n = b?.[key]
+      if (typeof n === 'number' && Number.isInteger(n) && n >= 100 && n <= 10000000) budget[key] = n
+    }
+    const doc = { providers: outProviders }
+    if (autoCorrect) doc.autoCorrect = true
+    Object.assign(doc, budget)
+    localStorage.setItem('modulo.__stubdoc.ai-settings.v1', JSON.stringify(doc))
+    return { providers: outProviders, autoCorrect, budget }
+  }
 
   /** 记账时把 Channel 换成占位串：Channel 带私有字段，跨 evaluate 序列化会直接抛 */
   const sanitizeArgs = (args) => {
@@ -241,10 +549,13 @@
         return Promise.resolve({ summary })
       }
       // —— AI 模型服务（F-12 一期，形状与 Rust 的 ai_providers / ai_set_key / ai_delete_key
-      //    逐字段一致）。配置文档由前端经 `write_doc` 落到 `modulo.__stubdoc.ai-settings.v1`；
-      //    探测结果由 `window.__STUB_AI_READY__` 决定（默认 false = 「连不上」）。
+      //    逐字段一致）。F-41 起配置文档经 `ai_settings_save` 落到
+      //    `modulo.__stubdoc.ai-settings.v1`；探测结果由 `window.__STUB_AI_READY__` 决定
+      //    （默认 false = 「连不上」）。
       //    **密钥另存一格**（`modulo.__stubai.key.<id>`）：与配置文档分开，测试才能证明
       //    "密钥确实没进文档" —— 同一个格子里存的就自证不了自己。
+      case 'ai_settings_save':
+        return Promise.resolve(aiSettingsStubSave(args))
       case 'ai_providers': {
         let doc = {}
         try {
@@ -332,7 +643,9 @@
           })
           aiHistSave(list)
           // 契约 §2.2：每条流有且只有一条 `done`，错误路径也是 —— 前端只认它收尾
-          push({ t: 'done', reason })
+          // F-32：`__STUB_AI_USAGE__` 可预置 usage（测试用），没设就不带 usage 键
+          const u = window.__STUB_AI_USAGE__
+          push({ t: 'done', reason, ...(u && typeof u === 'object' ? { usage: u } : {}) })
         }
         const holdResponse = () =>
           new Promise((resolve) => {
@@ -484,6 +797,316 @@
       case 'ai_history_clear':
         aiHistSave([])
         return Promise.resolve(undefined)
+      // —— F-34：历史 usage 聚合（形状照 Rust `UsageStats`，serde camelCase）。
+      //    只统计 assistant 消息；totalTokens 缺/坏记 unknownMessages；since 为 Unix 秒。
+      case 'ai_usage_stats': {
+        const since = Number(args?.since ?? 0)
+        let totalTokens = 0
+        let sinceTokens = 0
+        let knownMessages = 0
+        let unknownMessages = 0
+        for (const c of aiHist()) {
+          for (const m of Array.isArray(c?.messages) ? c.messages : []) {
+            if (!m || m.role !== 'assistant') continue
+            const u = m.usage
+            const t = u && typeof u.totalTokens === 'number' ? u.totalTokens : null
+            if (t === null || !Number.isSafeInteger(t) || t < 0) {
+              unknownMessages += 1
+              continue
+            }
+            knownMessages += 1
+            totalTokens += t
+            if (Number(m.ts ?? 0) >= since) sinceTokens += t
+          }
+        }
+        return Promise.resolve({ totalTokens, sinceTokens, knownMessages, unknownMessages })
+      }
+      // —— F-36：AI 记忆域写路径下沉 Rust（memory_add / edit / remove / replace）。
+      //    形状照 `ai::memory::MemoryResult`；落盘到同一 `modulo.__stubdoc.modulo.memory.v1`，
+      //    既有 E2E 对盘上内容的断言继续成立。
+      case 'memory_add': {
+        const entries = memoryStubLoad()
+        const text = String(args?.text ?? '').trim()
+        const rejected = []
+        if (!text) rejected.push('要记的事是空的')
+        else if (text.length > 200) rejected.push('这一条太长（上限 200 字）—— 超长不截断，请你精简后再说一次')
+        else if (entries.some((e) => memorySame(e.text, text))) rejected.push('这条已经记过了')
+        else if (entries.length >= 40) rejected.push('最多记 40 条 —— 先去设置里删掉几条旧记忆')
+        if (!rejected.length) {
+          const base = 'm' + Date.now().toString(36)
+          let id = base
+          let n = 1
+          while (entries.some((e) => e.id === id)) id = `${base}-${n++}`
+          const source = args?.source === 'agent' || args?.source === 'manual' ? args.source : undefined
+          entries.push({ id, text, at: Math.floor(Date.now() / 1000), ...(source ? { source } : {}) })
+          memoryStubSave(entries)
+        }
+        return Promise.resolve({ entries, rejected })
+      }
+      case 'memory_edit': {
+        const entries = memoryStubLoad()
+        const id = String(args?.id ?? '')
+        const text = String(args?.text ?? '').trim()
+        const idx = entries.findIndex((e) => e.id === id)
+        const rejected = []
+        if (idx < 0) rejected.push('这条记忆已经不在了（可能刚被删）')
+        else if (!text) rejected.push('要记的事是空的')
+        else if (text.length > 200) rejected.push('这一条太长（上限 200 字）—— 超长不截断，请你精简后再说一次')
+        else if (entries.some((e, i) => i !== idx && memorySame(e.text, text))) rejected.push('这条已经记过了')
+        if (!rejected.length) {
+          entries[idx] = { ...entries[idx], text }
+          memoryStubSave(entries)
+        }
+        return Promise.resolve({ entries, rejected })
+      }
+      case 'memory_remove': {
+        const id = String(args?.id ?? '')
+        const entries = memoryStubLoad().filter((e) => e.id !== id)
+        memoryStubSave(entries)
+        return Promise.resolve({ entries, rejected: [] })
+      }
+      case 'memory_replace': {
+        const list = Array.isArray(args?.entries) ? args.entries : []
+        const seen = new Set()
+        const entries = []
+        for (const it of list) {
+          if (!it || typeof it !== 'object') continue
+          const id = typeof it.id === 'string' ? it.id : ''
+          const text = typeof it.text === 'string' ? it.text.trim() : ''
+          if (!id || !text || seen.has(id)) continue
+          seen.add(id)
+          const source = it.source === 'agent' || it.source === 'manual' ? it.source : undefined
+          entries.push({
+            id,
+            text,
+            at: typeof it.at === 'number' && Number.isFinite(it.at) ? it.at : 0,
+            ...(source ? { source } : {}),
+          })
+          if (entries.length >= 40) break
+        }
+        memoryStubSave(entries)
+        return Promise.resolve({ entries, rejected: [] })
+      }
+      // —— F-37：资料域 / 技能域写命令桩（形状照 ai::knowledge / ai::skills）
+      case 'knowledge_add': {
+        const docs = knowledgeStubLoad()
+        const before = docs.length
+        const rejected = []
+        for (const [i, p] of (Array.isArray(args?.picked) ? args.picked : []).entries()) {
+          const name = String(p?.name ?? '').trim()
+          if (!name) {
+            rejected.push('有一份没有文件名，先没入库')
+            continue
+          }
+          if (docs.some((d) => d.name === name)) {
+            rejected.push(`「${name}」已经在资料里了`)
+            continue
+          }
+          if (docs.length >= 12) {
+            rejected.push(`最多 12 份资料，「${name}」先没入库`)
+            continue
+          }
+          const body = String(p?.text ?? '').replace(/\r\n/g, '\n')
+          if (!body.trim()) {
+            rejected.push(`「${name}」是空的，没有可入库的内容`)
+            continue
+          }
+          if (body.includes('\u0000')) {
+            rejected.push(`「${name}」不像文本文件（读到了二进制内容）`)
+            continue
+          }
+          if (stubFfmd(body) > 0.005) {
+            rejected.push(`「${name}」不是 UTF-8 文本（可能是 GBK 等编码），先别入库`)
+            continue
+          }
+          const cut = stubCut(body, 20000)
+          docs.push({
+            id: stubId('k', i, docs),
+            name,
+            text: cut.text,
+            chars: stubPoints(cut.text),
+            addedAt: Math.floor(Date.now() / 1000),
+            truncated: cut.truncated,
+          })
+        }
+        if (docs.length !== before) knowledgeStubSave(docs)
+        return Promise.resolve({ docs, rejected })
+      }
+      case 'knowledge_edit': {
+        const docs = knowledgeStubLoad()
+        const id = String(args?.id ?? '')
+        const idx = docs.findIndex((d) => d.id === id)
+        const rejected = []
+        if (idx < 0) rejected.push('这份资料已经不在了（可能刚被删）')
+        else {
+          const body = String(args?.text ?? '').replace(/\r\n/g, '\n')
+          if (!body.trim()) rejected.push('正文是空的，没有可保存的内容')
+          else if (body.includes('\u0000')) rejected.push('不像文本（读到了二进制内容）')
+          else if (stubFfmd(body) > 0.005) rejected.push('不是 UTF-8 文本（可能是 GBK 等编码）')
+          else {
+            const cut = stubCut(body, 20000)
+            docs[idx] = {
+              ...docs[idx],
+              text: cut.text,
+              chars: stubPoints(cut.text),
+              truncated: cut.truncated,
+            }
+            knowledgeStubSave(docs)
+          }
+        }
+        return Promise.resolve({ docs, rejected })
+      }
+      case 'knowledge_remove': {
+        const id = String(args?.id ?? '')
+        const docs = knowledgeStubLoad().filter((d) => d.id !== id)
+        knowledgeStubSave(docs)
+        return Promise.resolve({ docs, rejected: [] })
+      }
+      case 'knowledge_clear': {
+        knowledgeStubSave([])
+        return Promise.resolve({ docs: [], rejected: [] })
+      }
+      case 'knowledge_replace': {
+        const list = Array.isArray(args?.docs) ? args.docs.slice(0, 12) : []
+        const docs = knowledgeStubClean(list)
+        knowledgeStubSave(docs)
+        return Promise.resolve({ docs, rejected: [] })
+      }
+      case 'skills_add': {
+        const skills = skillsStubLoad()
+        const before = skills.length
+        const rejected = []
+        for (const [i, p] of (Array.isArray(args?.picked) ? args.picked : []).entries()) {
+          const name = String(p?.name ?? '').trim()
+          if (!name) {
+            rejected.push('有一条没有名字，先没存')
+            continue
+          }
+          if (stubPoints(name) > 40) {
+            rejected.push(`「${name.slice(0, 10)}…」名字太长（上限 40 字），请改短再存`)
+            continue
+          }
+          if (skills.some((s) => s.name === name)) {
+            rejected.push(`「${name}」已经有这条技能了`)
+            continue
+          }
+          if (skills.length >= 12) {
+            rejected.push(`最多 12 条技能，「${name}」先没存`)
+            continue
+          }
+          const body = String(p?.text ?? '').replace(/\r\n/g, '\n')
+          if (!body.trim()) {
+            rejected.push(`「${name}」是空的，没有可存的内容`)
+            continue
+          }
+          if (body.includes('\u0000')) {
+            rejected.push(`「${name}」不像文本（读到了二进制内容）`)
+            continue
+          }
+          if (stubPoints(body) > 1200 || body.length > 1200) {
+            rejected.push(`「${name}」太长（上限 1200 字），请改短再存`)
+            continue
+          }
+          skills.push({
+            id: stubId('s', i, skills),
+            name,
+            text: body,
+            chars: stubPoints(body),
+            addedAt: Math.floor(Date.now() / 1000),
+          })
+        }
+        if (skills.length !== before) skillsStubSave(skills)
+        return Promise.resolve({ skills, rejected })
+      }
+      case 'skills_edit': {
+        const skills = skillsStubLoad()
+        const id = String(args?.id ?? '')
+        const idx = skills.findIndex((s) => s.id === id)
+        const rejected = []
+        if (idx < 0) rejected.push('这条技能已经不在了（可能刚被删）')
+        else {
+          const body = String(args?.text ?? '').replace(/\r\n/g, '\n')
+          if (!body.trim()) rejected.push('正文是空的，没有可保存的内容')
+          else if (body.includes('\u0000')) rejected.push('不像文本（读到了二进制内容）')
+          else if (stubPoints(body) > 1200 || body.length > 1200)
+            rejected.push('太长（上限 1200 字），请改短再存')
+          else {
+            skills[idx] = { ...skills[idx], text: body, chars: stubPoints(body) }
+            skillsStubSave(skills)
+          }
+        }
+        return Promise.resolve({ skills, rejected })
+      }
+      case 'skills_remove': {
+        const id = String(args?.id ?? '')
+        const skills = skillsStubLoad().filter((s) => s.id !== id)
+        skillsStubSave(skills)
+        return Promise.resolve({ skills, rejected: [] })
+      }
+      case 'skills_clear': {
+        skillsStubSave([])
+        return Promise.resolve({ skills: [], rejected: [] })
+      }
+      case 'skills_replace': {
+        const list = Array.isArray(args?.skills) ? args.skills.slice(0, 12) : []
+        const skills = skillStubClean(list)
+        skillsStubSave(skills)
+        return Promise.resolve({ skills, rejected: [] })
+      }
+      // —— F-38 MCP 配置域写命令（与 ai::mcp::config 同形 `{servers, gate, error}`）——
+      case 'mcp_config_add': {
+        const doc = mcpStubLoad()
+        if (doc.servers.length >= 8) {
+          return Promise.resolve(mcpStubResult(doc.servers, doc.gate, '最多 8 个服务，先删一个再加'))
+        }
+        const checked = mcpStubDraft(args?.draft)
+        if (!checked.ok) return Promise.resolve(mcpStubResult(doc.servers, doc.gate, checked.error))
+        const { name, command, args: cmdArgs, env } = checked.value
+        const added = { id: mcpStubNextId(doc.servers), enabled: true, name, command, args: cmdArgs }
+        if (Object.keys(env).length > 0) added.env = env
+        const next = doc.servers.concat(added)
+        mcpStubSave(next, doc.gate)
+        return Promise.resolve(mcpStubResult(next, doc.gate))
+      }
+      case 'mcp_config_update': {
+        const doc = mcpStubLoad()
+        const id = String(args?.id ?? '')
+        if (!doc.servers.some((s) => s.id === id)) {
+          return Promise.resolve(mcpStubResult(doc.servers, doc.gate, '这条服务已经不在了，刷新一下列表'))
+        }
+        const checked = mcpStubDraft(args?.draft)
+        if (!checked.ok) return Promise.resolve(mcpStubResult(doc.servers, doc.gate, checked.error))
+        const { name, command, args: cmdArgs, env } = checked.value
+        const next = doc.servers.map((s) => {
+          if (s.id !== id) return s
+          const updated = { id: s.id, enabled: s.enabled, name, command, args: cmdArgs }
+          if (Object.keys(env).length > 0) updated.env = env
+          return updated
+        })
+        mcpStubSave(next, doc.gate)
+        return Promise.resolve(mcpStubResult(next, doc.gate))
+      }
+      case 'mcp_config_remove': {
+        const doc = mcpStubLoad()
+        const id = String(args?.id ?? '')
+        const next = doc.servers.filter((s) => s.id !== id)
+        mcpStubSave(next, doc.gate)
+        return Promise.resolve(mcpStubResult(next, doc.gate))
+      }
+      case 'mcp_config_toggle': {
+        const doc = mcpStubLoad()
+        const id = String(args?.id ?? '')
+        const enabled = args?.enabled === true
+        const next = doc.servers.map((s) => (s.id === id ? { ...s, enabled } : s))
+        mcpStubSave(next, doc.gate)
+        return Promise.resolve(mcpStubResult(next, doc.gate))
+      }
+      case 'mcp_config_gate': {
+        const doc = mcpStubLoad()
+        const gate = args?.enabled === true
+        mcpStubSave(doc.servers, gate)
+        return Promise.resolve(mcpStubResult(doc.servers, gate))
+      }
       // —— MCP 三条命令（J1 执行半）。形状照 Rust `ai::mcp::client` 的 serde camelCase
       //    逐字段一致（`ToolOut` / `ToolsOut` / `CallOut`），**报错文案照 Rust 的两句**
       //    （`列工具失败：…` / `调用「x」失败：…`）—— 测试据此断言的才是用户真会看到的那句话。

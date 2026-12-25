@@ -33,7 +33,7 @@ import type {
 import { TOOL_ENTRIES } from './toolRegistry'
 import { actionPrompt, stripActionLines, type ActStep, type AiAction, type PlanRange } from './aiActions'
 import { TASK_STEP_STATUS_LABEL, type ArtifactTarget } from './tasks'
-import { memoryBlock, type MemoryEntry } from './aiMemory'
+import { memoryBlock, memoryInjectedCount, type MemoryEntry } from './aiMemory'
 import { countdownOf, elapsedOf, habitOf, ledgerEntriesOf, matrixOf, notesOf, stickyOf, todosOf } from './instanceData'
 // 单向依赖：knowledge 只从这边拿**类型**（`import type`，运行时擦除），这边从这里拿一个常量。
 // 反过来 import 会成环 —— 别把 `docExcerpt` 挪进来。
@@ -44,6 +44,7 @@ import { KNOWLEDGE_EXCERPT_MAX } from './knowledge'
 import { SKILL_TEXT_MAX } from './skills'
 import { HISTORY_CHARS_DEFAULT, HISTORY_TURNS_BASE, historyCharsOf, historyMaxFor } from './historyPolicy'
 import { isActionResult } from './actionResult'
+import { normalizeUsage, type TokenUsage } from './tokenBudget'
 
 export type ChatRole = 'user' | 'assistant'
 
@@ -73,6 +74,8 @@ export interface ChatTurn {
   error: string | null
   /** 一次性摘要结果（三期）：不写历史、刷新即消失，界面据此标「不保存」 */
   summary?: boolean
+  /** F-32：本轮服务端返回的 token 用量（来自 done.usage；没返回则缺省） */
+  usage?: TokenUsage
   /**
    * 「AI 动手」（第十二笔）：这次回复里**提议**的动作。只在活会话里有 —— 提议状态
    * 不落盘（历史里只有剥掉动作行的人话正文，见 `turnsFromHistory`）。
@@ -92,6 +95,11 @@ export interface ChatTurn {
   actionsNote?: string
   /** v1.2：这一轮请求用到的引用快照 —— 「照做」之后的自动续轮沿用它（@卡片 的上下文不丢） */
   usedChips?: CardChoice[]
+  /**
+   * F-31：这一轮**注入给模型的上下文来源回执**（会话内、不落盘）。
+   * 只在用户首轮（round 1 / origin user）填；历史回放不带（未改 Rust 历史 schema）。
+   */
+  sources?: ContextReceipt
 }
 
 /**
@@ -99,13 +107,6 @@ export interface ChatTurn {
  * `error` 一定配着一条先到的 `error` 事件 —— 两者不是同义词，别合并。
  */
 export type DoneReason = 'stop' | 'tool' | 'error'
-
-/** 一次模型调用的 token 用量（与 Rust `TokenUsage` 逐字段对应，camelCase）。 */
-export interface TokenUsage {
-  promptTokens: number
-  completionTokens: number
-  totalTokens: number
-}
 
 /**
  * 流式通道上的一条事件（F-15 P1a 契约 §2.2）。
@@ -125,9 +126,8 @@ export type AiEvent =
   | { t: 'toolStart'; id: string; name: string; args: unknown }
   | { t: 'toolEnd'; id: string; ok: boolean; result: string | null; error: string | null }
   | { t: 'round'; n: number }
-  | { t: 'done'; reason: DoneReason }
+  | { t: 'done'; reason: DoneReason; usage?: TokenUsage }
   | { t: 'error'; message: string }
-  | { t: 'usage'; usage: TokenUsage }
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v)
@@ -179,7 +179,15 @@ export function normalizeEvent(raw: unknown): AiEvent[] {
       const r = raw.reason
       // 未知原因按 `stop` 收：它只影响"要不要继续调工具"，而继续调工具的判断还要求
       // 真有排队的工具 —— 一个不认识的 reason 不该把界面卡在"进行中"
-      return [{ t: 'done', reason: r === 'tool' || r === 'error' ? r : 'stop' }]
+      const usage = normalizeUsage(raw.usage)
+      return [
+        {
+          t: 'done',
+          reason: r === 'tool' || r === 'error' ? r : 'stop',
+          // F-32：没有合法 usage 时不写这个键（保持旧形状逐字不变）
+          ...(usage ? { usage } : {}),
+        },
+      ]
     }
     case 'error':
       return [
@@ -189,23 +197,6 @@ export function normalizeEvent(raw: unknown): AiEvent[] {
             typeof raw.message === 'string' && raw.message.trim() ? raw.message : '模型服务报了个错，但没给原因',
         },
       ]
-    case 'usage': {
-      const u = raw.usage
-      if (!isRec(u)) return []
-      // 三个数字只收非负有限数（向下取整）；坏值按 0 —— 不因为一个字段坏掉把整条用量丢掉。
-      const n = (v: unknown): number =>
-        typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0
-      return [
-        {
-          t: 'usage',
-          usage: {
-            promptTokens: n(u.promptTokens),
-            completionTokens: n(u.completionTokens),
-            totalTokens: n(u.totalTokens),
-          },
-        },
-      ]
-    }
     default:
       return []
   }
@@ -236,6 +227,8 @@ export interface HistoryMsg {
   role: string
   content: string
   ts: number
+  /** F-33：该条 assistant 回复的 token 用量（旧档缺省；坏值由 turnsFromHistory 丢掉） */
+  usage?: unknown
 }
 
 /** 「@卡片」的候选：label 是给人看的（同模块多实例带序号），id 是引用键 */
@@ -340,7 +333,11 @@ export function applyEvent(turn: ChatTurn, ev: AiEvent): ChatTurn {
   if (turn.status === 'error') return turn
   if (ev.t === 'error') return { ...turn, status: 'error', error: ev.message }
   if (ev.t === 'text') return ev.delta ? { ...turn, content: turn.content + ev.delta, status: 'streaming' } : turn
-  if (ev.t === 'done') return { ...turn, status: 'done' }
+  if (ev.t === 'done') {
+    return ev.usage
+      ? { ...turn, status: 'done', usage: ev.usage }
+      : { ...turn, status: 'done' }
+  }
   return turn
 }
 
@@ -941,6 +938,35 @@ export function contextUsage(
   return { used, max, cards: chips.length, over: used > max }
 }
 
+export interface ContextReceipt {
+  chips: CardChoice[]
+  files: { name: string; chars: number; truncated: boolean }[]
+  memory: { included: number; total: number }
+  /** 引用块超过 CONTEXT_MAX 被 contextBlock 截断（块尾已明说） */
+  truncated: boolean
+}
+
+/**
+ * F-31：这一轮注入给模型的上下文来源回执。**只记确定的事实**：选了哪些 chip、
+ * 带了哪些附件、按预算实际注入几条记忆、引用块是否被截断。
+ * 不声称「模型实际引用了哪一条」—— 模型如何使用上下文无法由前端证明。
+ */
+export function contextReceipt(
+  chips: readonly CardChoice[],
+  files: readonly MountedFile[],
+  memoryEntries: readonly MemoryEntry[],
+  excerptOf: (c: CardChoice) => string,
+  max: number = CONTEXT_MAX,
+): ContextReceipt | null {
+  if (!chips.length && !files.length && !memoryEntries.length) return null
+  return {
+    chips: chips.map((c) => ({ id: c.id, module: c.module, title: c.title, label: c.label })),
+    files: files.map((f) => ({ name: f.name, chars: f.chars, truncated: f.truncated })),
+    memory: { included: memoryInjectedCount(memoryEntries), total: memoryEntries.length },
+    truncated: contextUsage(chips, excerptOf, max).over,
+  }
+}
+
 /**
  * 控件行那句「本次可读 …」（E2 起；PR-F1 扩了资料那一档；PR-F3 扩了技能第三档）。
  *
@@ -1290,7 +1316,15 @@ export function turnsFromHistory(messages: readonly HistoryMsg[]): ChatTurn[] {
     // 回填只给人看人话 —— 提议状态不落盘，历史里也不该露出裸 JSON。
     const content = m.role === 'assistant' ? stripActionLines(m.content) : m.content
     if (!content.trim()) continue
-    out.push({ role: m.role, content, status: 'done', error: null })
+    // F-33：历史回填把 assistant 的 usage 还原回来（坏值/旧档缺省 → 不挂，预算按未知轮算）
+    const usage = m.role === 'assistant' ? normalizeUsage(m.usage) : null
+    out.push({
+      role: m.role,
+      content,
+      status: 'done',
+      error: null,
+      ...(usage ? { usage } : {}),
+    })
   }
   return out
 }

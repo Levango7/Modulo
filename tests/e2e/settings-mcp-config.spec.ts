@@ -106,9 +106,10 @@ const clickEl = (page: Page, sel: string): Promise<void> =>
 const setValue = (page: Page, sel: string, value: string): Promise<void> =>
   page.evaluate(
     (s: string, v: string) => {
-      const el = document.querySelector<HTMLInputElement>(s)
+      const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(s)
       if (!el) throw new Error(`找不到输入框 ${s}`)
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, v)
+      const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+      Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, v)
       el.dispatchEvent(new Event('input', { bubbles: true }))
     },
     sel,
@@ -159,14 +160,26 @@ const calls = (page: Page): Promise<WireCall[]> =>
       (window as unknown as { __STUB_CALLS__?: WireCall[] }).__STUB_CALLS__ ?? [],
   )
 
-/** 只看这份配置文档的 write_doc：启动时版面/同步/备份各自会写别的键，与 MCP 无关 */
+/** 只看这份配置文档的 write_doc：启动时版面/同步/备份各自会写别的键，与 MCP 无关。
+ *  F-38 起桌面端走 `mcp_config_*` 命令，配置文档不该再经通用 `write_doc` 落盘。 */
 const mcpWrites = async (page: Page): Promise<WireCall[]> =>
   (await calls(page)).filter((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.mcp.v1')
+
+/** F-38：MCP 配置域 Rust 命令调用记录 */
+const mcpConfigCalls = async (page: Page): Promise<WireCall[]> =>
+  (await calls(page)).filter((c) => c.cmd.startsWith('mcp_config_'))
 
 interface Doc {
   version: number
   gate: boolean
-  servers: { id: string; name: string; command: string; args: string[]; enabled: boolean }[]
+  servers: {
+    id: string
+    name: string
+    command: string
+    args: string[]
+    enabled: boolean
+    env?: Record<string, string>
+  }[]
 }
 const saved = async (page: Page): Promise<Doc> =>
   JSON.parse(
@@ -185,6 +198,7 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
     await setValue(page, '[data-mcp-form-command]', 'npx')
     // splitArgs 只认双引号包住的空格；早先用 args.join(' ') 的写法会把这一格静默拆成两段（B1）
     await setValue(page, '[data-mcp-form-args]', '-y "--root C:\\My Docs" extra')
+    await setValue(page, '[data-mcp-form-env]', 'MODE=fast\nAPI_BASE=http://127.0.0.1:8080')
 
     await clickEl(page, '[data-mcp-save]')
     await page.waitForSelector('[data-mcp="s1"]', { timeout: 10000 })
@@ -192,13 +206,17 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
     expect(await text(page, '[data-mcp="s1"] [data-mcp-command]')).toBe('npx -y "--root C:\\My Docs" extra')
     expect(await has(page, '[data-mcp-form]'), '保存成功表单要收起').toBe(false)
 
-    // write_doc 经串行队列在微任务里才真的 invoke，所以等命令出现而不是点完立刻读
+    // F-38：配置命令经 IPC 异步返回，等命令出现而不是点完立刻读
     await page.waitForFunction(
       () =>
-        (window as unknown as { __STUB_CALLS__?: { cmd: string; args: { name?: string } }[] })
-          .__STUB_CALLS__?.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.mcp.v1') === true,
+        (window as unknown as { __STUB_CALLS__?: { cmd: string }[] })
+          .__STUB_CALLS__?.some((c) => c.cmd === 'mcp_config_add') === true,
       { timeout: 10000 },
     )
+    expect(
+      (await mcpWrites(page)).length,
+      '配置文档必须走 mcp_config_add，不再经通用 write_doc',
+    ).toBe(0)
     const doc = await saved(page)
     expect(doc.gate).toBe(true)
     expect(doc.servers).toHaveLength(1)
@@ -208,6 +226,11 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
       '--root C:\\My Docs',
       'extra',
     ])
+    expect(doc.servers[0].env, 'F-40：显式 env 原样落盘').toEqual({
+      MODE: 'fast',
+      API_BASE: 'http://127.0.0.1:8080',
+    })
+    expect(await text(page, '[data-mcp="s1"] [data-mcp-env-count]')).toContain('2 个环境变量')
 
     await page.reload({ waitUntil: 'networkidle2' })
     await enterWorkbench(page)
@@ -215,6 +238,7 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
     await page.waitForSelector('[data-mcp="s1"]', { timeout: 10000 })
     expect(await text(page, '[data-mcp="s1"] [data-mcp-name]')).toBe('files')
     expect(await text(page, '[data-mcp="s1"] [data-mcp-command]')).toBe('npx -y "--root C:\\My Docs" extra')
+    expect(await text(page, '[data-mcp="s1"] [data-mcp-env-count]')).toContain('2 个环境变量')
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -222,14 +246,24 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
     const errs: string[] = []
     const page = await open(errs)
     const before = (await mcpWrites(page)).length
+    const beforeCalls = (await mcpConfigCalls(page)).length
 
-    const bads: { label: string; field: 'name' | 'command' | 'args'; value: string; want: string }[] = [
+    const bads: { label: string; field: 'name' | 'command' | 'args' | 'env'; value: string; want: string }[] = [
       { label: '名字含 LF', field: 'name', value: '名\n字', want: '名字里不能有换行或 NUL' },
       { label: '命令含 CR', field: 'command', value: 'np\rx', want: '命令里不能有换行或 NUL' },
       { label: '参数含 NUL', field: 'args', value: 'bad\0arg', want: '第 1 个参数里有换行或 NUL' },
       { label: '名字含 U+2028', field: 'name', value: '名\u2028字', want: '名字里不能有换行或 NUL' },
       { label: '命令含 U+2029', field: 'command', value: 'np\u2029x', want: '命令里不能有换行或 NUL' },
       { label: '参数含 U+2028', field: 'args', value: 'bad\u2028arg', want: '第 1 个参数里有换行或 NUL' },
+      { label: 'env 缺等号', field: 'env', value: 'MODE', want: '第 1 行：环境变量要写成 KEY=VALUE' },
+      {
+        label: 'env 禁 NODE_OPTIONS',
+        field: 'env',
+        value: 'NODE_OPTIONS=--require x',
+        want: '第 1 行：NODE_OPTIONS 不放行（会向子进程注入代码）',
+      },
+      { label: 'env 重复', field: 'env', value: 'A=1\na=2', want: '第 2 行：环境变量 a 重复' },
+      { label: 'env 含 NUL', field: 'env', value: 'A=a\0b', want: '第 1 行：环境变量 A 的值不能包含 NUL' },
     ]
     for (const b of bads) {
       // 每次先取消再重开：取消会清掉 error，避免上一轮的旧红字让下一轮的 wait 假绿
@@ -242,6 +276,7 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
       await setRawValue(page, '[data-mcp-form-name]', b.field === 'name' ? b.value : 'files')
       await setRawValue(page, '[data-mcp-form-command]', b.field === 'command' ? b.value : 'npx')
       await setRawValue(page, '[data-mcp-form-args]', b.field === 'args' ? b.value : '-y server')
+      await setRawValue(page, '[data-mcp-form-env]', b.field === 'env' ? b.value : 'MODE=fast')
 
       await clickEl(page, '[data-mcp-save]')
       await page.waitForFunction(
@@ -254,6 +289,10 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
     }
 
     expect((await mcpWrites(page)).length, '所有非法输入一次盘都不该写').toBe(before)
+    expect(
+      (await mcpConfigCalls(page)).length,
+      '每次保存都要真的走到 Rust 配置命令（拒收由 Rust 判定）',
+    ).toBe(beforeCalls + bads.length)
     expect((await saved(page)).servers).toEqual([])
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
@@ -296,7 +335,8 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
     const doc = await saved(page)
     expect(doc.servers).toHaveLength(1)
     expect(doc.servers[0]).toEqual(second)
-    expect((await mcpWrites(page)).length).toBeGreaterThan(0)
+    expect((await mcpConfigCalls(page)).some((c) => c.cmd === 'mcp_config_remove'), '真删走配置命令').toBe(true)
+    expect((await mcpWrites(page)).length, '不再经通用 write_doc 落配置文档').toBe(0)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
@@ -347,6 +387,10 @@ describe.skipIf(skip)('设置页 MCP 配置面（真浏览器 · 五条）', () 
     const back = await saved(page)
     expect(back.gate).toBe(true)
     expect(back.servers[0].enabled).toBe(true)
+    const cmds = (await mcpConfigCalls(page)).map((c) => c.cmd)
+    expect(cmds.filter((c) => c === 'mcp_config_gate').length).toBeGreaterThanOrEqual(1)
+    expect(cmds.filter((c) => c === 'mcp_config_toggle').length).toBeGreaterThanOrEqual(1)
+    expect((await mcpWrites(page)).length, '不再经通用 write_doc 落配置文档').toBe(0)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 

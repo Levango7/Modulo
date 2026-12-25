@@ -454,32 +454,6 @@ describe('F-28：addCorrection 追加式更正落盘', () => {
   })
 })
 
-describe('用量计量 v1：recordUsage 落盘', () => {
-  it('记录 usage 并累加；重开读得到；找不到任务不写盘', () => {
-    const storage = memoryStorage()
-    const a = createTasks(storage, at(100))
-    const t = a.start('整理')
-    a.recordUsage(t.id, { promptTokens: 100, completionTokens: 20, totalTokens: 120 })
-    a.recordUsage(t.id, { promptTokens: 50, completionTokens: 10, totalTokens: 60 })
-    expect(a.tasks.value[0]!.runs[0]!.usage).toEqual({
-      promptTokens: 150,
-      completionTokens: 30,
-      totalTokens: 180,
-      calls: 2,
-    })
-    const reopened = createTasks(storage, at(200))
-    expect(reopened.tasks.value[0]!.runs[0]!.usage).toEqual({
-      promptTokens: 150,
-      completionTokens: 30,
-      totalTokens: 180,
-      calls: 2,
-    })
-    const before = storage.get(TASKS_DOC_KEY)
-    a.recordUsage('missing', { promptTokens: 1, completionTokens: 1, totalTokens: 2 })
-    expect(storage.get(TASKS_DOC_KEY)).toBe(before)
-  })
-})
-
 describe('Loop v2：recordRound 落盘', () => {
   it('记录轮次并落盘；重开读得回；不写小 / 找不到任务不写盘', () => {
     const storage = memoryStorage()
@@ -561,5 +535,23 @@ describe('Loop v2 语义级幂等键落盘', () => {
     a.markToolSignature(t.id, 'sig:x#abc')
     a.markToolSignature('missing', 'sig:y#def')
     expect(storage.get(TASKS_DOC_KEY)).toBe(before)
+  })
+})
+
+describe('F-34：recordUsage 累计 token 用量落盘', () => {
+  it('累加并落盘；重开读得到；坏值 / 找不到任务不写盘', () => {
+    const storage = memoryStorage()
+    const a = createTasks(storage, at(100))
+    const t = a.start('统计用量')
+    a.recordUsage(t.id, { totalTokens: 120 })
+    a.recordUsage(t.id, { totalTokens: 80 })
+    const b = createTasks(storage, at(200))
+    expect(b.tasks.value[0]!.usage).toEqual({ totalTokens: 200 })
+    expect(b.tasks.value[0]!.updatedAt).toBe(200)
+
+    const before = storage.get(TASKS_DOC_KEY)
+    a.recordUsage('missing', { totalTokens: 10 })
+    a.recordUsage(t.id, { totalTokens: -1 })
+    expect(storage.get(TASKS_DOC_KEY), '无变更路径不空写盘').toBe(before)
   })
 })

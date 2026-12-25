@@ -67,11 +67,10 @@ import {
   type ArtifactView,
 } from './vue/artifactPanel'
 import { createAiSessions } from './vue/useAiSessions'
-import { createKnowledge } from './vue/useKnowledge'
-import { createMemory } from './vue/useMemory'
+import { createKnowledge, createKnowledgeRemote } from './vue/useKnowledge'
+import { createMemory, createMemoryRemote } from './vue/useMemory'
 import { createCron } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
-import { createUsageLedger } from './vue/useUsageLedger'
 import {
   createScheduledRunner,
   pendingScheduledApprovals,
@@ -89,11 +88,12 @@ import { excerptWithSkills, type Skill } from './vue/skills'
 import type { MemoryEntry } from './vue/aiMemory'
 import { toolSpecs } from './vue/aiActions'
 import type { ArtifactTarget, TaskResumeRequest } from './vue/tasks'
-import { createSkills } from './vue/useSkills'
+import { createSkills, createSkillsRemote } from './vue/useSkills'
 import { createWorkflow } from './vue/useWorkflow'
-import { createMcp } from './vue/useMcp'
+import { createMcp, createMcpRemote } from './vue/useMcp'
 import { createMcpExecution } from './vue/useMcpExecution'
-import { AI_DOC_KEY, parseAiAutoCorrect, parseAiDoc } from './vue/aiSettings'
+import { createAiSettings, createAiSettingsRemote } from './vue/useAiSettings'
+import type { GlobalUsageStats } from './vue/tokenBudget'
 import { canShowDock, cardChoices, excerptFor, fullContentFor } from './vue/aiChat'
 import { briefFromCards } from './vue/aiBrief'
 import { flashElement } from './vue/flashElement'
@@ -246,6 +246,12 @@ function closeSettings(): void {
  */
 const aiSettingsVersion = ref(0)
 provide('aiSettingsVersion', aiSettingsVersion)
+/**
+ * F-41：「AI 模型服务设置」App 级单例。桌面端写入经 Rust `ai_settings_save`（校验 + 原子落盘），
+ * web 端仍走 localStorage 的本地实现；AiLabSection 写、App / CronPanel / SessionRail 读同一份 ref。
+ */
+const aiSettings = isDesktop ? createAiSettingsRemote(storage) : createAiSettings(storage)
+provide('aiSettings', aiSettings)
 /**
  * 全局页（视觉刀 2·二）：侧栏九项 IA 的当前目的地。**派生，不再另存一份**（reviewer I-1）。
  *
@@ -642,10 +648,10 @@ const aiSessions = createAiSessions()
 provide('aiSessions', aiSessions)
 /**
  * 「资料」的共享状态（PR-F1 知识库第一格）：栏里列它、聊天里 `@` 它 —— 两处同一份。
- * 落盘走同一个 `storage`（与卡片数据、AI 配置一条闸门），所以它是本机数据，
- * 跟着备份/同步那套走，不另开通道。
+ * F-37：桌面端写路径走 Rust 命令（`knowledge_*`，Rust 校验 + 原子落盘），web 端走 storage
+ * 适配器；两端共用异步 `KnowledgeApi`。见 §12.183。
  */
-const knowledge = createKnowledge(storage)
+const knowledge = isDesktop ? createKnowledgeRemote(storage) : createKnowledge(storage)
 provide('knowledge', knowledge)
 /**
  * 「任务账本」的共享状态（C3）：对话坞建任务 / 结算，任务页读它 —— 两处同一份。
@@ -654,8 +660,6 @@ provide('knowledge', knowledge)
 const tasks = createTasks(storage)
 provide('tasks', tasks)
 /** v3：本地月用量台账（App 级一份；agentTurn 的 usage 事件写、设置页 / 任务页读）。 */
-const usageLedger = createUsageLedger(storage)
-provide('usageLedger', usageLedger)
 /** C10：串行任务队列（App 级一份；ChatDock 负责执行，App 只持有数据）。 */
 const taskQueue = createTaskQueue(storage)
 provide('taskQueue', taskQueue)
@@ -685,7 +689,7 @@ function laneReadToolSpec(): ReadToolSpec | undefined {
  */
 const agentRuntime = createAgentRuntime({
   canRun: () => isDesktop,
-  providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
+  providers: () => aiSettings.providers.value,
   cancel: (conversationId) => invoke('ai_chat_cancel', { conversationId }),
   // C11.4b：lane 只拿 context_read 这一张只读工具；执行体是 App 级 contextReader
   readTool: laneReadToolSpec(),
@@ -710,16 +714,16 @@ const taskResume = ref<TaskResumeRequest | null>(null)
 provide('taskResume', taskResume)
 /**
  * 「AI 记忆」的共享状态（第十五笔）：dock 注入 system 块、设置面板列它删它 —— 两处同一份。
- * 与资料同一形状（构造时读档、变更落盘）；见 §12.73。
+ * F-36：桌面端写路径走 Rust 命令（Rust 校验 + 原子落盘），web 端仍走 storage 适配器；
+ * 两端的读写接口同一份异步 `MemoryApi`。见 §12.73 / §12.182。
  */
-const memory = createMemory(storage)
+const memory = isDesktop ? createMemoryRemote(storage) : createMemory(storage)
 provide('memory', memory)
 /**
  * 「技能」的共享状态（PR-F3 生态位第三格）：左栏列它、聊天里 `@` 它 —— 两处同一份。
- * 与资料 / 定时任务走同一条 `storage` 闸门，落盘键登记进 `DATA_KEYS`；
- * 没有执行体、没有自动跑，只是一份本地提示词模板清单（§12.68）。
+ * F-37：桌面端写路径走 Rust 命令（`skills_*`），web 端走 storage 适配器；共用异步 `SkillsApi`。
  */
-const skills = createSkills(storage)
+const skills = isDesktop ? createSkillsRemote(storage) : createSkills(storage)
 provide('skills', skills)
 /**
  * F-28：把记忆 / 资料 / 技能接进同一条内容撤销栈 —— 任务页直接改这三类库，Ctrl+Z 也能退回去。
@@ -743,9 +747,9 @@ contentHistory.setExtra({
   snapshot: snapshotLibraries,
   restore: (s) => {
     const snap = s as LibrarySnapshot
-    memory.replaceAll(snap.memory)
-    knowledge.replaceAll(snap.docs)
-    skills.replaceAll(snap.skills)
+    void memory.replaceAll(snap.memory)
+    void knowledge.replaceAll(snap.docs)
+    void skills.replaceAll(snap.skills)
   },
 })
 /**
@@ -792,7 +796,7 @@ const runScheduled: ScheduledRunAgent = (prompt, providerId) =>
 
 const cron = createCron({
   storage,
-  providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
+  providers: () => aiSettings.providers.value,
   canRun: () => isDesktop,
   brief: aiBrief,
   // 调度统一第一刀（2026-12-21）：定时任务的每次执行也在任务账本落一条（同一条 tasks）
@@ -808,10 +812,10 @@ provide('cron', cron)
  */
 const workflow = createWorkflow({
   storage,
-  providers: () => parseAiDoc(storage.get(AI_DOC_KEY)),
-  // 调度统一第 2 小步：每一步也走后台 agent 宿主（工具暂关，见下方 host 的 providers）
+  providers: () => aiSettings.providers.value,
+  // ????? 2 ?????????? agent ???????? host ? providers?
   runAgent: runScheduled,
-  // 调度统一（2026-12-21）：整条 workflow = 一条任务（每步一条 run）
+  // ?????2026-12-21???? workflow = ????????? run?
   tasks,
 })
 provide('workflow', workflow)
@@ -824,7 +828,7 @@ provide('workflow', workflow)
  * `McpState.confirmed` 没有查询命令、重启即清），因此它也必须单例 —— 每个组件各持一份，
  * 就会各自以为"已确认"而 Rust 那边只认其中一次的记录。
  */
-const mcp = createMcp(storage)
+const mcp = isDesktop ? createMcpRemote(storage) : createMcp(storage)
 provide('mcp', mcp)
 const mcpExecution = createMcpExecution()
 provide('mcpExecution', mcpExecution)
@@ -1117,16 +1121,17 @@ function artifactEditValue(t: ArtifactTarget): string | null {
   }
   return null
 }
-function artifactEditSave(t: ArtifactTarget, text: string): string | null {
+async function artifactEditSave(t: ArtifactTarget, text: string): Promise<string | null> {
   // F-28：库内编辑不进 cardData 的 deep watch，改之前先拍快照、成功后登记一步外部改动
   if (t.kind === 'memory' || t.kind === 'knowledge' || t.kind === 'skill') {
     const before = contentHistory.extraSnapshot()
-    const err =
+    const err = (
       t.kind === 'memory'
-        ? memory.edit(t.id, text).join('；')
+        ? await memory.edit(t.id, text)
         : t.kind === 'knowledge'
-          ? knowledge.editText(t.id, text).join('；')
-          : skills.editText(t.id, text).join('；')
+          ? await knowledge.editText(t.id, text)
+          : await skills.editText(t.id, text)
+    ).join('；')
     if (!err) contentHistory.recordExternal(before)
     return err || null
   }
@@ -1218,19 +1223,25 @@ provide('overlayOpen', overlayOpen)
 const agentForeground = createAgentForeground({
   sessions: aiSessions,
   tasks,
-  usageLedger,
   taskQueue,
   overlayOpen,
-  // 设置页改完模型清单后要重算（storage 本身不是响应式）
+  // F-41：与设置页共用同一份权威 ref（Rust 写路径落盘）
   providers: () => {
     void aiSettingsVersion.value
-    return parseAiDoc(storage.get(AI_DOC_KEY))
+    return aiSettings.providers.value
   },
-  // F-20：与 provider 同一份文档的顶层开关；settingsVersion 变化时重读
+  // F-20：与 provider 同一份文档的顶层开关
   autoCorrect: () => {
     void aiSettingsVersion.value
-    return parseAiAutoCorrect(storage.get(AI_DOC_KEY))
+    return aiSettings.autoCorrect.value
   },
+  // F-34：顶层全局 / 月度 / 单任务预算与 provider 同一份文档
+  budgetConfig: () => {
+    void aiSettingsVersion.value
+    return aiSettings.budget.value
+  },
+  // F-34：历史落盘 usage 聚合（全局 / since 起累计）；Rust 侧只读历史目录
+  usageStats: async (since) => invoke<GlobalUsageStats>('ai_usage_stats', { since }),
   memoryEntries: memory.entries,
   excerptOf: (c) =>
     excerptWithSkills(
@@ -1245,7 +1256,7 @@ const agentForeground = createAgentForeground({
 provide('agentForeground', agentForeground)
 /**
  * 调度统一第 2 小步：**后台 agent 宿主** —— 同一个 createAgentForeground 工厂、独立的
- * turns / run / busy / providerId / 会话，共用 App 的 tasks / usageLedger / actionExec / mcp。
+ * turns / run / busy / providerId / 会话，共用 App 的 tasks / actionExec / mcp。
  * taskQueue 为 null（后台队列由 createScheduledRunner 串行管，不混前台队列）。
  * 工具已启用（provider 原样）；**后台写工具的审批在任务页展示**（App provide 的
  * scheduledApprovals → 任务页「后台运行等你同意」），用户点了 allow / deny 才 resolve。
@@ -1254,17 +1265,21 @@ const scheduledSessions = createAiSessions()
 const scheduledHost = createAgentForeground({
   sessions: scheduledSessions,
   tasks,
-  usageLedger,
   taskQueue: null,
   overlayOpen: null,
   providers: () => {
     void aiSettingsVersion.value
-    return parseAiDoc(storage.get(AI_DOC_KEY))
+    return aiSettings.providers.value
   },
   autoCorrect: () => {
     void aiSettingsVersion.value
-    return parseAiAutoCorrect(storage.get(AI_DOC_KEY))
+    return aiSettings.autoCorrect.value
   },
+  budgetConfig: () => {
+    void aiSettingsVersion.value
+    return aiSettings.budget.value
+  },
+  usageStats: async (since) => invoke<GlobalUsageStats>('ai_usage_stats', { since }),
   memoryEntries: memory.entries,
   excerptOf: (c) =>
     excerptWithSkills(

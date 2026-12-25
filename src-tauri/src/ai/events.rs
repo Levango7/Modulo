@@ -39,19 +39,14 @@ pub struct ToolSpec {
     pub parameters: serde_json::Value,
 }
 
-/// 一次模型调用的 token 用量（OpenAI 兼容 `usage` 的公共三数）。
-///
-/// 权威只在服务端：这里不估算、不补造。缺省 / 坏字段在解析层按 0 收（见 `sse.rs`），
-/// 前端账本再按 run 累加（`TaskRun.usage`）。扩展字段（cached_tokens 等）v1 不解析。
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
+/// F-32/F-33：一轮请求的 token 用量（来自服务端返回的 `usage`；字段缺失记 `null`）。
+/// 前端只展示与累计服务端真正报出来的数，不做估算。F-33 起随历史消息落盘（camelCase）。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct TokenUsage {
-    #[serde(default)]
-    pub prompt_tokens: u64,
-    #[serde(default)]
-    pub completion_tokens: u64,
-    #[serde(default)]
-    pub total_tokens: u64,
+pub struct Usage {
+    pub prompt_tokens: Option<u64>,
+    pub completion_tokens: Option<u64>,
+    pub total_tokens: Option<u64>,
 }
 
 /// 流式通道上的一条事件（契约 §2.2）。
@@ -83,13 +78,14 @@ pub enum AiEvent {
     /// agent 循环进入第 n 轮
     #[serde(rename_all = "camelCase")]
     Round { n: u32 },
-    /// 本轮模型调用报告了 token 用量（一次请求最多一帧；不保证每个服务端都会给）。
-    /// 与 text / tool 事件同样走 Channel；前端只把它累计进任务账本，不动气泡。
-    #[serde(rename_all = "camelCase")]
-    Usage { usage: TokenUsage },
     /// 本轮结束。**每条流有且只有一条** `Done`，错误路径也是（`reason: error`）
     #[serde(rename_all = "camelCase")]
-    Done { reason: DoneReason },
+    Done {
+        reason: DoneReason,
+        /// F-32：本轮服务端报告的 token 用量；没返回就不写这个键（旧形状逐字不变）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        usage: Option<Usage>,
+    },
     /// 通道级错误（≠ 工具失败，见文件头）
     #[serde(rename_all = "camelCase")]
     Error { message: String },
@@ -140,20 +136,22 @@ mod tests {
             ),
             (AiEvent::Round { n: 2 }, r#"{"t":"round","n":2}"#),
             (
-                AiEvent::Usage {
-                    usage: TokenUsage {
-                        prompt_tokens: 120,
-                        completion_tokens: 30,
-                        total_tokens: 150,
-                    },
+                AiEvent::Done {
+                    reason: DoneReason::Tool,
+                    usage: None,
                 },
-                r#"{"t":"usage","usage":{"promptTokens":120,"completionTokens":30,"totalTokens":150}}"#,
+                r#"{"t":"done","reason":"tool"}"#,
             ),
             (
                 AiEvent::Done {
-                    reason: DoneReason::Tool,
+                    reason: DoneReason::Stop,
+                    usage: Some(Usage {
+                        prompt_tokens: Some(12),
+                        completion_tokens: Some(5),
+                        total_tokens: Some(17),
+                    }),
                 },
-                r#"{"t":"done","reason":"tool"}"#,
+                r#"{"t":"done","reason":"stop","usage":{"promptTokens":12,"completionTokens":5,"totalTokens":17}}"#,
             ),
             (
                 AiEvent::Error {

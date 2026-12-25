@@ -406,12 +406,41 @@ pub fn run() {
             ai::history::ai_history_get,
             ai::history::ai_history_delete,
             ai::history::ai_history_clear,
+            ai::history::ai_usage_stats,
+            // F-41：AI 设置域写路径下沉 Rust（provider / autoCorrect / 预算）；
+            // 调用点全在 `src/vue/useAiSettings.ts`（桌面），同口径校验 + 原子落盘。
+            ai::settings::ai_settings_save,
+            // F-36：AI 记忆域写路径下沉 Rust（add / edit / remove / replace）；
+            // 调用点全在 `src/vue/useMemory.ts`（桌面），Rust 做校验 + 原子落盘。
+            ai::memory::memory_add,
+            ai::memory::memory_edit,
+            ai::memory::memory_remove,
+            ai::memory::memory_replace,
+            // F-37：资料域 / 技能域写路径下沉 Rust（add / edit / remove / clear / replace）；
+            // 调用点全在 `src/vue/useKnowledge.ts` / `useSkills.ts`（桌面）。
+            ai::knowledge::knowledge_add,
+            ai::knowledge::knowledge_edit,
+            ai::knowledge::knowledge_remove,
+            ai::knowledge::knowledge_clear,
+            ai::knowledge::knowledge_replace,
+            ai::skills::skills_add,
+            ai::skills::skills_edit,
+            ai::skills::skills_remove,
+            ai::skills::skills_clear,
+            ai::skills::skills_replace,
             // J1 执行半：注册与前端调用点同笔。三条 MCP 命令的调用点全在
             // `src/vue/useMcpExecution.ts`（字面 invoke —— `scripts/cmd-surface.mjs` 只认字面），
             // 由对话坞的 agent 循环经它列清单 / 调工具 / 记确认。
             ai::mcp::client::mcp_list_tools,
             ai::mcp::client::mcp_call,
             ai::mcp::client::mcp_confirm,
+            // F-38：MCP 配置域写路径下沉 Rust（add / update / remove / toggle / gate）；
+            // 调用点全在 `src/vue/useMcp.ts`（桌面），同口径校验 + 原子落盘。
+            ai::mcp::config::mcp_config_add,
+            ai::mcp::config::mcp_config_update,
+            ai::mcp::config::mcp_config_remove,
+            ai::mcp::config::mcp_config_toggle,
+            ai::mcp::config::mcp_config_gate,
             // 一次性摘要（F-12 三期，2026-10-30）：调用点是对话坞的「摘要」动作，
             // 传 style='plain'；会议速记走的是 Rust 内部直接调用同一条实现（不经 IPC）。
             ai::openai_compat::ai_summarize,

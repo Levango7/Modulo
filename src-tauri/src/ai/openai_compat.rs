@@ -87,7 +87,6 @@ pub async fn ai_providers(app: AppHandle) -> Result<Vec<ProviderView>, String> {
             ready: probe_ready(&c, key_configured).await,
             key_configured,
             supports_tools: c.supports_tools,
-            stream_usage: c.stream_usage,
             id: c.id,
             kind: c.kind,
             base_url: c.base_url,
@@ -117,7 +116,7 @@ async fn probe_ready(c: &ProviderCfg, has_key: bool) -> bool {
 
 // 事件形状住在 `ai/events.rs`（契约 §2.2）。这里只重新导出，命令签名与前端那份
 // TS 类型共用同一批名字：`ai::openai_compat::AiEvent` / `ToolSpec`。
-pub use super::events::{AiEvent, DoneReason, ToolSpec};
+pub use super::events::{AiEvent, DoneReason, ToolSpec, Usage};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -163,6 +162,8 @@ pub async fn ai_chat(
     let sink = on_chunk.clone();
     let base = cfg.base_url.clone();
     let model = cfg.model.clone();
+    let usage_stream = cfg.usage_stream;
+    let max_output_tokens = cfg.max_output_tokens;
     let task_conv = conv_id.clone();
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -185,8 +186,8 @@ pub async fn ai_chat(
             key,
             outgoing,
             tools.as_deref(),
-            cfg.stream_usage,
-            cfg.max_output_tokens,
+            usage_stream,
+            max_output_tokens,
             &token,
             &sink,
         )
@@ -200,14 +201,27 @@ pub async fn ai_chat(
                     } else {
                         DoneReason::Stop
                     },
+                    usage: out.usage.clone(),
                 });
-                if !out.reply.trim().is_empty() {
+                let reply_pushed = !out.reply.trim().is_empty();
+                if reply_pushed {
                     full.push(("assistant".to_string(), out.reply));
                 }
                 // C12：**每轮成功都落盘**，空回复也不例外 —— 工具首轮 assistant 可能
                 // content=null，若这里跳过，下一轮按「最后一个 user」合并时会把原始
                 // user 跳过（历史 merge_messages 的边界）。空 assistant 只落 user。
-                let _ = super::history::upsert_conversation(&app2, &task_conv, &full);
+                // F-33：usage 只挂到本次新追加的 assistant 回复上（空回复不挂，避免错挂旧消息）。
+                let usage_for_history = if reply_pushed {
+                    out.usage.as_ref()
+                } else {
+                    None
+                };
+                let _ = super::history::upsert_conversation(
+                    &app2,
+                    &task_conv,
+                    &full,
+                    usage_for_history,
+                );
             }
             Err(msg) => {
                 // 先说明"哪里破了"，再给终止信号。两者分开是契约要求：Error 是通道级错误，
@@ -215,6 +229,7 @@ pub async fn ai_chat(
                 let _ = sink.send(AiEvent::Error { message: msg });
                 let _ = sink.send(AiEvent::Done {
                     reason: DoneReason::Error,
+                    usage: None,
                 });
             }
         }
@@ -256,16 +271,19 @@ fn history_view(messages: &[Msg]) -> Vec<(String, String)> {
 struct ChatOutcome {
     reply: String,
     used_tools: bool,
+    /// F-32：服务端在流尾报的 token 用量（没有就 None，不估算）
+    usage: Option<Usage>,
 }
 
-#[allow(clippy::too_many_arguments)] // 流式对话的既成签名：9 个参数（base/model/key/messages/tools/…）
+// 8 个参数越过 clippy 阈值：F-33 加 include_usage（同 ai_chat 的显式豁免，不为 lint 打包参数）
+#[allow(clippy::too_many_arguments)]
 async fn run_chat(
     base: &str,
     model: &str,
     key: Option<String>,
     messages: Vec<Msg>,
     tools: Option<&[ToolSpec]>,
-    stream_usage: bool,
+    include_usage: bool,
     max_tokens: Option<u32>,
     token: &CancellationToken,
     sink: &Channel<AiEvent>,
@@ -279,12 +297,12 @@ async fn run_chat(
         .build()
         .map_err(|_| HTTP_CLIENT_FAILED.to_string())?;
     // 请求体在 request.rs 组装（`tools` 的线形状与"没有就不发"都由那边保证）
-    let body = chat_body(model, &messages, true, tools, stream_usage, max_tokens);
-    // 429 / 5xx 退避重试（P1-3 尾巴）：**只重试还没开始读流**的响应 —— 重试次数 / 基数单源；
-    // 读流开始后的失败不重试（免得重复输出 / 重复工具调用）。
+    let body = chat_body(model, &messages, true, tools, include_usage, max_tokens);
+    // 429 / 5xx **只在读流之前**退避重试（P1-3）：读流中途重试会把已经发出的工具调用重放一遍，
+    // 那是比"失败一次"更坏的结局，所以传输层与流内错误一律不重试。
     let retry_max = crate::net_policy::ai_retry_max();
     let retry_base_ms = crate::net_policy::ai_retry_base_ms();
-    let mut attempt: u32 = 0;
+    let mut attempt = 0u32;
     let mut resp = loop {
         let mut req = client
             .post(format!("{}/chat/completions", base.trim_end_matches('/')))
@@ -306,23 +324,22 @@ async fn run_chat(
                     CONNECT_FAILED.into()
                 }
             })?;
-        if resp.status().is_success() {
+        let status = resp.status().as_u16();
+        if (200..300).contains(&status) {
             break resp;
         }
-        let status = resp.status().as_u16();
         if attempt < retry_max && should_retry_status(status) {
             let wait = retry_delay_ms(retry_base_ms, attempt);
-            let slept = token
+            token
                 .run_until_cancelled(tokio::time::sleep(Duration::from_millis(wait)))
-                .await;
-            if slept.is_none() {
-                return Err("已中止".to_string());
-            }
+                .await
+                .ok_or_else(|| "已中止".to_string())?;
             attempt += 1;
             continue;
         }
         return Err(humanize_status(status));
     };
+    let stream_idle = crate::net_policy::ai_stream_idle();
     // **字节缓冲**：SSE 按 \n 切行后才做 UTF-8 解码——中文多字节字符可能被
     // 网络分块从中间劈开，直接对 chunk 做 lossy 会出替换符
     let mut buf: Vec<u8> = Vec::new();
@@ -332,9 +349,10 @@ async fn run_chat(
     // 工具调用分片按 index 累积（F-15 §2.3）：这里只喂，不做判断
     let mut tool_calls =
         ToolCallAccumulator::new(tools.map(|l| l.iter().map(|t| t.name.clone()).collect()));
-    // 空闲读超时：只包住「等下一块」，不设整场上限（长回答只要持续有新块就合法）。
-    let stream_idle = crate::net_policy::ai_stream_idle();
+    // F-32：流尾 usage chunk（可能在 [DONE] 之前，也可能与正文同帧）
+    let mut usage: Option<Usage> = None;
     'stream: loop {
+        // 空闲读超时只包住"等下一块"：整场对话不设总超时（长回答合法），但挂了不能永远 busy
         let bytes = match tokio::time::timeout(stream_idle, token.run_until_cancelled(resp.chunk()))
             .await
         {
@@ -348,7 +366,6 @@ async fn run_chat(
             Ok(Some(Err(_))) => return Err(READ_STREAM_FAILED.to_string()),
             Ok(Some(Ok(bytes))) => bytes,
         };
-        let Some(bytes) = bytes else { break 'stream }; // 流正常收尾（无 [DONE] 也算完）
         buf.extend_from_slice(&bytes);
         while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
             let line_bytes: Vec<u8> = buf.drain(..=pos).collect();
@@ -356,17 +373,8 @@ async fn run_chat(
             let Some(frame) = parse_sse_data_line(&line) else {
                 continue;
             };
-            // HTTP 200 的 SSE 里也可能来一帧 `{"error":…}`（上游限流/过载常见）。
-            // 以前它没有 choices 就被 parse 当空帧跳过 —— 用户看到的半截回答按正常
-            // 收尾结算。流内错误必须走与 HTTP 错误同一条 Error → Done{error} 路径。
-            if let Some(message) = frame.error {
-                return Err(format!("模型服务在流中报错：{message}"));
-            }
-            // 用量帧（通常在最后一个块；也可能是 choices 为空的独立帧）。
-            // 只转发，不动正文/工具；前端按运行累计进任务账本。
-            if let Some(usage) = frame.usage {
-                sink.send(AiEvent::Usage { usage })
-                    .map_err(|_| "输出通道已关闭，已停止".to_string())?;
+            if let Some(u) = frame.usage.clone() {
+                usage = Some(u);
             }
             if let Some(delta) = frame.content {
                 reply.push_str(&delta);
@@ -387,7 +395,11 @@ async fn run_chat(
         sink.send(ev)
             .map_err(|_| "输出通道已关闭，已停止".to_string())?;
     }
-    Ok(ChatOutcome { reply, used_tools })
+    Ok(ChatOutcome {
+        reply,
+        used_tools,
+        usage,
+    })
 }
 
 #[derive(Serialize)]
@@ -422,14 +434,10 @@ pub async fn ai_summarize(
         Msg {
             role: "system".into(),
             content: system.into(),
-            tool_calls: None,
-            tool_call_id: None,
         },
         Msg {
             role: "user".into(),
             content: text,
-            tool_calls: None,
-            tool_call_id: None,
         },
     ];
     let client = reqwest::Client::builder()

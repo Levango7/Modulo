@@ -53,9 +53,10 @@ pub fn read_doc(app: AppHandle, name: String) -> Result<Option<String>, String> 
     read_doc_raw(&app, &name)
 }
 
-#[tauri::command]
-pub fn write_doc(app: AppHandle, name: String, content: String) -> Result<(), String> {
-    let path = doc_path(&app, &name)?;
+/// Rust 内部写 doc（F-36：记忆域等域命令复用同一套原子写）。
+/// 与 `write_doc` 共用 safe_name + 原子 tmp→rename，不另造一套落盘路径。
+pub(crate) fn write_doc_raw(app: &AppHandle, name: &str, content: &str) -> Result<(), String> {
+    let path = doc_path(app, name)?;
     let dir = path
         .parent()
         .ok_or_else(|| "数据路径没有父目录".to_string())?;
@@ -67,6 +68,11 @@ pub fn write_doc(app: AppHandle, name: String, content: String) -> Result<(), St
     std::fs::write(&tmp, content.as_bytes()).map_err(|err| format!("写临时文件失败: {err}"))?;
     std::fs::rename(&tmp, &path).map_err(|err| format!("替换目标文件失败: {err}"))?;
     Ok(())
+}
+
+#[tauri::command]
+pub fn write_doc(app: AppHandle, name: String, content: String) -> Result<(), String> {
+    write_doc_raw(&app, &name, &content)
 }
 
 #[tauri::command]

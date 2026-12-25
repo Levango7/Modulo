@@ -51,22 +51,31 @@ export function addServer(list: readonly McpServer[], draft: McpDraft): AddResul
   }
   const checked = validateDraft(draft)
   if (!checked.ok) return checked
+  const { name, command, args, env } = checked.value
+  const added: McpServer = { id: nextId(list), enabled: true, name, command, args }
+  if (Object.keys(env).length > 0) added.env = env
   return {
     ok: true,
-    list: [...list, { id: nextId(list), enabled: true, ...checked.value }],
+    list: [...list, added],
   }
 }
 
-/** 改一个服务的表单内容（id / enabled 不动）。未知 id 如实报错 —— 不能"保存成功但什么都没存"。 */
+/** 改一个服务的表单内容（id / enabled 不动；env 整组替换）。未知 id 如实报错 —— 不能"保存成功但什么都没存"。 */
 export function updateServer(list: readonly McpServer[], id: string, draft: McpDraft): AddResult {
   if (!list.some((s) => s.id === id)) {
     return { ok: false, error: '这条服务已经不在了，刷新一下列表' }
   }
   const checked = validateDraft(draft)
   if (!checked.ok) return checked
+  const { name, command, args, env } = checked.value
   return {
     ok: true,
-    list: list.map((s) => (s.id === id ? { ...s, ...checked.value } : s)),
+    list: list.map((s) => {
+      if (s.id !== id) return s
+      const updated: McpServer = { id: s.id, enabled: s.enabled, name, command, args }
+      if (Object.keys(env).length > 0) updated.env = env
+      return updated
+    }),
   }
 }
 

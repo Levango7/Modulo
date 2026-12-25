@@ -209,12 +209,15 @@ export function createCron(opts: CronOptions = {}): CronApi {
     const ch = new Channel<unknown>()
     ch.onmessage = (raw) => {
       for (const ev of normalizeEvent(raw)) {
-        if (ev.t === 'usage') {
-          // v1 usage 事件：定时通道也能吃到（provider 开 streamUsage 时）—— 记到任务的那个 run
-          if (ledgerTask) opts.tasks?.recordUsage(ledgerTask.id, ev.usage)
-        } else if (ev.t === 'error') failed = ev.message
+        if (ev.t === 'error') failed = ev.message
         else if (ev.t === 'text') full += ev.delta
-        else if (ev.t === 'done') settle()
+        else if (ev.t === 'done') {
+          // F-34：done.usage 挂到任务级累计（v1 独立 usage 帧已被 F-32 的 done.usage 取代）
+          if (ledgerTask && ev.usage && ev.usage.totalTokens !== null) {
+            opts.tasks?.recordUsage(ledgerTask.id, { totalTokens: ev.usage.totalTokens })
+          }
+          settle()
+        }
       }
     }
     guard = setTimeout(() => {

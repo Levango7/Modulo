@@ -16,7 +16,6 @@ import type { ToolResult } from '../../src/vue/aiChat'
 import type { ToolSpecLite } from '../../src/vue/aiActions'
 import { createTasks } from '../../src/vue/useTasks'
 import { toolCallSigKey } from '../../src/vue/tasks'
-import { createUsageLedger } from '../../src/vue/useUsageLedger'
 import { memoryStorage } from '../../src/vue/store'
 
 const provider = (
@@ -71,8 +70,6 @@ function make(
     /** F-20：打开自动补一轮 */
     autoCorrect?: boolean
     onBeginTask?: (tasks: ReturnType<typeof createTasks>, id: string) => void
-    /** v3：月用量台账（真实 composable；不传 = 不上报） */
-    usageLedger?: ReturnType<typeof createUsageLedger>
   } = {},
 ): Harness {
   const run = createAgentRunControl()
@@ -142,7 +139,6 @@ function make(
     excerptOf: () => '',
     sessions: { activeId: ref<string | null>(null), refresh: vi.fn() },
     tasks,
-    usageLedger: over.usageLedger ?? null,
     taskQueue: null,
     agentStream,
     currentTaskId: () => taskId,
@@ -184,6 +180,24 @@ describe('C11.3 agentTurn：运行循环', () => {
     h.run.busy.value = false
     await h.api.runTurn('   '.trim(), [], [])
     expect(h.calls).toHaveLength(0)
+  })
+
+  it('F-31 用户首轮在 user turn 上记上下文来源回执；自动续轮不重复记', async () => {
+    const h = make()
+    const chip = { id: 'd1', module: 'knowledge', title: '验收清单.md', label: '验收清单.md' }
+    h.deps.memoryEntries.value = [{ id: 'm1', text: '偏好', at: 1 }]
+    h.deps.excerptOf = () => '资料正文'
+    await h.api.runTurn('按资料说', [chip], [])
+    const firstUser = h.turns.value.find((t) => t.role === 'user')
+    expect(firstUser?.sources).toEqual({
+      chips: [chip],
+      files: [],
+      memory: { included: 1, total: 1 },
+      truncated: false,
+    })
+    await h.api.runTurn('结果回喂', [chip], [], 'auto')
+    const users = h.turns.value.filter((t) => t.role === 'user')
+    expect(users.at(-1)?.sources, '自动续轮不重复记来源回执').toBeUndefined()
   })
 
   it('正常收尾：建任务、done 结算、清 busy、交回队列', async () => {
@@ -233,43 +247,37 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(textual.requests[0]!.messages[0]!.content).toContain('@@act')
   })
 
-  it('用量计量：usage 事件记进任务的本次 run（同流两条累加），气泡不受影响', async () => {
+  it('F-34 用量：done.usage 累计进任务总用量、经 usageSeen 通知宿主；气泡照常收尾', async () => {
+    const seen: unknown[] = []
     const h = make({
       withTasks: true,
       script: () => [
-        { t: 'usage', usage: { promptTokens: 100, completionTokens: 20, totalTokens: 120 } },
-        { t: 'usage', usage: { promptTokens: 40, completionTokens: 5, totalTokens: 45 } },
         { t: 'text', delta: 'hi' },
-        { t: 'done', reason: 'stop' },
+        { t: 'done', reason: 'stop', usage: { promptTokens: 100, completionTokens: 20, totalTokens: 120 } },
       ],
     })
+    h.deps.usageSeen = (u) => seen.push(u)
     await h.api.runTurn('你好', [], [])
     const task = h.tasks!.tasks.value[0]!
-    expect(task.runs[0]!.usage).toEqual({
-      promptTokens: 140,
-      completionTokens: 25,
-      totalTokens: 165,
-      calls: 2,
-    })
+    expect(task.usage).toEqual({ totalTokens: 120 })
+    expect(seen).toEqual([{ promptTokens: 100, completionTokens: 20, totalTokens: 120 }])
     expect(h.turns.value.at(-1)?.content).toBe('hi')
     expect(h.turns.value.at(-1)?.status).toBe('done')
   })
 
-  it('用量计量：工具续轮的 usage 也记到同一条任务、同一次 run', async () => {
+  it('F-34 用量：工具续轮的 done.usage 也累计到同一条任务（两轮合计）', async () => {
     const h = make({
       withTasks: true,
       supportsTools: true,
       script: (n) =>
         n === 0
           ? [
-              { t: 'usage', usage: { promptTokens: 10, completionTokens: 2, totalTokens: 12 } },
               { t: 'toolStart', id: 'x1', name: 'todo_add', args: { text: '买牛奶' } },
-              { t: 'done', reason: 'tool' },
+              { t: 'done', reason: 'tool', usage: { promptTokens: 10, completionTokens: 2, totalTokens: 12 } },
             ]
           : [
-              { t: 'usage', usage: { promptTokens: 20, completionTokens: 4, totalTokens: 24 } },
               { t: 'text', delta: '加好了' },
-              { t: 'done', reason: 'stop' },
+              { t: 'done', reason: 'stop', usage: { promptTokens: 20, completionTokens: 4, totalTokens: 24 } },
             ],
     })
     await h.api.runTurn('加一条', [], [])
@@ -277,50 +285,7 @@ describe('C11.3 agentTurn：运行循环', () => {
     await vi.waitFor(() => expect(h.turns.value.at(-1)?.status).toBe('done'))
     const task = h.tasks!.tasks.value[0]!
     expect(task.runs).toHaveLength(1)
-    expect(task.runs[0]!.usage).toEqual({
-      promptTokens: 30,
-      completionTokens: 6,
-      totalTokens: 36,
-      calls: 2,
-    })
-  })
-
-  it('用量台账 v3：usage 事件同时进月台账（没有任务也记）；任务账本的 run.usage 照旧', async () => {
-    const ledger = createUsageLedger(memoryStorage(), () => new Date(2026, 11, 20).getTime())
-    const h = make({
-      withTasks: true,
-      usageLedger: ledger,
-      script: () => [
-        { t: 'usage', usage: { promptTokens: 100, completionTokens: 20, totalTokens: 120 } },
-        { t: 'text', delta: 'hi' },
-        { t: 'done', reason: 'stop' },
-      ],
-    })
-    await h.api.runTurn('你好', [], [])
-    expect(ledger.month.value).toEqual({
-      promptTokens: 100,
-      completionTokens: 20,
-      totalTokens: 120,
-      calls: 1,
-    })
-    expect(h.tasks!.tasks.value[0]!.runs[0]!.usage).toEqual({
-      promptTokens: 100,
-      completionTokens: 20,
-      totalTokens: 120,
-      calls: 1,
-    })
-    // 没有任务账本的调用（tasks: null）也进月台账
-    const ledger2 = createUsageLedger(memoryStorage(), () => new Date(2026, 11, 20).getTime())
-    const h2 = make({
-      usageLedger: ledger2,
-      script: () => [
-        { t: 'usage', usage: { promptTokens: 10, completionTokens: 2, totalTokens: 12 } },
-        { t: 'text', delta: 'hi' },
-        { t: 'done', reason: 'stop' },
-      ],
-    })
-    await h2.api.runTurn('你好', [], [])
-    expect(ledger2.month.value?.totalTokens).toBe(12)
+    expect(task.usage).toEqual({ totalTokens: 36 })
   })
 
   it('上下文预算 v2：配了 contextWindow，超长历史被 token-aware 裁剪后仍发送', async () => {

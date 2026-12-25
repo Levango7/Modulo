@@ -8,7 +8,6 @@
 import { ref, type Ref } from 'vue'
 import type { StorageAdapter } from './store'
 import {
-  addRunUsage,
   appendToolTrace,
   appendToolTraceToTask,
   adoptPlan,
@@ -19,6 +18,7 @@ import {
   parseTasksDoc,
   appendTaskArtifact,
   addTaskCorrection,
+  addTaskUsage,
   recordVerification,
   removeTask,
   recordRunRound,
@@ -44,7 +44,7 @@ import {
   type TaskStepStatus,
   type ToolTrace,
   type ArtifactMeta,
-  type UsageDelta,
+  type TaskUsage,
 } from './tasks'
 import type { PlanStep, PlanStepStatus } from './plan'
 
@@ -77,8 +77,6 @@ export interface TasksApi {
   recordTool(conversationId: string, trace: ToolTrace): void
   /** C4：按本轮任务 id 记轨迹 —— `done` 先于会话 id 落库时也不丢（reviewer I-2） */
   recordToolForTask(taskId: string, trace: ToolTrace): void
-  /** 用量计量 v1：把一次模型调用的 usage 累加到最近一次运行（找不到任务静默跳过） */
-  recordUsage(taskId: string, usage: UsageDelta): void
   /** Loop v2：把本次运行最后一次请求的轮次号记到最近一次 run 上（只增不减；找不到任务跳过） */
   recordRound(taskId: string, round: number): void
   /** Loop v2：把成功执行过的 tool call 幂等键（round + call id）记到最近一次 run（找不到任务跳过） */
@@ -116,6 +114,8 @@ export interface TasksApi {
   ): void
   /** F-28：给某条产物追加一条更正 / 备注（不改原产物；找不到任务/产物或文本为空时静默跳过）；返回是否写入 */
   addCorrection(taskId: string, artifactId: string, text: string): boolean
+  /** F-34：给任务累加一笔 token 用量（找不到任务 / 坏值静默跳过） */
+  recordUsage(taskId: string, usage: TaskUsage): void
   /** 两步删除的第二下 */
   remove(id: string): void
 }
@@ -194,10 +194,6 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
       const next = appendToolTraceToTask(tasks.value, taskId, trace, stamp())
       if (next !== tasks.value) commit([...next])
     },
-    recordUsage(taskId, usage) {
-      const next = addRunUsage(tasks.value, taskId, usage, stamp())
-      if (next !== tasks.value) commit([...next])
-    },
     recordRound(taskId, round) {
       const next = recordRunRound(tasks.value, taskId, round, stamp())
       if (next !== tasks.value) commit([...next])
@@ -240,6 +236,10 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     },
     recordArtifact(taskId, artifact, meta) {
       const next = appendTaskArtifact(tasks.value, taskId, artifact, stamp(), meta)
+      if (next !== tasks.value) commit([...next])
+    },
+    recordUsage(taskId, usage) {
+      const next = addTaskUsage(tasks.value, taskId, usage, stamp())
       if (next !== tasks.value) commit([...next])
     },
     addCorrection(taskId, artifactId, text) {

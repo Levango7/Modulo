@@ -24,6 +24,7 @@ import {
   type LoomVersionChoice,
 } from '../loomRuntime'
 import type { McpApi } from '../useMcp'
+import { formatEnv } from '../mcp'
 
 interface LoomState {
   current: string | null
@@ -153,7 +154,7 @@ async function copyConfig(): Promise<void> {
  * 写入只动织布机自己那一条（`run-mcp.py` 签名）；MCP 总开关与「允许本会话」两道闸门
  * 不替用户开 —— 提示里说清楚还差哪一步。
  */
-function enableLoom(): void {
+async function enableLoom(): Promise<void> {
   const dir = destDir.value
   if (!dir) return
   error.value = null
@@ -163,7 +164,11 @@ function enableLoom(): void {
     notice.value = `已经在下面的 MCP 服务清单里（loom 条目），无需改动${tail}`
     return
   }
-  const err = plan.action === 'add' ? mcp.add(plan.draft) : mcp.update(plan.id!, plan.draft)
+  const hit = plan.id === undefined ? undefined : mcp.servers.value.find((s) => s.id === plan.id)
+  const err =
+    plan.action === 'add'
+      ? await mcp.add(plan.draft)
+      : await mcp.update(plan.id!, { ...plan.draft, env: formatEnv(hit?.env) })
   if (err) {
     error.value = err
     return
