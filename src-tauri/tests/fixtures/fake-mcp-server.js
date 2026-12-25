@@ -119,6 +119,8 @@ rl.on('line', (line) => {
           path: pickEnv('PATH'),
           home: pickEnv('USERPROFILE') ?? pickEnv('HOME'),
           nodeOptions: pickEnv('NODE_OPTIONS'),
+          // F-40：配置级显式 env 验证（只有 env 里显式给了才会出现）
+          explicit: pickEnv('MODULO_EXPLICIT'),
         })
       : toolNames.length > 0
         ? 'called ' + name

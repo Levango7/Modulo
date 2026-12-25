@@ -261,7 +261,59 @@
     if (started) out.push(cur)
     return { ok: true, args: out }
   }
-  const mcpStubCheck = (name, command, args) => {
+  const mcpStubEnvKey = (s) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(s)
+  const mcpStubSplitEnv = (text) => {
+    const normalized = String(text ?? '').replace(/\r\n?/g, '\n')
+    const out = {}
+    const seen = new Set()
+    const lines = normalized.split('\n')
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]
+      const n = i + 1
+      if (!line.trim()) continue
+      const eq = line.indexOf('=')
+      if (eq < 0) return { ok: false, error: `第 ${n} 行：环境变量要写成 KEY=VALUE` }
+      const key = line.slice(0, eq).trim()
+      const value = line.slice(eq + 1).trim()
+      if (!mcpStubEnvKey(key)) {
+        return { ok: false, error: `第 ${n} 行：环境变量名只能由字母、数字、下划线组成，且不能以数字开头` }
+      }
+      if (stubPoints(key) > 64) return { ok: false, error: `第 ${n} 行：环境变量名最多 64 个字符` }
+      if (key.toUpperCase() === 'NODE_OPTIONS') {
+        return { ok: false, error: `第 ${n} 行：NODE_OPTIONS 不放行（会向子进程注入代码）` }
+      }
+      if (seen.has(key.toLowerCase())) {
+        return { ok: false, error: `第 ${n} 行：环境变量 ${key} 重复` }
+      }
+      if (value.includes('\0')) return { ok: false, error: `第 ${n} 行：环境变量 ${key} 的值不能包含 NUL` }
+      if (stubPoints(value) > 1024) {
+        return { ok: false, error: `第 ${n} 行：环境变量 ${key} 的值最多 1024 个字` }
+      }
+      if (Object.keys(out).length >= 16) {
+        return { ok: false, error: `第 ${n} 行：环境变量最多 16 个（每行 KEY=VALUE）` }
+      }
+      seen.add(key.toLowerCase())
+      out[key] = value
+    }
+    return { ok: true, env: out }
+  }
+  const mcpStubCleanEnv = (raw) => {
+    if (raw === undefined) return {}
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const entries = Object.entries(raw)
+    if (entries.length > 16) return null
+    const out = {}
+    const seen = new Set()
+    for (const [key, value] of entries) {
+      if (typeof value !== 'string') return null
+      if (!mcpStubEnvKey(key) || stubPoints(key) > 64 || key.toUpperCase() === 'NODE_OPTIONS') return null
+      if (seen.has(key.toLowerCase()) || value.includes('\0') || stubPoints(value) > 1024) return null
+      seen.add(key.toLowerCase())
+      out[key] = value
+    }
+    return out
+  }
+  const mcpStubCheck = (name, command, args, env = {}) => {
     const nameTrim = String(name ?? '').trim()
     if (!nameTrim) return { ok: false, error: '给它起个名字，方便在列表里认出来' }
     if (mcpStubHasControl(nameTrim)) return { ok: false, error: '名字里不能有换行或 NUL' }
@@ -282,7 +334,7 @@
       if (a.includes('\u3000')) return { ok: false, error: `第 ${i + 1} 个参数里有全角空格，换成半角空格` }
       if (stubPoints(a) > 260) return { ok: false, error: `第 ${i + 1} 个参数太长（最多 260 个字）` }
     }
-    return { ok: true, value: { name: nameTrim, command: cmdTrim, args: args.slice() } }
+    return { ok: true, value: { name: nameTrim, command: cmdTrim, args: args.slice(), env: { ...env } } }
   }
   const mcpStubNextId = (list) => {
     let n = 1
@@ -293,13 +345,17 @@
     if (!row || typeof row !== 'object' || Array.isArray(row)) return null
     if (typeof row.name !== 'string' || typeof row.command !== 'string') return null
     if (!Array.isArray(row.args) || row.args.some((a) => typeof a !== 'string')) return null
-    const checked = mcpStubCheck(row.name, row.command, row.args)
+    const env = mcpStubCleanEnv(row.env)
+    if (!env) return null
+    const checked = mcpStubCheck(row.name, row.command, row.args, env)
     if (!checked.ok) return null
     const id =
       typeof row.id === 'string' && /^s[1-9][0-9]*$/.test(row.id) && !taken.some((s) => s.id === row.id)
         ? row.id
         : mcpStubNextId(taken)
-    return { id, enabled: row.enabled === true, ...checked.value }
+    const base = { id, enabled: row.enabled === true, name: checked.value.name, command: checked.value.command, args: checked.value.args }
+    if (Object.keys(env).length > 0) base.env = checked.value.env
+    return base
   }
   const mcpStubLoad = () => {
     let data = null
@@ -332,7 +388,9 @@
   const mcpStubDraft = (draft) => {
     const split = mcpStubSplit(draft?.args)
     if (!split.ok) return { ok: false, error: split.error }
-    return mcpStubCheck(draft?.name, draft?.command, split.args)
+    const env = mcpStubSplitEnv(draft?.env)
+    if (!env.ok) return { ok: false, error: env.error }
+    return mcpStubCheck(draft?.name, draft?.command, split.args, env.env)
   }
   /** convId → 推帧函数：挂着不结束的流，等 ai_chat_cancel 来收尾 */
   const aiPending = new Map()
@@ -952,7 +1010,10 @@
         }
         const checked = mcpStubDraft(args?.draft)
         if (!checked.ok) return Promise.resolve(mcpStubResult(doc.servers, doc.gate, checked.error))
-        const next = doc.servers.concat({ id: mcpStubNextId(doc.servers), enabled: true, ...checked.value })
+        const { name, command, args: cmdArgs, env } = checked.value
+        const added = { id: mcpStubNextId(doc.servers), enabled: true, name, command, args: cmdArgs }
+        if (Object.keys(env).length > 0) added.env = env
+        const next = doc.servers.concat(added)
         mcpStubSave(next, doc.gate)
         return Promise.resolve(mcpStubResult(next, doc.gate))
       }
@@ -964,7 +1025,13 @@
         }
         const checked = mcpStubDraft(args?.draft)
         if (!checked.ok) return Promise.resolve(mcpStubResult(doc.servers, doc.gate, checked.error))
-        const next = doc.servers.map((s) => (s.id === id ? { ...s, ...checked.value } : s))
+        const { name, command, args: cmdArgs, env } = checked.value
+        const next = doc.servers.map((s) => {
+          if (s.id !== id) return s
+          const updated = { id: s.id, enabled: s.enabled, name, command, args: cmdArgs }
+          if (Object.keys(env).length > 0) updated.env = env
+          return updated
+        })
         mcpStubSave(next, doc.gate)
         return Promise.resolve(mcpStubResult(next, doc.gate))
       }

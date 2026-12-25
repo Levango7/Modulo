@@ -35,8 +35,17 @@ pub fn fingerprint(cfg: &ServerCfg) -> String {
     }
     let mut out = String::new();
     push(&mut out, &cfg.command);
+    out.push('|');
+    push(&mut out, "args");
     for a in &cfg.args {
         push(&mut out, a);
+    }
+    out.push('|');
+    push(&mut out, "env");
+    // F-40：env 也是启动配置；BTreeMap 已按 key 排序，长度前缀防拼接歧义。
+    for (k, v) in &cfg.env {
+        push(&mut out, k);
+        push(&mut out, v);
     }
     out
 }
@@ -131,6 +140,7 @@ mod tests {
             command: "node".to_string(),
             args: args.iter().map(|x| x.to_string()).collect(),
             enabled: true,
+            env: Default::default(),
         }
     }
 
@@ -189,8 +199,23 @@ mod tests {
         assert_eq!(
             fingerprint(&a),
             fingerprint(&b),
-            "只有 command/args 决定进程"
+            "只有 command/args/env 决定进程"
         );
+    }
+
+    #[test]
+    fn 改显式环境变量也算换配置() {
+        let a = cfg(&["a.js"]);
+        let mut b = a.clone();
+        b.env.insert("MODE".to_string(), "fast".to_string());
+        assert_ne!(
+            fingerprint(&a),
+            fingerprint(&b),
+            "env 变了旧确认 / 原生授权必须失效"
+        );
+        let mut c = b.clone();
+        c.env.insert("MODE".to_string(), "slow".to_string());
+        assert_ne!(fingerprint(&b), fingerprint(&c), "env 值变化也要变");
     }
 
     #[test]

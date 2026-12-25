@@ -1,11 +1,12 @@
 use super::*;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 fn draft(name: &str, command: &str, args: &str) -> McpDraft {
     McpDraft {
         name: name.to_string(),
         command: command.to_string(),
         args: args.to_string(),
+        env: String::new(),
     }
 }
 
@@ -16,6 +17,7 @@ fn server(id: &str, name: &str) -> ServerCfg {
         command: "npx".to_string(),
         args: vec!["-y".to_string(), "server".to_string()],
         enabled: true,
+        env: Default::default(),
     }
 }
 
@@ -170,4 +172,95 @@ fn 删除启停幂等与序列化形状() {
     let parsed = pure::parse_doc(&serialize_doc(&off, true));
     assert!(parsed.gate);
     assert!(!parsed.servers[1].enabled);
+}
+
+#[test]
+fn 显式环境变量解析校验上限与序列化() {
+    let env = split_env("MODE=fast\r\n\r\n API_BASE = http://127.0.0.1:8080 \r\n").unwrap();
+    assert_eq!(env.get("MODE").map(String::as_str), Some("fast"));
+    assert_eq!(
+        env.get("API_BASE").map(String::as_str),
+        Some("http://127.0.0.1:8080")
+    );
+
+    let bad_cases = [
+        ("MODE", "第 1 行：环境变量要写成 KEY=VALUE"),
+        (
+            "=x",
+            "第 1 行：环境变量名只能由字母、数字、下划线组成，且不能以数字开头",
+        ),
+        (
+            "1X=y",
+            "第 1 行：环境变量名只能由字母、数字、下划线组成，且不能以数字开头",
+        ),
+        (
+            "node_options=--require",
+            "第 1 行：NODE_OPTIONS 不放行（会向子进程注入代码）",
+        ),
+        ("A=1\na=2", "第 2 行：环境变量 a 重复"),
+        ("A=a\0b", "第 1 行：环境变量 A 的值不能包含 NUL"),
+    ];
+    for (text, want) in bad_cases {
+        assert_eq!(split_env(text).unwrap_err(), want, "{text}");
+    }
+    let long_key = format!("{}x=1", "K".repeat(MCP_ENV_KEY_MAX));
+    assert_eq!(
+        split_env(&long_key).unwrap_err(),
+        format!("第 1 行：环境变量名最多 {MCP_ENV_KEY_MAX} 个字符")
+    );
+    let long_value = format!("A={}", "v".repeat(MCP_ENV_VALUE_MAX + 1));
+    assert_eq!(
+        split_env(&long_value).unwrap_err(),
+        format!("第 1 行：环境变量 A 的值最多 {MCP_ENV_VALUE_MAX} 个字")
+    );
+    let many: String = (0..MCP_ENV_MAX + 1)
+        .map(|i| format!("K{i}=v"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        split_env(&many).unwrap_err(),
+        format!(
+            "第 {} 行：环境变量最多 {MCP_ENV_MAX} 个（每行 KEY=VALUE）",
+            MCP_ENV_MAX + 1
+        )
+    );
+
+    let with_env = McpDraft {
+        env: "MODE=fast".to_string(),
+        ..draft("名", "npx", "")
+    };
+    let added = add_server(&[], &with_env).unwrap();
+    assert_eq!(added[0].env.get("MODE").map(String::as_str), Some("fast"));
+    let raw = serialize_doc(&added, true);
+    let doc: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(doc["servers"][0]["env"]["MODE"], "fast");
+    assert_eq!(
+        pure::parse_doc(&raw),
+        pure::McpDoc {
+            gate: true,
+            servers: added.clone()
+        }
+    );
+
+    let changed = update_server(
+        &added,
+        "s1",
+        &McpDraft {
+            env: "OTHER=1".to_string(),
+            ..draft("名", "npx", "")
+        },
+    )
+    .unwrap();
+    assert!(!changed[0].env.contains_key("MODE"));
+    assert_eq!(changed[0].env.get("OTHER").map(String::as_str), Some("1"));
+
+    let plain = add_server(&[], &draft("名", "npx", "")).unwrap();
+    let plain_doc: Value = serde_json::from_str(&serialize_doc(&plain, true)).unwrap();
+    assert!(
+        plain_doc["servers"][0].get("env").is_none(),
+        "空 env 不写键"
+    );
+
+    let dirty = json!({"servers":[{"id":"s1","name":"坏","command":"npx","args":[],"env":{"NODE_OPTIONS":"--x"}}]});
+    assert!(pure::parse_doc(&dirty.to_string()).servers.is_empty());
 }

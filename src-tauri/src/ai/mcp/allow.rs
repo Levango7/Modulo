@@ -134,6 +134,7 @@ mod tests {
             command: "node".to_string(),
             args: args.iter().map(|x| x.to_string()).collect(),
             enabled: true,
+            env: Default::default(),
         }
     }
 
