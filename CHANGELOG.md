@@ -11,6 +11,19 @@
 
 ## 未发布
 
+### F-40 MCP 配置级显式 env 通道（2026-12-25）
+
+- `modulo.mcp.v1` 的 server 配置新增可选 `env`（KEY=VALUE；最多 16 项 / key ≤64 字符 / value ≤1024 码点 /
+  不含 NUL；重复按大小写不敏感拒收；`NODE_OPTIONS` 不放行）。TS `mcpCore.ts` / `mcpDoc.ts` / `mcp.ts`
+  与 Rust `pure.rs` / `config.rs` 同口径解析、校验与拒收文案；空 env 不写键，旧档形状不变。
+- Rust `wire.rs` 在 `env_clear()` + 系统白名单之后应用显式 env（可覆盖白名单项；`NODE_OPTIONS` 双保险跳过）；
+  `policy::fingerprint` 改为 `command + args + env`（域标记 + 长度前缀），改 env 旧确认 / 原生授权 / 会话复用失效。
+- 前端 `McpSection` 增加环境变量 textarea / 数量显示，`connKey` 纳入 env；`LoomSection` 更新 loom 条目保留既有 env；
+  `tauri-stub.js` 同形实现；既有 E2E 加强为 env 往返 / reload / 4 条非法输入走 Rust 命令判定且不写盘。
+- 测试：Rust `ai::mcp` +3（配置 / 真子进程显式 env 回显 / 指纹）294 → 297；TS `mcp.test.ts` +4
+  （3333 → 3337 / 178 文件）；E2E 255 不变；覆盖 95.30% → 95.34%；JS 841.38 → 844.25 kB；CSS 214.48 → 214.72 kB。
+- 边界：显式 env 明文存配置文档（别放密钥）；仍不是权限沙箱；其它写路径与审批语义未变；判据④仍部分成立。
+
 ### F-39 MCP 子进程作业对象资源上限 v1（2026-12-25）
 
 - `src-tauri/src/ai/mcp/containment.rs`：抽 `create_job()`，在 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 之上补
