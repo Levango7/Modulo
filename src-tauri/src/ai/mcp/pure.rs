@@ -7,6 +7,8 @@
 //! 判据与 `src/vue/mcp.ts` 的 `parseServers` / `checkFields` 逐条对齐：同一条坏数据
 //! 两边都得丢，否则「界面里看不见、Rust 却会去跑」就成了暗门。
 
+use std::collections::BTreeMap;
+
 use serde_json::Value;
 
 // 与 `src/vue/mcp.ts` 同名常量逐个同值，改这里必须同步改那边。
@@ -15,6 +17,9 @@ pub const MCP_NAME_MAX: usize = 40;
 pub const MCP_CMD_MAX: usize = 260;
 pub const MCP_ARGS_MAX: usize = 12;
 pub const MCP_ARG_MAX: usize = 260;
+pub const MCP_ENV_MAX: usize = 16;
+pub const MCP_ENV_KEY_MAX: usize = 64;
+pub const MCP_ENV_VALUE_MAX: usize = 1024;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServerCfg {
@@ -23,6 +28,28 @@ pub struct ServerCfg {
     pub command: String,
     pub args: Vec<String>,
     pub enabled: bool,
+    /// F-40：配置级显式环境变量（在系统白名单之后应用；`NODE_OPTIONS` 不放行）。
+    pub env: BTreeMap<String, String>,
+}
+
+/// 环境变量名：ASCII 字母 / 数字 / 下划线，首字符不能是数字。
+pub(crate) fn valid_env_key(s: &str) -> bool {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_alphabetic() || c == '_' => {}
+        _ => return false,
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// F-30 的 `NODE_OPTIONS` 禁令在显式 env 里同样生效（大小写不敏感）。
+pub(crate) fn blocked_env_key(s: &str) -> bool {
+    s.eq_ignore_ascii_case("NODE_OPTIONS")
+}
+
+/// 环境变量值：不能含 NUL，按码点封顶。
+pub(crate) fn valid_env_value(s: &str) -> bool {
+    !s.contains('\0') && point_count(s) <= MCP_ENV_VALUE_MAX
 }
 
 /// 码点计数。尺子只用 `.count()`（本仓为 `chars().take().collect()` 栽过 0xC0000139）。
@@ -84,6 +111,24 @@ fn parse_one(row: &Value, taken: &[ServerCfg]) -> Option<ServerCfg> {
             return None;
         }
     }
+    let mut env = BTreeMap::new();
+    if let Some(raw_env) = o.get("env") {
+        let map = raw_env.as_object()?;
+        if map.len() > MCP_ENV_MAX {
+            return None;
+        }
+        for (key, value) in map {
+            let val = value.as_str()?;
+            let bad = !valid_env_key(key)
+                || point_count(key) > MCP_ENV_KEY_MAX
+                || blocked_env_key(key)
+                || !valid_env_value(val);
+            if bad {
+                return None;
+            }
+            env.insert(key.clone(), val.to_string());
+        }
+    }
     let id = match o.get("id").and_then(Value::as_str) {
         Some(s) if valid_id(s) && !taken.iter().any(|x| x.id == s) => s.to_string(),
         _ => next_id(taken),
@@ -96,6 +141,7 @@ fn parse_one(row: &Value, taken: &[ServerCfg]) -> Option<ServerCfg> {
         command: command.to_string(),
         args,
         enabled: o.get("enabled").and_then(Value::as_bool) == Some(true),
+        env,
     })
 }
 

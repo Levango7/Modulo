@@ -39,6 +39,7 @@ fn cfg(mode: &str) -> ServerCfg {
         command: "node".to_string(),
         args: vec![FIXTURE.to_string(), format!("--mode={mode}")],
         enabled: true,
+        env: Default::default(),
     }
 }
 
@@ -52,6 +53,7 @@ fn cfg_with(extra: &[&str]) -> ServerCfg {
         command: "node".to_string(),
         args,
         enabled: true,
+        env: Default::default(),
     }
 }
 
@@ -408,6 +410,7 @@ fn allowlist_列清单失败保留旧清单() {
                 format!("--counter={}", counter.to_string_lossy()),
             ],
             enabled: true,
+            env: Default::default(),
         };
         let d = doc(vec![c.clone()]);
         let state = McpState::default();
@@ -878,6 +881,39 @@ fn 子进程不继承父进程密钥类环境变量() {
     })
 }
 
+/// F-40：配置级显式 env 在系统白名单之后应用（真 node 子进程 + 协议回显）。
+#[test]
+fn 显式环境变量传给子进程() {
+    block_on(async {
+        let mut c = cfg_with(&["--env-echo"]);
+        c.env
+            .insert("MODULO_EXPLICIT".to_string(), "from-config".to_string());
+        let mut s = Session::spawn_with_timeout(&c, Duration::from_secs(5))
+            .expect("显式 env 的会话应当起得来");
+        s.ensure_ready().await.expect("initialize 应当成功");
+        let v = s
+            .request(
+                "tools/call",
+                Some(pure::call_params("env_probe", Some(json!({})))),
+            )
+            .await
+            .expect("tools/call 应当成功");
+        let r = parse_call_tool_result(&v).expect("结果形状应当合法");
+        let text = r
+            .content
+            .iter()
+            .filter_map(|c| c.text.as_deref())
+            .collect::<Vec<_>>()
+            .join("");
+        let dump: Value = serde_json::from_str(&text).expect("假服务应当回 JSON 环境快照");
+        assert_eq!(
+            dump["explicit"], "from-config",
+            "显式 env 应当传给子进程：{text}"
+        );
+        assert!(dump["secret"].is_null(), "父进程密钥仍不该出现：{text}");
+    })
+}
+
 /// F-35：会话 Drop 后，作业对象必须把孙进程一起收掉（旧实现只 kill 直接子进程，
 /// wrapper 派生的孙进程会留在后台继续写心跳）。
 #[cfg(windows)]
@@ -949,6 +985,7 @@ fn cfg_wrapper(beat: &std::path::Path, mode: &str) -> ServerCfg {
             mode.to_string(),
         ],
         enabled: true,
+        env: Default::default(),
     }
 }
 

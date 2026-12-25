@@ -19,7 +19,7 @@ use crate::net_policy;
 
 use super::containment::{self, Job};
 use super::protocol::{decode_line, encode_line, LineReader};
-use super::pure::ServerCfg;
+use super::pure::{self, ServerCfg};
 use super::state::{initialize_request, on_incoming, on_outgoing, Phase};
 use super::types::{describe_rpc_error, label_incoming, Id, Incoming, Outgoing};
 
@@ -124,6 +124,12 @@ impl Session {
             .stderr(Stdio::null());
         // F-30：先清空父进程环境，只把白名单里的系统变量放进来。
         scrub_child_env(&mut command);
+        // F-40：配置级显式 env 在系统白名单之后应用（可覆盖白名单项）；NODE_OPTIONS 双保险跳过。
+        for (key, value) in &cfg.env {
+            if !pure::blocked_env_key(key) {
+                command.env(key, value);
+            }
+        }
         // F-35：作业对象收容（suspend → assign → resume）；失败即拒绝，不裸 spawn。
         let (mut child, job) = containment::spawn_contained(&mut command)
             .map_err(|e| format!("启动「{}」失败（命令 {}）：{e}", cfg.name, cfg.command))?;

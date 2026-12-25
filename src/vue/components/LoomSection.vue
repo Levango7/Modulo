@@ -24,6 +24,7 @@ import {
   type LoomVersionChoice,
 } from '../loomRuntime'
 import type { McpApi } from '../useMcp'
+import { formatEnv } from '../mcp'
 
 interface LoomState {
   current: string | null
@@ -163,7 +164,11 @@ async function enableLoom(): Promise<void> {
     notice.value = `已经在下面的 MCP 服务清单里（loom 条目），无需改动${tail}`
     return
   }
-  const err = plan.action === 'add' ? await mcp.add(plan.draft) : await mcp.update(plan.id!, plan.draft)
+  const hit = plan.id === undefined ? undefined : mcp.servers.value.find((s) => s.id === plan.id)
+  const err =
+    plan.action === 'add'
+      ? await mcp.add(plan.draft)
+      : await mcp.update(plan.id!, { ...plan.draft, env: formatEnv(hit?.env) })
   if (err) {
     error.value = err
     return

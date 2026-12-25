@@ -10,22 +10,29 @@
 //! 仍为备份 / 恢复 / 其它域保留；桌面端配置写入经这组命令，web 端仍走 localStorage 的
 //! JS 实现。不得宣称「绕过 UI 无效」或判据④完整成立。
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
 use super::client::MCP_DOC_KEY;
-use super::pure::{self, ServerCfg, MCP_ARGS_MAX, MCP_ARG_MAX, MCP_CMD_MAX, MCP_MAX, MCP_NAME_MAX};
+use super::pure::{
+    self, ServerCfg, MCP_ARGS_MAX, MCP_ARG_MAX, MCP_CMD_MAX, MCP_ENV_KEY_MAX, MCP_ENV_MAX,
+    MCP_ENV_VALUE_MAX, MCP_MAX, MCP_NAME_MAX,
+};
 use crate::storage::{read_doc_raw, write_doc_raw};
 
-/// 表单里的原始输入（args 是一整行文本，入库时才切成 argv）。
+/// 表单里的原始输入（args 是一整行文本，env 是每行 KEY=VALUE，入库时才解析）。
 #[derive(Debug, Clone, Deserialize)]
 pub struct McpDraft {
     pub name: String,
     pub command: String,
     pub args: String,
+    #[serde(default)]
+    pub env: String,
 }
 
-/// 返回给前端的单条配置（字段与 TS `McpServer` 同形）。
+/// 返回给前端的单条配置（字段与 TS `McpServer` 同形；空 env 不写键，旧档形状不变）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct McpServerOut {
     pub id: String,
@@ -33,6 +40,8 @@ pub struct McpServerOut {
     pub command: String,
     pub args: Vec<String>,
     pub enabled: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
 }
 
 impl From<&ServerCfg> for McpServerOut {
@@ -43,6 +52,7 @@ impl From<&ServerCfg> for McpServerOut {
             command: s.command.clone(),
             args: s.args.clone(),
             enabled: s.enabled,
+            env: s.env.clone(),
         }
     }
 }
@@ -60,6 +70,58 @@ pub struct Cleaned {
     pub name: String,
     pub command: String,
     pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+}
+
+/// F-40：把表单里的多行 KEY=VALUE 解析成显式环境变量（与 TS `splitEnv` 同口径）。
+/// 空行忽略；key 去首尾空白、value 去首尾空白；重复按大小写不敏感判；`NODE_OPTIONS` 拒收。
+pub fn split_env(text: &str) -> Result<BTreeMap<String, String>, String> {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out: BTreeMap<String, String> = BTreeMap::new();
+    for (idx, line) in normalized.split('\n').enumerate() {
+        let n = idx + 1;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Some((raw_key, raw_value)) = line.split_once('=') else {
+            return Err(format!("第 {n} 行：环境变量要写成 KEY=VALUE"));
+        };
+        let key = raw_key.trim();
+        let value = raw_value.trim();
+        if !pure::valid_env_key(key) {
+            return Err(format!(
+                "第 {n} 行：环境变量名只能由字母、数字、下划线组成，且不能以数字开头"
+            ));
+        }
+        if pure::point_count(key) > MCP_ENV_KEY_MAX {
+            return Err(format!(
+                "第 {n} 行：环境变量名最多 {MCP_ENV_KEY_MAX} 个字符"
+            ));
+        }
+        if pure::blocked_env_key(key) {
+            return Err(format!(
+                "第 {n} 行：NODE_OPTIONS 不放行（会向子进程注入代码）"
+            ));
+        }
+        if out.keys().any(|k| k.eq_ignore_ascii_case(key)) {
+            return Err(format!("第 {n} 行：环境变量 {key} 重复"));
+        }
+        if value.contains('\0') {
+            return Err(format!("第 {n} 行：环境变量 {key} 的值不能包含 NUL"));
+        }
+        if pure::point_count(value) > MCP_ENV_VALUE_MAX {
+            return Err(format!(
+                "第 {n} 行：环境变量 {key} 的值最多 {MCP_ENV_VALUE_MAX} 个字"
+            ));
+        }
+        if out.len() >= MCP_ENV_MAX {
+            return Err(format!(
+                "第 {n} 行：环境变量最多 {MCP_ENV_MAX} 个（每行 KEY=VALUE）"
+            ));
+        }
+        out.insert(key.to_string(), value.to_string());
+    }
+    Ok(out)
 }
 
 /// 与 TS `splitArgs` 逐字同口径：只认双引号包住带空格的参数，不经过 shell、不做转义。
@@ -153,13 +215,17 @@ pub fn check_fields(name: &str, command: &str, args: &[String]) -> Result<Cleane
         name: trimmed_name.to_string(),
         command: trimmed_cmd.to_string(),
         args: args.to_vec(),
+        env: BTreeMap::new(),
     })
 }
 
-/// 与 TS `validateDraft` 同序：先切参数，再走三格闸门。
+/// 与 TS `validateDraft` 同序：先切参数，再切环境变量，再走三格闸门。
 pub fn validate_draft(draft: &McpDraft) -> Result<Cleaned, String> {
     let args = split_args(&draft.args)?;
-    check_fields(&draft.name, &draft.command, &args)
+    let env = split_env(&draft.env)?;
+    let mut checked = check_fields(&draft.name, &draft.command, &args)?;
+    checked.env = env;
+    Ok(checked)
 }
 
 /// 新增：满 8 条先拒；校验失败不落盘。成功时给最小空位 id，`enabled` 默认 true。
@@ -175,6 +241,7 @@ pub fn add_server(servers: &[ServerCfg], draft: &McpDraft) -> Result<Vec<ServerC
         command: checked.command,
         args: checked.args,
         enabled: true,
+        env: checked.env,
     });
     Ok(next)
 }
@@ -199,6 +266,7 @@ pub fn update_server(
                     command: checked.command.clone(),
                     args: checked.args.clone(),
                     enabled: s.enabled,
+                    env: checked.env.clone(),
                 }
             } else {
                 s.clone()

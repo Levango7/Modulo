@@ -13,8 +13,12 @@ import { memoryStorage } from '../../src/vue/store'
 import {
   addServer,
   formatCommand,
+  formatEnv,
   joinArgs,
   MCP_DOC_KEY,
+  MCP_ENV_KEY_MAX,
+  MCP_ENV_MAX,
+  MCP_ENV_VALUE_MAX,
   MCP_MAX,
   nextId,
   parseGate,
@@ -22,6 +26,7 @@ import {
   removeServer,
   serializeServers,
   splitArgs,
+  splitEnv,
   toggleServer,
   updateServer,
   validateDraft,
@@ -29,7 +34,7 @@ import {
 } from '../../src/vue/mcp'
 import { createMcp } from '../../src/vue/useMcp'
 
-const draft = (over: Partial<{ name: string; command: string; args: string }> = {}) => ({
+const draft = (over: Partial<{ name: string; command: string; args: string; env: string }> = {}) => ({
   name: '文件',
   command: 'npx',
   args: '-y @modelcontextprotocol/server-filesystem',
@@ -406,5 +411,119 @@ describe('useMcp：落盘与读档', () => {
     expect(parseServers(storage.get(MCP_DOC_KEY))[0]!.enabled).toBe(false)
     await mcp.remove('s1')
     expect(parseServers(storage.get(MCP_DOC_KEY))).toEqual([])
+  })
+})
+
+describe('F-40：MCP 显式 env 通道', () => {
+  it('splitEnv 解析 / 去空白 / 空行与 CRLF；formatEnv 按 key 排序可往返', () => {
+    expect(splitEnv(undefined)).toEqual({ ok: true, env: {} })
+    expect(splitEnv('  \n\t\n')).toEqual({ ok: true, env: {} })
+    const env = splitEnv('MODE=fast\r\n\r\n API_BASE = http://127.0.0.1:8080 \r\n')
+    expect(env).toEqual({ ok: true, env: { MODE: 'fast', API_BASE: 'http://127.0.0.1:8080' } })
+    expect(formatEnv(undefined)).toBe('')
+    expect(formatEnv({ B: '2', A: '1' })).toBe('A=1\nB=2')
+    const back = splitEnv(formatEnv({ B: '2', A: '1' }))
+    expect(back).toEqual({ ok: true, env: { A: '1', B: '2' } })
+  })
+
+  it('splitEnv 逐条拒收：缺等号 / 坏名字 / 超长 / NODE_OPTIONS / 重复 / NUL / 超长值 / 超过 16 个', () => {
+    expect(splitEnv('MODE')).toEqual({ ok: false, error: '第 1 行：环境变量要写成 KEY=VALUE' })
+    expect(splitEnv('=x')).toEqual({
+      ok: false,
+      error: '第 1 行：环境变量名只能由字母、数字、下划线组成，且不能以数字开头',
+    })
+    expect(splitEnv('1X=y').ok).toBe(false)
+    expect(splitEnv(`${'K'.repeat(MCP_ENV_KEY_MAX)}x=1`)).toEqual({
+      ok: false,
+      error: `第 1 行：环境变量名最多 ${MCP_ENV_KEY_MAX} 个字符`,
+    })
+    expect(splitEnv('node_options=--require')).toEqual({
+      ok: false,
+      error: '第 1 行：NODE_OPTIONS 不放行（会向子进程注入代码）',
+    })
+    expect(splitEnv('A=1\na=2')).toEqual({ ok: false, error: '第 2 行：环境变量 a 重复' })
+    expect(splitEnv('A=a\0b')).toEqual({
+      ok: false,
+      error: '第 1 行：环境变量 A 的值不能包含 NUL',
+    })
+    expect(splitEnv(`A=${'v'.repeat(MCP_ENV_VALUE_MAX + 1)}`)).toEqual({
+      ok: false,
+      error: `第 1 行：环境变量 A 的值最多 ${MCP_ENV_VALUE_MAX} 个字`,
+    })
+    const many = Array.from({ length: MCP_ENV_MAX + 1 }, (_, i) => `K${i}=v`).join('\n')
+    expect(splitEnv(many)).toEqual({
+      ok: false,
+      error: `第 ${MCP_ENV_MAX + 1} 行：环境变量最多 ${MCP_ENV_MAX} 个（每行 KEY=VALUE）`,
+    })
+  })
+
+  it('validateDraft / addServer / updateServer 携带 env；空 env 不写键；update 整组替换', () => {
+    const checked = validateDraft(draft({ env: 'MODE=fast' }))
+    expect(checked.ok).toBe(true)
+    if (checked.ok) expect(checked.value.env).toEqual({ MODE: 'fast' })
+    const bad = validateDraft(draft({ env: 'NODE_OPTIONS=--x' }))
+    expect(bad.ok).toBe(false)
+
+    const added = addServer([], draft({ env: 'MODE=fast' }))
+    expect(added.ok).toBe(true)
+    if (!added.ok) return
+    expect(added.list[0]!.env).toEqual({ MODE: 'fast' })
+    const updated = updateServer(added.list, 's1', draft({ env: 'OTHER=1' }))
+    expect(updated.ok).toBe(true)
+    if (updated.ok) {
+      expect(updated.list[0]!.env).toEqual({ OTHER: '1' })
+      expect(updated.list[0]!.enabled).toBe(true)
+    }
+    const cleared = updateServer(added.list, 's1', draft())
+    expect(cleared.ok).toBe(true)
+    if (cleared.ok) expect(cleared.list[0]!.env).toBeUndefined()
+
+    const plain = addServer([], draft())
+    expect(plain.ok).toBe(true)
+    if (plain.ok) expect(plain.list[0]!.env).toBeUndefined()
+  })
+
+  it('盘上 env 清洗与序列化：合法保留、坏形状整条丢、空 env 不写键', () => {
+    const good = JSON.stringify({
+      version: 1,
+      gate: true,
+      servers: [
+        { id: 's1', name: '好', command: 'npx', args: [], enabled: true, env: { MODE: 'fast' } },
+        { id: 's2', name: '无env', command: 'npx', args: [], enabled: true },
+      ],
+    })
+    const parsed = parseServers(good)
+    expect(parsed).toHaveLength(2)
+    expect(parsed[0]!.env).toEqual({ MODE: 'fast' })
+    expect('env' in parsed[1]!).toBe(false)
+    const raw = serializeServers(parsed, true)
+    expect(JSON.parse(raw).servers[0].env).toEqual({ MODE: 'fast' })
+    expect('env' in JSON.parse(raw).servers[1]).toBe(false)
+    expect('env' in JSON.parse(serializeServers([server({ env: {} })], true)).servers[0]).toBe(false)
+
+    const badEnvRows: { label: string; env: unknown }[] = [
+      { label: '非对象', env: 'x' },
+      { label: 'null', env: null },
+      { label: '数组', env: [] },
+      { label: '值非字符串', env: { A: 1 } },
+      { label: '坏 key', env: { '1X': 'v' } },
+      { label: '超长 key', env: { [`${'K'.repeat(MCP_ENV_KEY_MAX)}x`]: 'v' } },
+      { label: 'NODE_OPTIONS', env: { NODE_OPTIONS: '--x' } },
+      { label: '大小写重复', env: { A: '1', a: '2' } },
+      { label: '值含 NUL', env: { A: 'a\0b' } },
+      { label: '值超长', env: { A: 'v'.repeat(MCP_ENV_VALUE_MAX + 1) } },
+      {
+        label: '超过 16 个',
+        env: Object.fromEntries(Array.from({ length: MCP_ENV_MAX + 1 }, (_, i) => [`K${i}`, 'v'])),
+      },
+    ]
+    for (const b of badEnvRows) {
+      const dirty = JSON.stringify({
+        version: 1,
+        gate: true,
+        servers: [{ id: 's1', name: '坏', command: 'npx', args: [], enabled: true, env: b.env }],
+      })
+      expect(parseServers(dirty), b.label).toEqual([])
+    }
   })
 })

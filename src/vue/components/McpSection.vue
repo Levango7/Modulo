@@ -22,9 +22,11 @@ import type { McpExecutionApi } from '../useMcpExecution'
 import type { McpToolEntry } from '../mcpTools'
 import {
   formatCommand,
+  formatEnv,
   joinArgs,
   MCP_ARGS_MAX,
   MCP_CMD_MAX,
+  MCP_ENV_MAX,
   MCP_MAX,
   MCP_NAME_MAX,
   type McpDraft,
@@ -88,7 +90,7 @@ function dropKey<T>(map: Record<string, T>, id: string): Record<string, T> {
   return next
 }
 
-const emptyDraft = (): McpDraft => ({ name: '', command: '', args: '' })
+const emptyDraft = (): McpDraft => ({ name: '', command: '', args: '', env: '' })
 
 function openAdd(): void {
   error.value = null
@@ -103,7 +105,7 @@ function openEdit(s: McpServer): void {
     id: s.id,
     // 必须走 joinArgs（splitArgs 的逆函数）：早先这里用 `args.join(' ')`，带空格的参数
     // 一进表单就丢了引号，点保存会被静默拆成多段（QA 抓到的 B1）。
-    draft: { name: s.name, command: s.command, args: joinArgs(s.args) },
+    draft: { name: s.name, command: s.command, args: joinArgs(s.args), env: formatEnv(s.env) },
   }
 }
 
@@ -125,7 +127,7 @@ function cancel(): void {
  * 名字不参与任何命令的构造 —— 它在工具条目里只是给人看的 `serverName`。
  */
 function connKey(s: McpServer): string {
-  return JSON.stringify([s.command, s.args])
+  return JSON.stringify([s.command, s.args, formatEnv(s.env)])
 }
 
 function forgetRow(id: string): void {
@@ -331,6 +333,9 @@ async function showTools(s: McpServer): Promise<void> {
         <p class="meta">
           <code data-mcp-command>{{ formatCommand(s) }}</code>
           <span v-if="s.args.length"> · {{ s.args.length }} 个参数</span>
+          <span v-if="s.env && Object.keys(s.env).length" data-mcp-env-count>
+            · {{ Object.keys(s.env).length }} 个环境变量</span
+          >
         </p>
       </li>
     </ul>
@@ -366,6 +371,17 @@ async function showTools(s: McpServer): Promise<void> {
       <label class="field">
         <span>参数（一行，空格分隔；带空格的参数用双引号包起来，最多 {{ MCP_ARGS_MAX }} 个）</span>
         <input v-model="form.draft.args" placeholder="-y @modelcontextprotocol/server-filesystem" data-mcp-form-args />
+      </label>
+      <label class="field">
+        <span>
+          环境变量（可选，每行 KEY=VALUE，最多 {{ MCP_ENV_MAX }} 个；明文存盘，别放密钥；NODE_OPTIONS 不放行）
+        </span>
+        <textarea
+          v-model="form.draft.env"
+          rows="3"
+          placeholder="MODE=fast"
+          data-mcp-form-env
+        ></textarea>
       </label>
       <p v-if="error" class="err" role="alert" data-mcp-form-error>{{ error }}</p>
       <div class="row">
@@ -420,6 +436,16 @@ button.danger {
   background: var(--input-bg);
   color: var(--text-1);
   font-size: 12px;
+}
+.field textarea {
+  padding: 6px var(--space-2);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--text-1);
+  font-size: 12px;
+  font-family: var(--font-mono, monospace);
+  resize: vertical;
 }
 .list {
   margin: var(--space-3) 0 0;
