@@ -246,7 +246,8 @@ schema 预留 `owner` / `revision` / `externalRunId`：一旦节点执行，任�
    replace 下沉 Rust，见 §12.183）；**F-38（2026-12-25）** 续做 MCP 配置域
    （`modulo.mcp.v1` 的 add / update / remove / toggle / gate 下沉 Rust，见 §12.184）；
    **F-41（2026-12-25）** 续做 AI 设置域（`ai-settings.v1` 的 provider / autoCorrect / 预算下沉
-   Rust `ai_settings_save`，见 §12.187）；卡片 / 版面 / 任务账本等其余域仍在 TS，属独立迁移，
+   Rust `ai_settings_save`，见 §12.187）；**F-42（2026-12-26）** 续做串行任务队列（`modulo.taskqueue.v1`
+   的 enqueue / remove / takeNext 下沉 Rust，见 §12.188）；卡片 / 版面 / 任务账本等其余域仍在 TS，属独立迁移，
    不改变审批语义，也不宣称判据④成立。）
 2. **本机文件 / 命令 / 网页工具**：做不做、由谁执行（MCP server / 新 Rust 网关 / 节点）、
    根目录与白名单怎么授权。（**默认不做**，等 C2 与边界裁决。）

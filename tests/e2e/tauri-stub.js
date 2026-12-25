@@ -445,6 +445,67 @@
     return { providers: outProviders, autoCorrect, budget }
   }
 
+  /** F-42：任务队列 Rust 写命令的桩（与 ai::taskqueue 同形） */
+  const TASKQUEUE_STUB_KEY = 'modulo.__stubdoc.modulo.taskqueue.v1'
+  const tqCut = (s) => {
+    const chars = Array.from(String(s ?? '').trim())
+    return chars.slice(0, 4000).join('')
+  }
+  const tqAccept = (v) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+    if (v.kind === 'any_tool') return { kind: 'any_tool' }
+    if (v.kind !== 'tool' && v.kind !== 'artifact') return null
+    const raw = v.kind === 'tool' ? v.tool : v.artifact
+    if (typeof raw !== 'string') return null
+    const name = raw.trim()
+    if (!name || name.length > 64 || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(name)) return null
+    return v.kind === 'tool' ? { kind: 'tool', tool: name } : { kind: 'artifact', artifact: name }
+  }
+  const tqLoad = () => {
+    let doc = null
+    try {
+      doc = JSON.parse(localStorage.getItem(TASKQUEUE_STUB_KEY) ?? 'null')
+    } catch {
+      doc = null
+    }
+    if (!doc || doc.schemaVersion !== 1 || !Array.isArray(doc.items)) return []
+    const out = []
+    const seen = new Set()
+    for (const row of doc.items) {
+      if (!row || typeof row !== 'object') continue
+      if (typeof row.id !== 'string' || typeof row.goal !== 'string') continue
+      if (typeof row.providerId !== 'string' || typeof row.thinking !== 'string') continue
+      if (typeof row.createdAt !== 'number' || !Number.isFinite(row.createdAt) || row.createdAt < 0) continue
+      const goal = tqCut(row.goal)
+      if (!row.id.trim() || !goal || seen.has(row.id)) continue
+      seen.add(row.id)
+      const item = {
+        id: row.id,
+        goal,
+        providerId: row.providerId,
+        thinking: row.thinking,
+        createdAt: Math.floor(row.createdAt),
+      }
+      const accept = tqAccept(row.accept)
+      if (accept) item.accept = accept
+      out.push(item)
+      if (out.length >= 5) break
+    }
+    return out
+  }
+  const tqSave = (items) =>
+    localStorage.setItem(
+      TASKQUEUE_STUB_KEY,
+      JSON.stringify({ schemaVersion: 1, items: items.slice(0, 5) }),
+    )
+  const tqNextId = (items) => {
+    const base = `q${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
+    let id = base
+    let n = 1
+    while (items.some((x) => x.id === id)) id = `${base}-${n++}`
+    return id
+  }
+
   /** 记账时把 Channel 换成占位串：Channel 带私有字段，跨 evaluate 序列化会直接抛 */
   const sanitizeArgs = (args) => {
     if (!args || typeof args !== 'object') return args
@@ -556,6 +617,41 @@
       //    "密钥确实没进文档" —— 同一个格子里存的就自证不了自己。
       case 'ai_settings_save':
         return Promise.resolve(aiSettingsStubSave(args))
+      // —— F-42 任务队列写命令（与 ai::taskqueue 同形 `{items, accepted}` / `{item, items}`）——
+      case 'taskqueue_enqueue': {
+        const items = tqLoad()
+        const goal = tqCut(args?.goal)
+        if (!goal || items.length >= 5) return Promise.resolve({ items, accepted: false })
+        const accept = tqAccept(args?.accept)
+        const item = {
+          id: tqNextId(items),
+          goal,
+          providerId: String(args?.providerId ?? ''),
+          thinking: String(args?.thinking ?? ''),
+          createdAt: Math.floor(Date.now() / 1000),
+        }
+        if (accept) item.accept = accept
+        const next = items.concat(item)
+        tqSave(next)
+        return Promise.resolve({ items: next, accepted: true })
+      }
+      case 'taskqueue_remove': {
+        const items = tqLoad()
+        const id = String(args?.id ?? '')
+        if (!items.some((x) => x.id === id)) {
+          return Promise.resolve({ items, accepted: false })
+        }
+        const next = items.filter((x) => x.id !== id)
+        tqSave(next)
+        return Promise.resolve({ items: next, accepted: true })
+      }
+      case 'taskqueue_take_next': {
+        const items = tqLoad()
+        if (!items.length) return Promise.resolve({ item: null, items })
+        const [item, ...rest] = items
+        tqSave(rest)
+        return Promise.resolve({ item, items: rest })
+      }
       case 'ai_providers': {
         let doc = {}
         try {
