@@ -51,7 +51,7 @@ for (const block of cargoLock.split('[[package]]').slice(1)) {
 const purlOf = (c) => {
   if (c.ecosystem === 'cargo') return `pkg:cargo/${c.name}@${c.version}`
   // npm 作用域：pkg:npm/%40scope/name@version（scope 的 @ 编码，斜杠保留成 namespace 分隔）
-  const n = c.name.startsWith('@') ? c.name.replace('@', '%40') : c.name
+  const n = c.name.startsWith('@') ? c.name.replaceAll('@', '%40') : c.name
   return `pkg:npm/${n}@${c.version}`
 }
 

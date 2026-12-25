@@ -366,6 +366,7 @@ async fn run_chat(
             Ok(Some(Err(_))) => return Err(READ_STREAM_FAILED.to_string()),
             Ok(Some(Ok(bytes))) => bytes,
         };
+        let Some(bytes) = bytes else { break 'stream }; // 流正常收尾（无 [DONE] 也算完）
         buf.extend_from_slice(&bytes);
         while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
             let line_bytes: Vec<u8> = buf.drain(..=pos).collect();
@@ -434,10 +435,14 @@ pub async fn ai_summarize(
         Msg {
             role: "system".into(),
             content: system.into(),
+            tool_calls: None,
+            tool_call_id: None,
         },
         Msg {
             role: "user".into(),
             content: text,
+            tool_calls: None,
+            tool_call_id: None,
         },
     ];
     let client = reqwest::Client::builder()
