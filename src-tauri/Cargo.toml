@@ -27,7 +27,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
-sysinfo = "0.38.4"
+sysinfo = "0.40.5"
 encoding_rs = "0.8.42"
 keyring = { version = "4.2.0", features = ["v1"] }
 tokio = { version = "1.53.1", features = ["sync", "time", "macros"] }
