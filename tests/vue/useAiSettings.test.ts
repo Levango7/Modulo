@@ -63,7 +63,7 @@ describe('F-41：useAiSettings 桌面端实现', () => {
       save: async (list, ac, bg) => {
         calls.push([list.length, ac, bg])
         return result({
-          providers: [p({ id: 'p-2', tokenBudget: 500 })],
+          providers: [p({ id: 'p-2', tokenBudget: 500, contextWindow: 128000, maxOutputTokens: 4096 })],
           autoCorrect: true,
           budget: { globalTokenBudget: 2000 },
         })
@@ -74,6 +74,8 @@ describe('F-41：useAiSettings 桌面端实现', () => {
     expect(await api.save([p()], false, { globalTokenBudget: 200 })).toBeNull()
     expect(api.providers.value.map((x) => x.id)).toEqual(['p-2'])
     expect(api.providers.value[0]!.tokenBudget).toBe(500)
+    expect(api.providers.value[0]!.contextWindow).toBe(128000)
+    expect(api.providers.value[0]!.maxOutputTokens).toBe(4096)
     expect(api.autoCorrect.value).toBe(true)
     expect(api.budget.value.globalTokenBudget).toBe(2000)
     expect(calls).toEqual([[1, false, { globalTokenBudget: 200 }]])

@@ -26,7 +26,7 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   技能等，登记表 `src/vue/toolRegistry.ts`）+ MCP 动态工具（`mcp_list_tools` / `mcp_call`）。
   写操作逐次确认；MCP 另有系统原生确认框。
 - 本地写路径：记忆、资料、技能、MCP 配置、AI 设置，以及任务队列的 `enqueue` / `remove` / `takeNext`
-  已下沉 Rust 命令（F-36..F-42）；web 端保留同形本地实现，队列的 `paused` 状态仍不落盘。
+  已下沉 Rust 命令（F-36..F-42；F-43 修复 #515 的 `contextWindow` / `maxOutputTokens` 在 AI 设置保存时被丢弃）；web 端保留同形本地实现，队列的 `paused` 状态仍不落盘。
 - 成本控制：全局 / 月度 / 任务级 token 预算与费用估算（F-34）；用量随历史落盘。
 - 不支持工具的 provider 走 `@@act` 文本动作协议（不注入两套协议）。
 - 工具轮上限 **12**；到上限会再发一次不带工具的收尾总结请求，任务记 `failed` 并提示「继续任务」。

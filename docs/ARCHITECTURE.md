@@ -9268,3 +9268,22 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
 - **边界（不得宣称）**：只覆盖任务队列文档；`paused` / `manualPaused` 仍不落盘；队列调度 / 审批
   语义未变；卡片 / 版面 / 任务账本等仍在 TS；web 端仍走 localStorage JS；通用 `write_doc` 仍保留；
   判据④仍为部分成立。
+
+### 12.189 F-43 修复 #515 × F-41 合并回归：AI 设置 contextWindow / maxOutputTokens 丢失（2026-12-27）
+
+- **问题**：#515（上下文预算 v2）给 `AiProvider` / `ProviderDraft` / `AiLabSection` 加了
+  `contextWindow` / `maxOutputTokens`，并给 Rust `ProviderCfg` 加了 `max_output_tokens`；但 F-41 的
+  `ai_settings_save`（`clean_provider` / `AiProviderOut`）没有这两个字段。两笔合并后，桌面端每次
+  保存 AI 设置都会被 Rust 规范化静默丢掉 context 字段（返回的权威 provider 不再带它们，前端镜像也
+  跟着丢；`max_tokens` 永远收不到配置）。
+- **修复**：`ai/settings.rs` `AiProviderOut` 补 `context_window` / `max_output_tokens`（camelCase
+  `contextWindow` / `maxOutputTokens`，空不写键）；`clean_provider` 补校验 ——
+  `上下文窗口需为 1024–2000000 tokens 的整数（留空 = 不启用 token 预算）`、
+  `输出上限需为 16–131072 tokens 的整数（留空 = 不设 max_tokens）`、两者同时存在时
+  `输出上限必须小于上下文窗口`（与 `aiSettings.ts` `checkDraft` 同口径 / 同顺序）；字段顺序按 TS
+  `serializeAiDoc`；`tauri-stub.js` `ai_settings_save` 同形保留；`ai-settings.spec.ts` 的 F-34 用例
+  补 context 字段落盘 / 关系拒收断言；`useAiSettings.test.ts` 远端镜像补两字段断言。
+- **判据**：`ai::settings` 既有测试扩展（无新增测试条数，Rust 仍 **307**）；TS / E2E 条数不变
+  （**3416 / 180 文件**、E2E **255**）；受测层分支覆盖 / JS 体积不变（**95.60% / 855.84 kB**）。
+- **边界（不得宣称）**：只修 AI 设置写侧字段保真；#515 的上下文裁剪 / `max_tokens` 请求语义未改；
+  其余写路径与审批语义未变；判据④仍为部分成立。
