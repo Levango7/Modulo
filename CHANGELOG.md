@@ -11,6 +11,13 @@
 
 ## 未发布
 
+### F-43 修复 #515 × F-41 合并回归：AI 设置 contextWindow / maxOutputTokens 丢失（2026-12-27）
+
+- #515（上下文预算 v2）与 F-41（ai_settings_save）合并后，Rust 规范化未包含 `contextWindow` / `maxOutputTokens`，
+  每次保存会被静默丢弃；`ai/settings.rs` 补齐两字段、范围校验（1024–2,000,000 / 16–131,072）、
+  `输出上限必须小于上下文窗口` 关系检查与序列化回写；`tauri-stub.js` 同形保留；E2E F-34 用例与
+  `useAiSettings.test.ts` 补断言（条数不变：TS 3416 / 180、E2E 255、Rust 307；覆盖 95.60%、JS 855.84 kB 不变）。
+
 ### F-42 本地写路径下沉 v5：串行任务队列 Rust 命令（2026-12-26）
 
 - 新增 `src-tauri/src/ai/taskqueue.rs`（+ `taskqueue_tests.rs`）：`taskqueue_enqueue`（4000 码点截断 / 上限 5 /

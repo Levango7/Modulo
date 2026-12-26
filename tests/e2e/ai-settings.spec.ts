@@ -442,6 +442,15 @@ describe.skipIf(skip)('F-12 AI 模型服务（桌面形态）', () => {
     await click(page, '[data-ai-save]')
     await page.waitForSelector('[data-ai-form-error]', { timeout: 10000 })
     expect(await text(page, '[data-ai-form-error]')).toContain('同时填写')
+    // F-43：上下文预算 v2 字段必须随 provider 一起经 ai_settings_save 落盘（不能被 Rust 规范化丢掉）
+    await setValue(page, '[data-ai-context-window]', '8000')
+    await setValue(page, '[data-ai-max-output-tokens]', '8000')
+    await click(page, '[data-ai-save]')
+    await page.waitForFunction(
+      () => (document.querySelector('[data-ai-form-error]')?.textContent ?? '').includes('输出上限必须小于上下文窗口'),
+      { timeout: 10000 },
+    )
+    await setValue(page, '[data-ai-max-output-tokens]', '2048')
     await setValue(page, '[data-ai-output-price]', '6')
     await click(page, '[data-ai-save]')
     await page.waitForSelector('[data-provider]', { timeout: 10000 })
@@ -450,12 +459,20 @@ describe.skipIf(skip)('F-12 AI 模型服务（桌面形态）', () => {
       { timeout: 10000 },
     )
     const doc = JSON.parse((await savedDoc(page)) ?? '{}') as {
-      providers?: { currency?: string; inputPricePerM?: number; outputPricePerM?: number }[]
+      providers?: {
+        currency?: string
+        inputPricePerM?: number
+        outputPricePerM?: number
+        contextWindow?: number
+        maxOutputTokens?: number
+      }[]
     }
     expect(doc.providers?.[0]).toMatchObject({
       currency: 'CNY',
       inputPricePerM: 1.5,
       outputPricePerM: 6,
+      contextWindow: 8000,
+      maxOutputTokens: 2048,
     })
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })

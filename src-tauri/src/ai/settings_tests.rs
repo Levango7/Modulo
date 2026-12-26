@@ -20,6 +20,8 @@ fn 合法文档规范化并序列化成可回读形状() {
     let providers = vec![
         provider(json!({
             "historyChars": 16000,
+            "contextWindow": 128000,
+            "maxOutputTokens": 4096,
             "tokenBudget": 5000,
             "usageStream": false,
             "currency": "USD",
@@ -37,6 +39,8 @@ fn 合法文档规范化并序列化成可回读形状() {
     let out = normalize_settings(&providers, true, &budget).expect("合法配置应通过");
     assert_eq!(out.providers.len(), 2);
     assert_eq!(out.providers[0].history_chars, Some(16000));
+    assert_eq!(out.providers[0].context_window, Some(128000));
+    assert_eq!(out.providers[0].max_output_tokens, Some(4096));
     assert_eq!(out.providers[0].usage_stream, Some(false));
     assert_eq!(out.providers[0].input_price_per_m, Some(0.5));
     assert!(!out.providers[1].supports_tools);
@@ -48,12 +52,15 @@ fn 合法文档规范化并序列化成可回读形状() {
     assert_eq!(doc["autoCorrect"], true);
     assert_eq!(doc["globalTokenBudget"], 100000);
     assert_eq!(doc["providers"][0]["historyChars"], 16000);
+    assert_eq!(doc["providers"][0]["contextWindow"], 128000);
+    assert_eq!(doc["providers"][0]["maxOutputTokens"], 4096);
     assert_eq!(doc["providers"][0]["usageStream"], false);
     assert_eq!(doc["providers"][0]["inputPricePerM"], 0.5);
     assert!(doc["providers"][1].get("historyChars").is_none());
     // 回读：既有 ProviderCfg 仍能解析（未知字段被忽略）
     let parsed: Vec<ProviderCfg> = serde_json::from_value(doc["providers"].clone()).unwrap();
     assert_eq!(parsed[1].id, "local");
+    assert_eq!(parsed[0].max_output_tokens, Some(4096));
     assert!(!parsed[0].usage_stream);
 
     let plain = normalize_settings(&providers[1..2], false, &json!({})).unwrap();
@@ -97,6 +104,26 @@ fn 非法输入逐条拒收() {
         (
             provider(json!({ "historyChars": "x" })),
             "历史预算需为 2000–200000",
+        ),
+        (
+            provider(json!({ "contextWindow": 1023 })),
+            "上下文窗口需为 1024–2000000",
+        ),
+        (
+            provider(json!({ "contextWindow": 2_000_001 })),
+            "上下文窗口需为 1024–2000000",
+        ),
+        (
+            provider(json!({ "maxOutputTokens": 15 })),
+            "输出上限需为 16–131072",
+        ),
+        (
+            provider(json!({ "maxOutputTokens": 131_073 })),
+            "输出上限需为 16–131072",
+        ),
+        (
+            provider(json!({ "contextWindow": 8000, "maxOutputTokens": 8000 })),
+            "输出上限必须小于上下文窗口",
         ),
         (
             provider(json!({ "tokenBudget": 99 })),

@@ -82,6 +82,10 @@ pub(crate) fn load_provider(app: &AppHandle, provider_id: &str) -> Result<Provid
 
 const HISTORY_CHARS_MIN: i64 = 2_000;
 const HISTORY_CHARS_MAX: i64 = 200_000;
+const CONTEXT_WINDOW_MIN: i64 = 1_024;
+const CONTEXT_WINDOW_MAX: i64 = 2_000_000;
+const MAX_OUTPUT_TOKENS_MIN: i64 = 16;
+const MAX_OUTPUT_TOKENS_MAX: i64 = 131_072;
 const TOKEN_BUDGET_MIN: i64 = 100;
 const TOKEN_BUDGET_MAX: i64 = 10_000_000;
 const PRICE_MAX: f64 = 1_000_000.0;
@@ -97,6 +101,10 @@ pub(crate) struct AiProviderOut {
     pub supports_tools: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history_chars: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token_budget: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -188,6 +196,23 @@ fn clean_provider(v: &Value, seen: &mut HashSet<String>) -> Result<AiProviderOut
         HISTORY_CHARS_MAX,
         "历史预算需为 2000–200000 的整数（留空 = 默认 8000）",
     )?;
+    let context_window = optional_int(
+        o.get("contextWindow"),
+        CONTEXT_WINDOW_MIN,
+        CONTEXT_WINDOW_MAX,
+        "上下文窗口需为 1024–2000000 tokens 的整数（留空 = 不启用 token 预算）",
+    )?;
+    let max_output_tokens = optional_int(
+        o.get("maxOutputTokens"),
+        MAX_OUTPUT_TOKENS_MIN,
+        MAX_OUTPUT_TOKENS_MAX,
+        "输出上限需为 16–131072 tokens 的整数（留空 = 不设 max_tokens）",
+    )?;
+    if let (Some(w), Some(out)) = (context_window, max_output_tokens) {
+        if out >= w {
+            return Err("输出上限必须小于上下文窗口".to_string());
+        }
+    }
     let token_budget = optional_int(
         o.get("tokenBudget"),
         TOKEN_BUDGET_MIN,
@@ -234,6 +259,8 @@ fn clean_provider(v: &Value, seen: &mut HashSet<String>) -> Result<AiProviderOut
         model,
         supports_tools,
         history_chars,
+        context_window,
+        max_output_tokens,
         token_budget,
         usage_stream,
         currency,

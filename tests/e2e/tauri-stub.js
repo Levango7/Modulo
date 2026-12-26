@@ -416,6 +416,30 @@
         out.historyChars = p.historyChars
       }
       if (
+        typeof p?.contextWindow === 'number' &&
+        Number.isInteger(p.contextWindow) &&
+        p.contextWindow >= 1024 &&
+        p.contextWindow <= 2000000
+      ) {
+        out.contextWindow = p.contextWindow
+      }
+      if (
+        typeof p?.maxOutputTokens === 'number' &&
+        Number.isInteger(p.maxOutputTokens) &&
+        p.maxOutputTokens >= 16 &&
+        p.maxOutputTokens <= 131072
+      ) {
+        out.maxOutputTokens = p.maxOutputTokens
+      }
+      if (
+        typeof out.contextWindow === 'number' &&
+        typeof out.maxOutputTokens === 'number' &&
+        out.maxOutputTokens >= out.contextWindow
+      ) {
+        delete out.contextWindow
+        delete out.maxOutputTokens
+      }
+      if (
         typeof p?.tokenBudget === 'number' &&
         Number.isInteger(p.tokenBudget) &&
         p.tokenBudget >= 100 &&
