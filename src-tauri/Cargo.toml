@@ -42,7 +42,7 @@ sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["share
 sha2 = "0.11.1"
 tar = "0.4.46"
 bzip2 = "0.6.1"
-xcap = "0.9.8"
+xcap = "0.11.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 windows-capture = "2.0.1"
 windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp"] }
