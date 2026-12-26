@@ -167,7 +167,7 @@ jobs:
       # P2-6（2026-12-22）：SBOM（CycloneDX 1.5）—— 从 npm / cargo 锁文件生成，随 run 上传 artifact。
       - name: 生成 SBOM（CycloneDX 1.5；npm + cargo 锁文件）
         run: npm run sbom
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: modulo-sbom
           path: sbom/modulo.cdx.json
@@ -404,7 +404,7 @@ jobs:
           Write-Host '[loom-smoke] 解压完成，起 MCP 冒烟'
           node scripts/loom-smoke.mjs --runtime $dst
           if ($LASTEXITCODE -ne 0) { Write-Error '织布机运行时冒烟没通过'; exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: modulo-windows-x64-exe
           path: src-tauri/target/release/modulo.exe
@@ -642,7 +642,7 @@ jobs:
         run: npm run engine:publish -- --provenance
 
       - name: 保留产物（发布失败时也能从 artifact 拿到）
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: modulo-release-nsis
           path: |
