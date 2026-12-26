@@ -2729,7 +2729,7 @@ dependencies = [
 name = "modulo"
 version = "0.8.16"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "bzip2 0.6.1",
  "cpal",
  "encoding_rs",

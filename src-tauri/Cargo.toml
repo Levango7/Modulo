@@ -58,7 +58,7 @@ strip = true
 # 发布门禁测试（tests/release_signature.rs）用：与 tauri-plugin-updater **同一套实现**，
 # 不是另写一套自娱自乐 —— 判定口径逐行对应插件的 verify_signature()。
 minisign-verify = "0.2"
-base64 = "0.22"
+base64 = "0.23"
 # `ai/mcp/client_tests.rs` 的用例要自己搭 runtime（主依赖只开了 sync / time / macros，
 # 没有 rt，`tokio::runtime::Builder` 用不了）。**只加在 dev-dependencies、只加 feature 不加
 # crate** —— 打包产物不含 dev-deps，二进制里也就没有 runtime（J3 的有限放宽，见 §12.86）。
