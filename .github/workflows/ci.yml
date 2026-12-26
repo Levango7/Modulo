@@ -53,7 +53,7 @@ jobs:
       # fetch-depth: 0 —— 浅克隆（默认 depth=1）下 `HEAD~1` 与 `origin/master` 都不存在，
       # 协调板门禁的判据 2 每次都会吐一条「拿不到本次提交的改动清单」。
       # **永远消不掉的警告比没有警告更糟**（这条已写进 `coord-gate.mjs` 判据 3 的注释里）。
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: actions/setup-node@v4
@@ -194,7 +194,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: 安装 cargo-audit
         run: cargo install cargo-audit --locked
@@ -213,7 +213,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -431,7 +431,7 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -665,7 +665,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 22
