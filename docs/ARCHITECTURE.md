@@ -9347,3 +9347,28 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
   错误文本的 URL / 路径隐私收窄仍由前端 `clipRunError` 在写入前完成（Rust 只做结构清洗、长度上限
   与占位兜底，不重复正则管道）；`run` / `ai_chat` / 步骤执行语义未变；其它域仍在 TS；web 端仍走
   localStorage JS；通用 `write_doc` 仍保留；审批语义未变；判据④仍为部分成立。
+
+### 12.192 F-46 清 CI 红灯：RUSTSEC-2026-0724 zbus 通告处置（2026-12-28）
+
+- **起因**：2026-12-26 新发布的 `RUSTSEC-2026-0724`（zbus 未知 header 字段可切断 D-Bus 连接，
+  medium 5.5）命中 `Cargo.lock` 里的 `zbus 5.19.0` 与 `6.8.0`，`cargo audit` 在 F-45 的 PR / push
+  与 master 上转红（F-45 未动依赖锁，属通告库更新打到现有依赖）。
+- **处置**：
+  - `Cargo.lock` 只把 `zbus` / `zbus_macros` `6.8.0 → 6.9.0`（`ashpd` / `notify-rust` 的 6.x 链，
+    两条依赖引用 + 两个包条目，共 7 行 diff；不夹带本地 cargo 重解析产生的 `syn` / `windows-sys`
+    等无关漂移）。
+  - 残留的 `zbus 5.19.0` 来自 `tauri-plugin-notification 2.8.1`（最新 2.x 仍写 `zbus = "5"`）与
+    `keyring 4.2.0 → zbus-secret-service-keyring-store 1.0.1 → secret-service 5.2.0`
+    （`secret-service 6.0.0` 虽有，keyring 4.2 仍钉旧 store；上游暂无 zbus 5 修复版）。两条链都是
+    `cfg(unix)` 的 Linux 目标专属依赖，Windows NSIS 包（`bundle.targets = ["nsis"]`）不编译。
+    在 `src-tauri/.cargo/audit.toml` 为 `RUSTSEC-2026-0724` 增一条带理由与移除条件的豁免，与既有
+    3 条 zbus `unmaintained` 豁免同源。
+  - `sbom/modulo.cdx.json` 重新生成（反映 zbus 6.9.0，并同步了 package-lock 里已升而旧 SBOM 仍
+    停在 12-21 的 npm 版本，如 `@tauri-apps/api` 2.13.0）。
+- **判据**：`cargo metadata --locked` / `cargo check --locked` 通过（Windows 目标不编译 zbus）；
+  CI `cargo audit` job 由红转绿，verify / 桌面壳 / CodeQL 保持绿。
+- **数字**：Rust **314**、TS **3429 / 180 文件**、E2E **256**、覆盖 **95.62%**、JS **858.16 kB**、
+  CSS **214.72 kB** 全部不变。
+- **边界（不得宣称）**：这是**有理由的审阅豁免**，不是「无已知漏洞」；zbus 5.19.0 的 Linux 路径
+  仍带该通告，若将来发布 Linux 构建须先移除（见 `audit.toml` 移除条件）；本次未升级
+  tauri-plugin-notification / keyring 主版本。

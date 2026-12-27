@@ -87,7 +87,10 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   构建 **JS 855.84 kB**、docs-check、SBOM、拖拽预算、发布点门禁通过。
 - `桌面壳`：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`
   （**307 条**，另有 2 条 `#[ignore]`）、`tauri build --no-bundle`、织布机运行时冒烟通过。
-- `cargo audit`：无真实漏洞，保留 3 条 zbus 系 `unmaintained` 忽略（见 `src-tauri/.cargo/audit.toml`）。
+- `cargo audit`（2026-12-28 F-46）：zbus 6.8 → 6.9 修复 6.x 链；残留 `RUSTSEC-2026-0724`
+  只在 Linux 专属的 zbus 5.19 链（tauri-plugin-notification / keyring→secret-service，
+  Windows NSIS 不编译），已连同既有 3 条 zbus `unmaintained` 一并审阅豁免（见
+  `src-tauri/.cargo/audit.toml`，含移除条件）。
 - 本机没有可直接编译 Tauri 的 Rust 工具链，Rust 编译 / clippy / 打包以 CI Windows desktop job
   为准；不要沿用本文件 12-21 的 3368 条旧数字。
 

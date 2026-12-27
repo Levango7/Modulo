@@ -4,6 +4,8 @@
 # 2026-12-22：先全量 `cargo update`（21 → 4 个包 / 9 条公告），再升 sherpa-onnx 1.13.8 → 2.0.4
 # （sherpa-onnx-sys 2.0.4 改依赖 zip ^9，zip 2.6.1 的 6 条 RUSTSEC 一并消失）。
 # 现在只剩 3 条 unmaintained 警告（不是漏洞），无修复版本 → 忽略。
+# 2026-12-28（F-46）：新增 1 条中危豁免 RUSTSEC-2026-0724（zbus 未知 header 字段，2026-12-26 通告）；
+# zbus 6.8.0 已升 6.9.0，残留的 5.19.0 仅来自 Linux 专属依赖，详见下方注释与移除条件。
 [advisories]
 ignore = [
     # ---- zbus_names / zvariant / zvariant_derive：unmaintained 警告（不是漏洞）----
@@ -12,4 +14,13 @@ ignore = [
     "RUSTSEC-2026-0370",
     "RUSTSEC-2026-0371",
     "RUSTSEC-2026-0372",
+    # ---- RUSTSEC-2026-0724：zbus 未知 header 字段可切断 D-Bus 连接（medium 5.5，2026-12-26）----
+    # 6.8.0 已在 Cargo.lock 升到 6.9.0（ashpd / notify-rust 的 6.x 链已修复）；
+    # 残留 5.19.0 来自 tauri-plugin-notification 2.8.1（最新 2.x 仍写 zbus = "5"）与
+    # keyring 4.2.0 → zbus-secret-service-keyring-store 1.0.1 → secret-service 5.2.0
+    # （secret-service 6.0.0 虽有，keyring 4.2 仍钉旧 store；上游暂无 zbus 5 修复版）。
+    # 这两条链都是 Linux 目标专属（cfg(unix)），Windows NSIS 包不编译；
+    # 与上面 3 条 zbus unmaintained 豁免同源。
+    # 移除条件：tauri-plugin-notification / keyring 升级到 zbus >=6.9，或取消 Linux 目标。
+    "RUSTSEC-2026-0724",
 ]
