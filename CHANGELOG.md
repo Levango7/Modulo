@@ -11,6 +11,19 @@
 
 ## 未发布
 
+### F-46 清 CI 红灯：RUSTSEC-2026-0724 zbus 通告处置（2026-12-28）
+
+- 新通告 `RUSTSEC-2026-0724`（zbus 未知 header 字段，medium 5.5，2026-12-26）命中 zbus 5.19.0 /
+  6.8.0，`cargo audit` 在 F-45 与 master 转红；本笔只动依赖锁与豁免，不改功能代码。
+- `src-tauri/Cargo.lock`：`zbus` / `zbus_macros` 6.8.0 → 6.9.0（`ashpd` / `notify-rust` 6.x 链；
+  最小 7 行 diff，不夹带无关重解析）。
+- `src-tauri/.cargo/audit.toml`：残留 zbus 5.19.0 来自 `tauri-plugin-notification 2.8.1` 与
+  `keyring 4.2.0 → zbus-secret-service-keyring-store 1.0.1 → secret-service 5.2.0`（Linux 目标专属、
+  Windows NSIS 不编译、上游暂无 zbus 5 修复版）；为 `RUSTSEC-2026-0724` 增一条带理由与移除条件的
+  豁免（与既有 3 条 zbus unmaintained 豁免同源）。
+- `sbom/modulo.cdx.json` 重新生成（zbus 6.9.0 + 同步旧 SBOM 落后的 npm 版本）；STATUS / ARCHITECTURE
+  §12.192 同步口径。测试/数字不变（Rust 314、TS 3429/180、E2E 256、覆盖 95.62%、JS 858.16 kB、CSS 214.72 kB）。
+
 ### F-45 本地写路径下沉 v7：工作流域 Rust 命令（2026-12-28）
 
 - 新增 `src-tauri/src/ai/workflow.rs`（+ `workflow_tests.rs`）：`workflow_save(flows, runs)` 按
