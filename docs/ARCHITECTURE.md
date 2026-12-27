@@ -80,7 +80,7 @@ F:\Nexus\Modulo\
 └─ docs\ARCHITECTURE.md
 ```
 
-上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-27 F-44 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **180 个文件**、单测 **3422 条**、E2E **256 条**、受测层分支覆盖 **≥95%**（实测 95.62%）、JS **857.22 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **310 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-28 F-45 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **180 个文件**、单测 **3429 条**、E2E **256 条**、受测层分支覆盖 **≥95%**（实测 95.62%）、JS **858.15 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **314 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 > **2026-10-12 说明（为什么数字从这里搬走了）**：上面那棵树原先在注释里带着三个规模数字> （`engine` 47 个文件 / `property` 5 条断言 / `e2e` 22 条），而**代码块里的数字挂不了门禁** ——
 > `docs-check` 认的是行尾的 `<!-- facts -->`，而这个标记放进代码块会**原样渲染成可见文本**。
 > 代价已经付过两次：批次 5 把单测推到 1091 条、文件推到 75 个、E2E 推到 26 条时，
@@ -434,7 +434,7 @@ MVP 先做 A1，A2 留一个 `projection.a2.test.ts` 做对照实验。不在没
 
 另外去掉了一处观感缺陷：编辑器标签条与卡片自身表头重复显示同一个名字（"便签 / 便签"），改为卡片在编辑态走 `chromeless`，每格只保留一层头部。
 
-当前状态（2026-12-27 F-44 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3422 条 / 180 个文件**、E2E **256 条**、受测层分支覆盖 **≥95%**（实测 95.62%）、JS **857.22 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **310 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+当前状态（2026-12-28 F-45 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3429 条 / 180 个文件**、E2E **256 条**、受测层分支覆盖 **≥95%**（实测 95.62%）、JS **858.15 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **314 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 
 上面那些交互断言原来只是我手动跑的脚本，等于没有防线。现在：
 
@@ -9316,3 +9316,33 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
   CSS **214.72 kB** 不变、Rust **310 条**。
 - **边界（不得宣称）**：只覆盖提醒文档的桌面写路径；提醒判定 / 投递 / 定时器语义未变；web 端仍走
   localStorage JS；通用 `write_doc` 仍为其它域保留；审批语义未变；判据④仍为部分成立。
+
+### 12.191 F-45 本地写路径下沉 v7：工作流域 Rust 命令（2026-12-28）
+
+- **补哪一格**：`modulo.workflow.v1`（flows 定义 + runs 运行记录）此前经 `useWorkflow.ts` 的
+  `persist()` 直接 `storage.set`（桌面走通用 `write_doc`）；本笔把整份文档的写路径收回 Rust 命令。
+- **Rust 域命令**：新增 `ai/workflow.rs` + `workflow_tests.rs`：`workflow_save(flows, runs)` 与
+  `workflow.ts` 的 `parseWorkflowDoc` 同口径做结构清洗与上限收窄 —— flows ≤6、每流 steps 2–6、
+  flow id 与 step id 各自唯一、name trim 后截 40 码点、providerId 非字符串回空、createdAt 非有限数
+  回 0；runs ≤20、flowId 非空、status 仅 `ok` / `error`、steps 逐项只留 stepId 字符串项（text 非
+  字符串回空、error 走 `clip_error`）、缺 id 回退 `wf-run-fallback-<原索引>`、at 非有限数回 0、
+  错误文本空 / 占位符兜底 `RUN_ERROR_HIDDEN` 且 300 码点截断（占位符边界回退）；返回
+  `{flows, runs}` 并经 `storage::write_doc_raw` 原子写；`lib.rs` 注册命令。
+- **前端**：`useWorkflow` 新增 `WorkflowBridge` / 字面 invoke `tauriWorkflowBridge`（`workflow_save`）
+  与 `cleanAuthoritative` 守卫（非对象 / 缺数组返回 null，深层清洗复用 `parseWorkflowDoc`）；
+  `App.vue` 按 `isDesktop` 注入 bridge，`onWriteError` 写进 `storage.error` / 恢复清掉；桌面端写按
+  `writeChain` 串行、仅最新一次写的权威回传才回填（旧回传 / 旧失败忽略），`execute` 里
+  `await persist()`、`add` / `remove` 保持同步 API 并 `void persist()`；web 路径仍是同步
+  `storage.set`；`tauri-stub.js` 同形实现 `workflow_save`。
+- **判据**：Rust `ai::workflow` +4（合法快照 / flow 清洗与上限 / run 清洗与上限 / error 收窄与
+  截断）→ **310 → 314 条**；TS `useWorkflow.test.ts` +7（远端桥串行 / 权威回填 / 旧回传 / 旧失败 /
+  bridge 抛错与坏响应 / execute 落盘 / `cleanAuthoritative` / 字面 invoke 参数）→ 单测
+  **3422 → 3429 条 / 180 文件**（3428 passed + 1 skipped）；E2E 条数不变 **256**，`workflow-create`
+  5 条首用例补断言 `workflow_save` 真被调用且不经 `write_doc` 落 `modulo.workflow.v1`，`chat-dock`
+  工作流真跑用例通过。
+- **数字**：E2E **256 条**不变、受测层分支覆盖 **95.62%** 不变、JS **857.22 → 858.15 kB**、
+  **CSS 214.72 kB** 不变、Rust **314 条**。
+- **边界（不得宣称）**：`addFlow` / `removeFlow` 的业务拒收文案与 id 生成仍在前端 `workflow.ts`；
+  错误文本的 URL / 路径隐私收窄仍由前端 `clipRunError` 在写入前完成（Rust 只做结构清洗、长度上限
+  与占位兜底，不重复正则管道）；`run` / `ai_chat` / 步骤执行语义未变；其它域仍在 TS；web 端仍走
+  localStorage JS；通用 `write_doc` 仍保留；审批语义未变；判据④仍为部分成立。

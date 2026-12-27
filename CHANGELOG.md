@@ -11,6 +11,22 @@
 
 ## 未发布
 
+### F-45 本地写路径下沉 v7：工作流域 Rust 命令（2026-12-28）
+
+- 新增 `src-tauri/src/ai/workflow.rs`（+ `workflow_tests.rs`）：`workflow_save(flows, runs)` 按
+  `workflow.ts` 的 `parseWorkflowDoc` 同口径清洗（flows ≤6 / steps 2–6 / id 去重 / name trim 截 40 /
+  providerId / createdAt；runs ≤20 / flowId 非空 / status ok 或 error / steps 清理 / 回退 id /
+  error 300 码点截断与占位兜底），返回 `{flows, runs}` 并经 `storage::write_doc_raw` 原子写；`lib.rs` 注册。
+- 前端 `useWorkflow.ts` 新增 `WorkflowBridge` / 字面 invoke `tauriWorkflowBridge` 与 `cleanAuthoritative`
+  守卫（深层复用 `parseWorkflowDoc`）；桌面端经 `writeChain` 串行写、仅最新权威回传回填（旧回传 / 旧失败
+  忽略），写失败经 `onWriteError` 写进 `storage.error`；`App.vue` 按 `isDesktop` 注入；`tauri-stub.js`
+  同形实现；web 端保留本地同步实现。`addFlow` / `removeFlow` 业务拒收与 id 生成仍在 TS，错误文本的
+  URL / 路径隐私收窄仍由前端 `clipRunError` 完成（Rust 只做结构清洗、长度上限与占位兜底）。
+- 测试：Rust `ai::workflow` +4（310 → 314）；TS `useWorkflow.test.ts` +7（3422 → 3429 / 180 文件）；
+  E2E 256 条不变（`workflow-create` 首用例补断言 `workflow_save` 真被调用、不经 `write_doc` 落
+  `modulo.workflow.v1`；5 条建流程 + `chat-dock` 工作流真跑用例通过）；覆盖 95.62% 不变；JS
+  857.22 → 858.15 kB；CSS 214.72 kB 不变。
+
 ### F-44 本地写路径下沉 v6：提醒域 Rust 命令（2026-12-27）
 
 - 新增 `src-tauri/src/ai/reminders.rs`（+ `reminders_tests.rs`）：`reminders_save(settings, day, fired)`

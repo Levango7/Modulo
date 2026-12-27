@@ -552,6 +552,102 @@
     return out
   }
 
+  /** F-45：工作流域写命令的桩（与 ai::workflow::workflow_save 同形） */
+  const WORKFLOW_STUB_KEY = 'modulo.__stubdoc.modulo.workflow.v1'
+  const WF_ERROR_HIDDEN = '出错了（细节已隐去，请检查模型服务设置）'
+  const wfNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+  const wfClipErr = (text) => {
+    const s = String(text).trim()
+    if (!s || /^(（(?:地址|路径)已隐去）)+$/.test(s)) return WF_ERROR_HIDDEN
+    const chars = Array.from(s)
+    if (chars.length <= 300) return s
+    let cut = chars.slice(0, 300).join('')
+    const open = cut.lastIndexOf('（')
+    if (open >= 0 && ['（地址已隐去）', '（路径已隐去）'].some((p) => p.startsWith(cut.slice(open)))) cut = cut.slice(0, open)
+    return `${cut}…（错误信息已截断）`
+  }
+  const wfStep = (v, taken) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+    if (typeof v.id !== 'string' || !v.id || taken.has(v.id)) return null
+    if (typeof v.prompt !== 'string' || !v.prompt.trim()) return null
+    taken.add(v.id)
+    return { id: v.id, prompt: v.prompt.trim() }
+  }
+  const wfFlow = (v, taken) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+    if (typeof v.id !== 'string' || !v.id || taken.has(v.id)) return null
+    const name = typeof v.name === 'string' ? v.name.trim() : ''
+    if (!name) return null
+    const stepTaken = new Set()
+    const steps = []
+    if (Array.isArray(v.steps)) {
+      for (const s of v.steps) {
+        const st = wfStep(s, stepTaken)
+        if (st) steps.push(st)
+        if (steps.length >= 6) break
+      }
+    }
+    if (steps.length < 2) return null
+    taken.add(v.id)
+    return {
+      id: v.id,
+      name: Array.from(name).slice(0, 40).join(''),
+      steps,
+      providerId: typeof v.providerId === 'string' ? v.providerId : '',
+      createdAt: wfNum(v.createdAt),
+    }
+  }
+  const wfStepRun = (s) => {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return null
+    if (typeof s.stepId !== 'string') return null
+    const out = { stepId: s.stepId, text: typeof s.text === 'string' ? s.text : '' }
+    if (typeof s.error === 'string') out.error = wfClipErr(s.error)
+    return out
+  }
+  const wfRun = (v, i) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+    if (typeof v.flowId !== 'string' || !v.flowId) return null
+    const status = v.status === 'ok' || v.status === 'error' ? v.status : null
+    if (!status) return null
+    const steps = []
+    if (Array.isArray(v.steps)) {
+      for (const s of v.steps) {
+        const sr = wfStepRun(s)
+        if (sr) steps.push(sr)
+      }
+    }
+    const out = {
+      id: typeof v.id === 'string' && v.id ? v.id : `wf-run-fallback-${i}`,
+      flowId: v.flowId,
+      at: wfNum(v.at),
+      status,
+      steps,
+    }
+    if (typeof v.error === 'string') out.error = wfClipErr(v.error)
+    return out
+  }
+  const wfSave = (args) => {
+    const taken = new Set()
+    const flows = []
+    if (Array.isArray(args?.flows)) {
+      for (const f of args.flows) {
+        const out = wfFlow(f, taken)
+        if (out) flows.push(out)
+        if (flows.length >= 6) break
+      }
+    }
+    const runs = []
+    if (Array.isArray(args?.runs)) {
+      for (let i = 0; i < args.runs.length; i++) {
+        const out = wfRun(args.runs[i], i)
+        if (out) runs.push(out)
+        if (runs.length >= 20) break
+      }
+    }
+    localStorage.setItem(WORKFLOW_STUB_KEY, JSON.stringify({ schemaVersion: 1, flows, runs }))
+    return { flows, runs }
+  }
+
   /** 记账时把 Channel 换成占位串：Channel 带私有字段，跨 evaluate 序列化会直接抛 */
   const sanitizeArgs = (args) => {
     if (!args || typeof args !== 'object') return args
@@ -701,6 +797,9 @@
       // —— F-44 提醒域写命令（与 ai::reminders::reminders_save 同形）——
       case 'reminders_save':
         return Promise.resolve(rmSave(args))
+      // —— F-45 工作流域写命令（与 ai::workflow::workflow_save 同形）——
+      case 'workflow_save':
+        return Promise.resolve(wfSave(args))
       case 'ai_providers': {
         let doc = {}
         try {

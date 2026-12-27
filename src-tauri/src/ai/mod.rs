@@ -30,3 +30,4 @@ pub mod skills;
 pub mod sse;
 pub mod taskqueue;
 pub mod tools;
+pub mod workflow;

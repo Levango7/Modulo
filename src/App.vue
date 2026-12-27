@@ -89,7 +89,8 @@ import type { MemoryEntry } from './vue/aiMemory'
 import { toolSpecs } from './vue/aiActions'
 import type { ArtifactTarget, TaskResumeRequest } from './vue/tasks'
 import { createSkills, createSkillsRemote } from './vue/useSkills'
-import { createWorkflow } from './vue/useWorkflow'
+import { WORKFLOW_DOC_KEY } from './vue/workflow'
+import { createWorkflow, tauriWorkflowBridge } from './vue/useWorkflow'
 import { createMcp, createMcpRemote } from './vue/useMcp'
 import { createMcpExecution } from './vue/useMcpExecution'
 import { createAiSettings, createAiSettingsRemote } from './vue/useAiSettings'
@@ -818,6 +819,12 @@ provide('cron', cron)
  */
 const workflow = createWorkflow({
   storage,
+  // F-45：桌面端落盘走 Rust `workflow_save`（结构清洗 + 原子写）；web 端保持本地 storage.set。
+  bridge: isDesktop ? tauriWorkflowBridge : undefined,
+  onWriteError: (message) => {
+    if (message) storage.error.value = message
+    else if (storage.error.value?.startsWith(`「${WORKFLOW_DOC_KEY}」`)) storage.error.value = null
+  },
   providers: () => aiSettings.providers.value,
   // ????? 2 ?????????? agent ???????? host ? providers?
   runAgent: runScheduled,

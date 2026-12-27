@@ -20,7 +20,14 @@ const { invoke, FakeChannel } = vi.hoisted(() => {
 })
 vi.mock('@tauri-apps/api/core', () => ({ invoke, Channel: FakeChannel }))
 
-import { createWorkflow, STEP_TIMEOUT_MS } from '../../src/vue/useWorkflow'
+import {
+  cleanAuthoritative,
+  createWorkflow,
+  STEP_TIMEOUT_MS,
+  tauriWorkflowBridge,
+  type WorkflowBridge,
+  type WorkflowSnapshot,
+} from '../../src/vue/useWorkflow'
 import { WORKFLOW_DOC_KEY } from '../../src/vue/workflow'
 import { memoryStorage } from '../../src/vue/store'
 import type { ScheduledRunAgent } from '../../src/vue/scheduledAgent'
@@ -36,6 +43,8 @@ interface MakeOpts {
   /** 调度统一第 2 小步：注入后台 agent runner */
   runAgent?: ScheduledRunAgent
   tasks?: TasksApi
+  bridge?: WorkflowBridge
+  onWriteError?: (message: string | null) => void
 }
 
 function makeWorkflow(opts: MakeOpts = {}) {
@@ -50,6 +59,8 @@ function makeWorkflow(opts: MakeOpts = {}) {
     storage,
     now: () => new Date(fake.getTime()),
     providers: opts.providers ?? (() => [{ id: 'p1' }]),
+    ...(opts.bridge ? { bridge: opts.bridge } : {}),
+    ...(opts.onWriteError ? { onWriteError: opts.onWriteError } : {}),
     ...(opts.runAgent ? { runAgent: opts.runAgent } : {}),
     ...(opts.tasks ? { tasks: opts.tasks } : {}),
   })
@@ -326,5 +337,193 @@ describe('调度统一：整条 workflow = 一条任务（每步一条 run）', 
       '第 1 步 · 搜一搜',
       '第 2 步 · 归纳成三条',
     ])
+  })
+})
+
+describe('F-45：桌面端经 Rust 命令落盘', () => {
+  it('add / remove 走 bridge 串行落盘并回填权威快照；不写本地 storage', async () => {
+    const calls: WorkflowSnapshot[] = []
+    const bridge: WorkflowBridge = {
+      save: async (snap) => {
+        calls.push(snap)
+        return {
+          flows: snap.flows.map((f) => ({ ...f, providerId: 'p-from-rust' })),
+          runs: snap.runs,
+        }
+      },
+    }
+    const { workflow, storage } = makeWorkflow({ bridge })
+    expect(workflow.add({ name: '两步流程', prompts: ['甲', '乙'], providerId: 'p1' })).toEqual([])
+    await flush()
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.flows[0]!.name).toBe('两步流程')
+    expect(calls[0]!.flows[0]!.providerId).toBe('p1')
+    expect(workflow.flows.value[0]!.providerId, '回填 Rust 权威值').toBe('p-from-rust')
+    expect(storage.get(WORKFLOW_DOC_KEY), '远端路径不写本地 storage').toBeNull()
+
+    workflow.remove(workflow.flows.value[0]!.id)
+    await flush()
+    expect(calls).toHaveLength(2)
+    expect(calls[1]!.flows).toEqual([])
+    expect(workflow.flows.value).toEqual([])
+  })
+
+  it('连续两次 add 串行写；旧回传不回填', async () => {
+    const pending: Array<(s: WorkflowSnapshot) => void> = []
+    const calls: WorkflowSnapshot[] = []
+    const bridge: WorkflowBridge = {
+      save: (snap) => {
+        calls.push(snap)
+        return new Promise<WorkflowSnapshot>((resolve) => pending.push(resolve))
+      },
+    }
+    const { workflow } = makeWorkflow({ bridge })
+    workflow.add({ name: '第一条', prompts: ['甲', '乙'] })
+    workflow.add({ name: '第二条', prompts: ['丙', '丁'] })
+    await flush()
+    expect(calls, '第二次写排队等第一次落盘').toHaveLength(1)
+    expect(calls[0]!.flows).toHaveLength(1)
+
+    pending[0]!({ flows: calls[0]!.flows.map((f) => ({ ...f, name: '旧回传' })), runs: [] })
+    await flush()
+    expect(workflow.flows.value.map((f) => f.name)).toEqual(['第一条', '第二条'])
+    expect(calls).toHaveLength(2)
+    expect(calls[1]!.flows.map((f) => f.name)).toEqual(['第一条', '第二条'])
+
+    pending[1]!({ flows: calls[1]!.flows, runs: calls[1]!.runs })
+    await flush()
+    expect(workflow.flows.value.map((f) => f.name)).toEqual(['第一条', '第二条'])
+    expect(calls).toHaveLength(2)
+  })
+
+  it('bridge 抛错 / 坏响应不脏镜像，错误经 onWriteError 报出并可清除', async () => {
+    const errors: (string | null)[] = []
+    let mode: 'throw' | 'bad' | 'ok' = 'throw'
+    const seen: WorkflowSnapshot[] = []
+    const bridge: WorkflowBridge = {
+      save: async (snap) => {
+        seen.push(snap)
+        if (mode === 'throw') throw new Error('磁盘只读')
+        if (mode === 'bad') return null as never
+        return { flows: snap.flows, runs: snap.runs }
+      },
+    }
+    const { workflow } = makeWorkflow({ bridge, onWriteError: (m) => errors.push(m) })
+    workflow.add({ name: '第一条', prompts: ['甲', '乙'] })
+    await flush()
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('「modulo.workflow.v1」没能写入磁盘')
+    expect(errors[0]).toContain('磁盘只读')
+    expect(workflow.flows.value).toHaveLength(1)
+
+    mode = 'bad'
+    workflow.remove(workflow.flows.value[0]!.id)
+    await flush()
+    expect(seen).toHaveLength(2)
+    expect(workflow.flows.value).toHaveLength(0)
+    expect(errors[1]).toBeNull()
+
+    mode = 'ok'
+    workflow.add({ name: '第三条', prompts: ['丙', '丁'] })
+    await flush()
+    expect(seen).toHaveLength(3)
+    expect(errors[2]).toBeNull()
+  })
+
+  it('旧写的失败不报给用户', async () => {
+    const pending: Array<{ resolve: (s: WorkflowSnapshot) => void; reject: (e: Error) => void }> = []
+    const calls: WorkflowSnapshot[] = []
+    const errors: (string | null)[] = []
+    const bridge: WorkflowBridge = {
+      save: (snap) => {
+        calls.push(snap)
+        return new Promise<WorkflowSnapshot>((resolve, reject) => pending.push({ resolve, reject }))
+      },
+    }
+    const { workflow } = makeWorkflow({ bridge, onWriteError: (m) => errors.push(m) })
+    workflow.add({ name: '第一条', prompts: ['甲', '乙'] })
+    workflow.add({ name: '第二条', prompts: ['丙', '丁'] })
+    await flush()
+    expect(calls).toHaveLength(1)
+    pending[0]!.reject(new Error('旧写失败'))
+    await flush()
+    expect(errors).toEqual([])
+    expect(calls).toHaveLength(2)
+    pending[1]!.resolve({ flows: calls[1]!.flows, runs: calls[1]!.runs })
+    await flush()
+    expect(errors).toEqual([null])
+  })
+
+  it('execute 跑完的 run 记录经 bridge 落盘', async () => {
+    const seen: WorkflowSnapshot[] = []
+    const bridge: WorkflowBridge = {
+      save: async (snap) => {
+        seen.push(snap)
+        return { flows: snap.flows, runs: snap.runs }
+      },
+    }
+    const runner = vi.fn(async () => ({ text: '答', error: '失败原因' }))
+    const { workflow } = makeWorkflow({ seed: seedFlow(), runAgent: runner, bridge })
+    workflow.run('w1')
+    await vi.waitFor(() => expect(seen).toHaveLength(1))
+    expect(seen[0]!.runs[0]!.status).toBe('error')
+    expect(seen[0]!.runs[0]!.steps[0]!.text).toBe('答')
+  })
+
+  it('cleanAuthoritative：形状守卫 + 深层复用 parseWorkflowDoc', () => {
+    expect(cleanAuthoritative(null)).toBeNull()
+    expect(cleanAuthoritative('x')).toBeNull()
+    expect(cleanAuthoritative({})).toBeNull()
+    expect(cleanAuthoritative({ flows: 'no', runs: [] })).toBeNull()
+    expect(cleanAuthoritative({ flows: [], runs: 'no' })).toBeNull()
+
+    const doc = cleanAuthoritative({
+      flows: [
+        {
+          id: 'w1',
+          name: '  x  ',
+          steps: [
+            { id: 's1', prompt: 'a' },
+            { id: 's2', prompt: 'b' },
+          ],
+          providerId: 1,
+          createdAt: 'bad',
+        },
+        { id: 'bad', name: 'y', steps: [] },
+      ],
+      runs: [{ id: '', flowId: 'w1', status: 'ok', steps: [] }],
+    })
+    expect(doc?.flows).toHaveLength(1)
+    expect(doc?.flows[0]!.name).toBe('x')
+    expect(doc?.flows[0]!.providerId).toBe('')
+    expect(doc?.flows[0]!.createdAt).toBe(0)
+    expect(doc?.runs[0]!.id).toBe('wf-run-fallback-0')
+
+    const cyclic: Record<string, unknown> = { flows: [], runs: [] }
+    cyclic.self = cyclic
+    expect(cleanAuthoritative(cyclic)).toBeNull()
+  })
+
+  it('tauriWorkflowBridge 字面 invoke workflow_save，参数同形', async () => {
+    invoke.mockReset()
+    const snapshot: WorkflowSnapshot = {
+      flows: [
+        {
+          id: 'w1',
+          name: '两步',
+          steps: [
+            { id: 's1', prompt: '甲' },
+            { id: 's2', prompt: '乙' },
+          ],
+          providerId: 'p1',
+          createdAt: 0,
+        },
+      ],
+      runs: [],
+    }
+    const returned: WorkflowSnapshot = { flows: snapshot.flows, runs: snapshot.runs }
+    invoke.mockResolvedValueOnce(returned)
+    await expect(tauriWorkflowBridge.save(snapshot)).resolves.toEqual(returned)
+    expect(invoke.mock.calls[0]).toEqual(['workflow_save', { flows: snapshot.flows, runs: [] }])
   })
 })
