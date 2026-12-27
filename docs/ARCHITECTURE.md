@@ -9305,8 +9305,8 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
   实现 `reminders_save`。
 - **顺手修的真缺陷**：`SettingsPanel.vue` 三个时间输入原写 `@change="setReminderTime('quietStart')"`
   —— 模板对表达式求值后只拿到柯里化函数、没有用事件调用它（时间输入从未真正写入设置）；
-  改成 `setReminderTime('quietStart', $event)`（函数签名收 `(key, e)`），E2E 钉住时间改动能落盘 /
-  刷新读回。
+  改成 `setReminderTime('quietStart', $event)`（函数签名收 `(key, e)`），E2E 钉住三个时间输入
+  （`quietStart` / `quietEnd` / `habitAfter`）改动能落盘 / 刷新读回。
 - **判据**：Rust `ai::reminders` +3 → **307 → 310 条**；TS `useReminders.test.ts` +6（远端桥串行 /
   权威回填 / 旧回传与旧失败忽略 / `cleanAuthoritative` 全分支 / 字面 invoke 参数）→ 单测
   **3416 → 3422 条 / 180 文件**（3421 passed + 1 skipped），`useReminders.ts` 分支覆盖保持 100%；

@@ -131,17 +131,27 @@ describe.skipIf(skip)('提醒横幅', () => {
     await page.evaluate(() => {
       const cb = document.querySelector('.panel input[type="checkbox"]') as HTMLInputElement
       cb.click()
-      const t = document.querySelector('.panel .times input[type="time"]') as HTMLInputElement
-      t.value = '21:30'
-      t.dispatchEvent(new Event('change', { bubbles: true }))
+      const times = [...document.querySelectorAll<HTMLInputElement>('.panel .times input[type="time"]')]
+      const next = ['21:30', '07:30', '19:00']
+      times.forEach((t, i) => {
+        t.value = next[i]!
+        t.dispatchEvent(new Event('change', { bubbles: true }))
+      })
     })
     await page.waitForFunction(
       () => {
         const raw = localStorage.getItem('modulo.__stubdoc.modulo.reminders.v1')
         if (!raw) return false
         try {
-          const doc = JSON.parse(raw) as { settings?: { enabled?: boolean; quietStart?: string } }
-          return doc.settings?.enabled === false && doc.settings?.quietStart === '21:30'
+          const doc = JSON.parse(raw) as {
+            settings?: { enabled?: boolean; quietStart?: string; quietEnd?: string; habitAfter?: string }
+          }
+          return (
+            doc.settings?.enabled === false &&
+            doc.settings?.quietStart === '21:30' &&
+            doc.settings?.quietEnd === '07:30' &&
+            doc.settings?.habitAfter === '19:00'
+          )
         } catch {
           return false
         }
@@ -156,7 +166,7 @@ describe.skipIf(skip)('提醒横幅', () => {
         legacyWrites: calls.filter((c) => c.cmd === 'write_doc' && c.args?.name === 'modulo.reminders.v1').length,
       }
     })
-    expect(info.saveCalls).toBeGreaterThanOrEqual(2)
+    expect(info.saveCalls).toBeGreaterThanOrEqual(4)
     expect(info.legacyWrites).toBe(0)
     expect(errs).toEqual([])
 
@@ -166,10 +176,10 @@ describe.skipIf(skip)('提醒横幅', () => {
     await openReminders()
     const after = await page.evaluate(() => {
       const cb = document.querySelector('.panel input[type="checkbox"]') as HTMLInputElement
-      const t = document.querySelector('.panel .times input[type="time"]') as HTMLInputElement
-      return { enabled: cb.checked, quietStart: t.value }
+      const times = [...document.querySelectorAll<HTMLInputElement>('.panel .times input[type="time"]')]
+      return { enabled: cb.checked, times: times.map((t) => t.value) }
     })
-    expect(after).toEqual({ enabled: false, quietStart: '21:30' })
+    expect(after).toEqual({ enabled: false, times: ['21:30', '07:30', '19:00'] })
     await browser.close()
   })
 })

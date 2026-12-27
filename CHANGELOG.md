@@ -22,7 +22,8 @@
   旧失败忽略），写失败经 `onWriteError` 写进 `storage.error`；`App.vue` 按 `isDesktop` 注入；
   `tauri-stub.js` 同形实现；web 端保留本地同步实现。
 - 顺手修既有缺陷：`SettingsPanel.vue` 三个时间输入原 `@change="setReminderTime('quietStart')"` 只求值出
-  柯里化函数却未用事件调用（时间输入从未写入设置），改为 `setReminderTime('quietStart', $event)`。
+  柯里化函数却未用事件调用（时间输入从未写入设置），改为 `setReminderTime('quietStart', $event)`；
+  E2E 桌面用例对 `quietStart` / `quietEnd` / `habitAfter` 三个输入逐一改值并断言落盘 / 刷新读回。
 - 测试：Rust `ai::reminders` +3（307 → 310）；TS `useReminders.test.ts` +6（3416 → 3422 / 180 文件，
   `useReminders.ts` 分支 100%）；E2E 255 → 256（`reminders.spec.ts` 增桌面形态 `reminders_save` 落盘 /
   不经 `write_doc` / 刷新读回用例）；覆盖 95.60% → 95.62%；JS 855.84 → 857.22 kB；CSS 214.72 kB 不变。
