@@ -259,6 +259,17 @@ describe.skipIf(skip)('工作流建流程表单（真浏览器 · 五条）', ()
     expect(Object.keys(f.steps[0]!).sort()).toEqual(['id', 'prompt'])
     expect(Object.keys(f.steps[1]!).sort()).toEqual(['id', 'prompt'])
 
+    // F-45：桌面端落盘走 Rust 命令 workflow_save，不再经通用 write_doc 落工作流键
+    const calls = await page.evaluate(
+      () =>
+        (window as unknown as { __STUB_CALLS__?: { cmd: string; args?: { name?: string } }[] }).__STUB_CALLS__ ?? [],
+    )
+    expect(calls.some((c) => c.cmd === 'workflow_save'), '落盘走 workflow_save').toBe(true)
+    expect(
+      calls.filter((c) => c.cmd === 'write_doc' && c.args?.name === 'modulo.workflow.v1'),
+      '不再经 write_doc 落工作流',
+    ).toHaveLength(0)
+
     // reload：WORKFLOW_DOC_KEY 登记在 DATA_KEYS 里，写得下去就要读得回来
     await page.reload({ waitUntil: 'networkidle2' })
     await enterWorkbench(page)

@@ -38,6 +38,10 @@ export const STEP_TIMEOUT_MS = 180_000
 
 export interface WorkflowOptions {
   storage?: StorageAdapter
+  /** 桌面端 Rust 写路径桥；不给 = 本地 storage.set（web / 单测） */
+  bridge?: WorkflowBridge
+  /** 远端写失败 / 恢复通知（App 写进 storage.error；不给 = 静默，与本地写失败由适配器报错同语义） */
+  onWriteError?: (message: string | null) => void
   /** 测试缝：注入时钟；生产不传 = 真实时间 */
   now?: () => Date
   /** 执行时解析模型服务（读启动时 hydrate 的 ai-settings 镜像，零 IO） */
@@ -71,6 +75,37 @@ export interface WorkflowApi {
   run(id: string): boolean
 }
 
+/** 落盘/回传的整份工作流快照（flows + runs，与 `modulo.workflow.v1` 文档同形） */
+export interface WorkflowSnapshot {
+  flows: WorkflowFlow[]
+  runs: WorkflowRun[]
+}
+
+export interface WorkflowBridge {
+  save(snapshot: WorkflowSnapshot): Promise<WorkflowSnapshot>
+}
+
+/** 桌面端 Rust 命令桥（字面 invoke —— `scripts/cmd-surface.mjs` 只认字面）。 */
+export const tauriWorkflowBridge: WorkflowBridge = {
+  save: (snapshot) =>
+    invoke<WorkflowSnapshot>('workflow_save', {
+      flows: snapshot.flows,
+      runs: snapshot.runs,
+    }),
+}
+
+/** Rust 权威快照守卫：形状不对返回 null（桥是外部输入，不信任）；深层清洗复用 parseWorkflowDoc */
+export function cleanAuthoritative(next: unknown): WorkflowSnapshot | null {
+  if (!next || typeof next !== 'object') return null
+  const o = next as Record<string, unknown>
+  if (!Array.isArray(o.flows) || !Array.isArray(o.runs)) return null
+  try {
+    return parseWorkflowDoc(JSON.stringify(next))
+  } catch {
+    return null
+  }
+}
+
 export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
   const clock = opts.now ?? (() => new Date())
   const doc = parseWorkflowDoc(opts.storage?.get(WORKFLOW_DOC_KEY) ?? null)
@@ -78,15 +113,59 @@ export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
   const runs = ref<WorkflowRun[]>(doc.runs)
   const running = ref<string | null>(null)
 
-  const persist = (): void => {
-    try {
-      opts.storage?.set(
-        WORKFLOW_DOC_KEY,
-        JSON.stringify({ schemaVersion: 1, flows: flows.value, runs: runs.value }),
-      )
-    } catch {
-      /* 写失败由存储适配器自己的 error 通道报 */
+  const snapshot = (): WorkflowSnapshot => ({
+    flows: JSON.parse(JSON.stringify(flows.value)) as WorkflowFlow[],
+    runs: JSON.parse(JSON.stringify(runs.value)) as WorkflowRun[],
+  })
+
+  /** 回填 Rust 返回的权威快照（形状不对 / 深层清洗失败就忽略） */
+  function applyAuthoritative(next: unknown): void {
+    const clean = cleanAuthoritative(next)
+    if (!clean) return
+    const changed =
+      JSON.stringify([flows.value, runs.value]) !== JSON.stringify([clean.flows, clean.runs])
+    if (!changed) return
+    flows.value = clean.flows
+    runs.value = clean.runs
+  }
+
+  /**
+   * 写盘。本地（web）保持同步 `storage.set`；桌面端经桥串行写（同一键的写按发起顺序落盘），
+   * 只有最新一次写的权威回传才回填镜像，旧回传 / 旧失败忽略。
+   */
+  const onWriteError = opts.onWriteError ?? (() => {})
+  let writeRev = 0
+  let writeChain: Promise<void> = Promise.resolve()
+  const persist = (): Promise<void> => {
+    const snap = snapshot()
+    const bridge = opts.bridge
+    if (!bridge) {
+      try {
+        opts.storage?.set(
+          WORKFLOW_DOC_KEY,
+          JSON.stringify({ schemaVersion: 1, flows: snap.flows, runs: snap.runs }),
+        )
+      } catch {
+        /* 写失败由存储适配器自己的 error 通道报 */
+      }
+      return Promise.resolve()
     }
+    const rev = ++writeRev
+    writeChain = writeChain
+      .then(async () => {
+        try {
+          const authoritative = await bridge.save(snap)
+          if (rev !== writeRev) return
+          applyAuthoritative(authoritative)
+          onWriteError(null)
+        } catch (e) {
+          if (rev !== writeRev) return
+          onWriteError(`「${WORKFLOW_DOC_KEY}」没能写入磁盘：${String(e)}。当前改动只在内存里，重启会丢。`)
+        }
+      })
+      // 回调自身抛错也不能让写链永久进入 rejected（否则后续写永远不会跑）
+      .catch(() => {})
+    return writeChain
   }
 
   function record(flowId: string, status: 'ok' | 'error', steps: WorkflowStepRun[], error?: string): void {
@@ -176,7 +255,7 @@ export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
     const pick = pickProvider(flow)
     if (!pick.ok) {
       record(flow.id, 'error', [], pick.reason)
-      persist()
+      await persist()
       return
     }
     const provider = pick.id
@@ -209,7 +288,7 @@ export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
     } else {
       record(flow.id, 'error', stepRuns, failure)
     }
-    persist()
+    await persist()
   }
 
   return {
@@ -221,14 +300,14 @@ export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
       const r = addFlow(flows.value, picked, clock().getTime())
       flows.value = r.flows
       // 有实际入库才落盘（一次全是拒收的提交不必空写一遍）
-      if (flows.value.length !== before) persist()
+      if (flows.value.length !== before) void persist()
       return r.rejected
     },
     remove(id) {
       flows.value = removeFlow(flows.value, id)
       // 流程删了，它的运行记录也一起清（列表里挂着死流程的记录只会让人误会还能点）
       runs.value = runs.value.filter((r) => r.flowId !== id).slice(0, WORKFLOW_RUNS_MAX)
-      persist()
+      void persist()
     },
     run(id) {
       // 一次只跑一个：并发跑 = 双倍花钱，用户只点了一下
