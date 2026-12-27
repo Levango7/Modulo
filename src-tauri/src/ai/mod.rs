@@ -22,6 +22,7 @@ pub mod openai_compat;
 pub mod protocol;
 // 原生 tool-calling 的请求体组装（F-15 §2.3）与增量累积（§2.4）。两者都是纯逻辑，
 // 从 openai_compat 拆出来才测得动（那边连的是 reqwest 与 Channel，本机编不了）。
+pub mod reminders;
 pub mod request;
 pub mod settings;
 pub mod skills;

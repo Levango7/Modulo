@@ -24,7 +24,7 @@ import { parseBackup, BACKUP_VERSION } from './vue/backup'
 import { useSync, desktopTransport } from './vue/useSync'
 import type { SyncStore } from './vue/syncStore'
 import { createOnboarding } from './vue/onboarding'
-import { useReminders } from './vue/useReminders'
+import { REMINDERS_KEY, tauriRemindersBridge, useReminders } from './vue/useReminders'
 import type { Reminder } from './vue/reminders'
 import { sendSystemNotifications, shouldSendSystemNotification } from './vue/notify'
 import { useSchemes } from './vue/useSchemes'
@@ -194,6 +194,12 @@ const reminderNotes = ref<Reminder[]>([])
 const migrationNotes = ref<string[]>([...inject<string[]>('migrationNotes', [])])
 const reminders = useReminders(() => cardDataApi.state, {
   storage,
+  // F-44：桌面端落盘走 Rust `reminders_save`（校验 + 原子写）；web 端保持本地 storage.set。
+  bridge: isDesktop ? tauriRemindersBridge : undefined,
+  onWriteError: (message) => {
+    if (message) storage.error.value = message
+    else if (storage.error.value?.startsWith(`「${REMINDERS_KEY}」`)) storage.error.value = null
+  },
   deliver: (items) => {
     reminderNotes.value = [...reminderNotes.value, ...items]
     // 系统通知的总门抽成了 `shouldSendSystemNotification`（notify.ts）：桌面壳且开着才发。
