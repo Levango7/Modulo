@@ -6,21 +6,46 @@
  * hydrate 出来的镜像；P0-③ 在自动备份上踩过一次同形状的坑）。最后一条用例把整条链跑真。
  */
 import { describe, expect, it, vi } from 'vitest'
+import { invoke } from '@tauri-apps/api/core'
 import { reactive } from 'vue'
 import { createFallbackCardData } from '../../src/vue/cardDataFallback'
 import { createFileStorage, hydrateData } from '../../src/vue/fileStorage'
 import { memoryStorage, type StorageAdapter } from '../../src/vue/store'
 import { DEFAULT_REMINDER_SETTINGS } from '../../src/vue/reminders'
 import type { Reminder } from '../../src/vue/reminders'
-import { REMINDERS_KEY, useReminders } from '../../src/vue/useReminders'
+import {
+  cleanAuthoritative,
+  REMINDERS_KEY,
+  tauriRemindersBridge,
+  useReminders,
+  type RemindersBridge,
+  type RemindersSnapshot,
+} from '../../src/vue/useReminders'
+
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(async () => null),
+}))
 
 const at = (y: number, m: number, d: number, h = 9, min = 0) => new Date(y, m - 1, d, h, min, 0, 0)
+const settle = async (n = 4): Promise<void> => {
+  for (let i = 0; i < n; i++) await Promise.resolve()
+}
 
-function setup(opts: { clock: { now: Date }; storage?: StorageAdapter; deliver?: (items: Reminder[]) => void } = { clock: { now: at(2026, 10, 21) } }) {
+function setup(
+  opts: {
+    clock: { now: Date }
+    storage?: StorageAdapter
+    deliver?: (items: Reminder[]) => void
+    bridge?: RemindersBridge
+    onWriteError?: (message: string | null) => void
+  } = { clock: { now: at(2026, 10, 21) } },
+) {
   const state = reactive(createFallbackCardData())
   const delivered: Reminder[][] = []
   const reminders = useReminders(() => state, {
     storage: opts.storage ?? memoryStorage(),
+    bridge: opts.bridge,
+    onWriteError: opts.onWriteError,
     now: () => opts.clock.now,
     deliver: (items) => {
       delivered.push(items)
@@ -241,3 +266,225 @@ describe('定时器与存储的边角', () => {
     expect(second.reminders.tick(), '重启后同一条不该再弹').toEqual([])
   })
 })
+
+describe('F-44：桌面端经 Rust 命令落盘', () => {
+  it('落盘走 bridge 并回填权威快照；tick 的 day/fired 也经 bridge，不再写 storage', async () => {
+    const storage = memoryStorage()
+    const calls: RemindersSnapshot[] = []
+    const bridge: RemindersBridge = {
+      save: async (snap) => {
+        calls.push(snap)
+        // 模拟 Rust 同口径规范化：时间 trim、坏值过滤
+        return {
+          settings: {
+            ...snap.settings,
+            quietStart: snap.settings.quietStart.trim(),
+            quietEnd: snap.settings.quietEnd.trim(),
+            habitAfter: snap.settings.habitAfter.trim(),
+          },
+          day: /^\d{4}-\d{2}-\d{2}$/.test(snap.day) ? snap.day : '',
+          fired: snap.fired.filter((x) => typeof x === 'string'),
+        }
+      },
+    }
+    const clock = { now: at(2026, 10, 21, 9, 0) }
+    const { state, reminders } = setup({ clock, storage, bridge })
+    reminders.setSettings({ quietStart: ' 21:30 ' })
+    await settle()
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.settings.quietStart).toBe(' 21:30 ')
+    expect(reminders.state.settings.quietStart).toBe('21:30')
+    expect(calls, '回填权威值不触发第二次写').toHaveLength(1)
+    expect(storage.get(REMINDERS_KEY), '远端路径不写本地 storage').toBeNull()
+
+    state.countdown = { label: '发布', date: '2026-10-21' }
+    expect(reminders.tick()).toHaveLength(1)
+    await settle()
+    expect(calls).toHaveLength(2)
+    expect(calls[1]!.day).toBe('2026-10-21')
+    expect(calls[1]!.fired).toEqual(['countdown:2026-10-21'])
+    expect(storage.get(REMINDERS_KEY)).toBeNull()
+  })
+
+  it('连续两次改动串行写；旧回传不回填', async () => {
+    const pending: Array<(s: RemindersSnapshot) => void> = []
+    const calls: RemindersSnapshot[] = []
+    const bridge: RemindersBridge = {
+      save: (snap) => {
+        calls.push(snap)
+        return new Promise<RemindersSnapshot>((resolve) => pending.push(resolve))
+      },
+    }
+    const { reminders } = setup({ clock: { now: at(2026, 10, 21, 9, 0) }, bridge })
+    reminders.setSettings({ enabled: false })
+    reminders.setSettings({ habitAfter: '19:00' })
+    await settle()
+    expect(calls, '第二次写排队等第一次落盘').toHaveLength(1)
+    expect(calls[0]!.settings.enabled).toBe(false)
+
+    // 第一次的权威回传（旧）不能覆盖第二次已改的状态
+    pending[0]!({
+      settings: {
+        enabled: false,
+        quietStart: '00:00',
+        quietEnd: '00:00',
+        habitAfter: '20:00',
+        systemNotifications: true,
+      },
+      day: '',
+      fired: [],
+    })
+    await settle()
+    expect(reminders.state.settings.habitAfter).toBe('19:00')
+    expect(calls).toHaveLength(2)
+    expect(calls[1]!.settings).toMatchObject({ enabled: false, habitAfter: '19:00' })
+
+    pending[1]!({
+      settings: {
+        enabled: false,
+        quietStart: '00:00',
+        quietEnd: '00:00',
+        habitAfter: '19:00',
+        systemNotifications: true,
+      },
+      day: '',
+      fired: [],
+    })
+    await settle()
+    expect(reminders.state.settings).toMatchObject({ enabled: false, habitAfter: '19:00' })
+    expect(calls).toHaveLength(2)
+  })
+
+  it('bridge 抛错 / 坏响应不脏镜像；错误经 onWriteError 报出并可清除', async () => {
+    const errors: (string | null)[] = []
+    let mode: 'throw' | 'bad' | 'ok' = 'throw'
+    const seen: RemindersSnapshot[] = []
+    const bridge: RemindersBridge = {
+      save: async (snap) => {
+        seen.push(snap)
+        if (mode === 'throw') throw new Error('磁盘只读')
+        if (mode === 'bad') return null as never
+        return { settings: { ...snap.settings }, day: snap.day, fired: snap.fired }
+      },
+    }
+    const { reminders } = setup({
+      clock: { now: at(2026, 10, 21, 9, 0) },
+      bridge,
+      onWriteError: (m) => errors.push(m),
+    })
+    reminders.setSettings({ enabled: false })
+    await settle()
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toContain('「modulo.reminders.v1」没能写入磁盘')
+    expect(errors[0]).toContain('磁盘只读')
+    expect(reminders.state.settings.enabled).toBe(false)
+
+    mode = 'bad'
+    reminders.setSettings({ habitAfter: '19:00' })
+    await settle()
+    expect(seen).toHaveLength(2)
+    expect(reminders.state.settings).toMatchObject({ enabled: false, habitAfter: '19:00' })
+    expect(errors[1]).toBeNull()
+
+    mode = 'ok'
+    reminders.setSettings({ systemNotifications: false })
+    await settle()
+    expect(seen).toHaveLength(3)
+    expect(errors[2]).toBeNull()
+    expect(reminders.state.settings.systemNotifications).toBe(false)
+  })
+
+  it('tauriRemindersBridge 字面 invoke reminders_save，参数同形', async () => {
+    const inv = vi.mocked(invoke)
+    inv.mockReset()
+    const snapshot: RemindersSnapshot = {
+      settings: {
+        enabled: false,
+        quietStart: '21:30',
+        quietEnd: '08:00',
+        habitAfter: '19:00',
+        systemNotifications: false,
+      },
+      day: '2026-10-21',
+      fired: ['countdown:2026-10-21'],
+    }
+    const returned: RemindersSnapshot = {
+      settings: { ...snapshot.settings },
+      day: snapshot.day,
+      fired: [...snapshot.fired],
+    }
+    inv.mockResolvedValueOnce(returned)
+    await expect(tauriRemindersBridge.save(snapshot)).resolves.toEqual(returned)
+    expect(inv.mock.calls[0]).toEqual([
+      'reminders_save',
+      { settings: snapshot.settings, day: '2026-10-21', fired: ['countdown:2026-10-21'] },
+    ])
+  })
+
+  it('cleanAuthoritative：逐字段守卫，坏形状一律 null', () => {
+    const ok = {
+      settings: {
+        enabled: false,
+        quietStart: '21:30',
+        quietEnd: '08:00',
+        habitAfter: '19:00',
+        systemNotifications: false,
+      },
+      day: '2026-10-21',
+      fired: ['countdown:2026-10-21'],
+    }
+    expect(cleanAuthoritative(ok)).toEqual(ok)
+    expect(cleanAuthoritative({ ...ok, fired: [] })).toEqual({ ...ok, fired: [] })
+
+    const bads: unknown[] = [
+      null,
+      'x',
+      {},
+      { ...ok, settings: 'x' },
+      { ...ok, settings: { ...ok.settings, enabled: 'no' } },
+      { ...ok, settings: { ...ok.settings, quietStart: 2130 } },
+      { ...ok, settings: { ...ok.settings, quietEnd: null } },
+      { ...ok, settings: { ...ok.settings, habitAfter: [] } },
+      { ...ok, settings: { ...ok.settings, systemNotifications: 1 } },
+      { ...ok, day: 20261021 },
+      { ...ok, fired: 'countdown:x' },
+      { ...ok, fired: ['countdown:x', 42] },
+    ]
+    for (const bad of bads) expect(cleanAuthoritative(bad), JSON.stringify(bad)).toBeNull()
+  })
+
+  it('旧写的失败被忽略：不把新鲜状态报成写失败', async () => {
+    const pending: Array<{ resolve: (s: RemindersSnapshot) => void; reject: (e: Error) => void }> = []
+    const calls: RemindersSnapshot[] = []
+    const errors: (string | null)[] = []
+    const bridge: RemindersBridge = {
+      save: (snap) => {
+        calls.push(snap)
+        return new Promise<RemindersSnapshot>((resolve, reject) => pending.push({ resolve, reject }))
+      },
+    }
+    const { reminders } = setup({
+      clock: { now: at(2026, 10, 21, 9, 0) },
+      bridge,
+      onWriteError: (m) => errors.push(m),
+    })
+    reminders.setSettings({ enabled: false })
+    reminders.setSettings({ habitAfter: '19:00' })
+    await settle()
+    expect(calls).toHaveLength(1)
+    pending[0]!.reject(new Error('旧写失败'))
+    await settle()
+    expect(errors, '旧写失败不报给用户').toEqual([])
+    expect(calls).toHaveLength(2)
+
+    pending[1]!.resolve({
+      settings: { ...calls[1]!.settings },
+      day: calls[1]!.day,
+      fired: [...calls[1]!.fired],
+    })
+    await settle()
+    expect(errors).toEqual([null])
+    expect(reminders.state.settings).toMatchObject({ enabled: false, habitAfter: '19:00' })
+  })
+})
+

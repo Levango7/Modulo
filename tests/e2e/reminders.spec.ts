@@ -6,6 +6,8 @@
  * 这里只证一件事：**规则算出来之后真的被人看见**，而且"已提醒过"这条记录跟着刷新活下来
  * （网页版走 localStorage，桌面版的 hydrate 链在 `useReminders.test.ts` 里单独跑）。
  */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import puppeteer from 'puppeteer-core'
 import { chromePath, enterWorkbench, gotoWorkbench } from './chrome'
@@ -13,6 +15,12 @@ import { chromePath, enterWorkbench, gotoWorkbench } from './chrome'
 const EXE = chromePath()
 const skip = !EXE
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const STUB_SOURCE = readFileSync(resolve(__dirname, 'tauri-stub.js'), 'utf8')
+const LAYOUT_DOC = {
+  schemaVersion: 1,
+  cols: 12,
+  items: [{ id: 'todo', variant: 'list', x: 0, y: 0, w: 4, h: 3 }],
+}
 
 describe.skipIf(skip)('提醒横幅', () => {
   it('今天是倒数日 → 启动就有一条；点「知道了」收起，刷新不再弹', async () => {
@@ -88,6 +96,80 @@ describe.skipIf(skip)('提醒横幅', () => {
     await page.waitForSelector('.grid', { timeout: 15000 })
     await wait(1000)
     expect(await page.evaluate(() => !!document.querySelector('.reminder-strip')), '同一天不重复提醒').toBe(false)
+    await browser.close()
+  })
+
+  it('桌面形态（F-44）：提醒设置经 reminders_save 落盘，刷新读回', async () => {
+    const url = process.env.MODULO_URL ?? 'http://localhost:1430'
+    const browser = await puppeteer.launch({
+      executablePath: EXE!,
+      headless: true,
+      args: ['--no-sandbox', '--disable-gpu'],
+      userDataDir: `F:/tmp/pptr-profile-${Date.now()}`,
+    })
+    const page = await browser.newPage()
+    const errs: string[] = []
+    page.on('pageerror', (e: unknown) => errs.push(String((e as Error).message).slice(0, 160)))
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 })
+    await page.evaluateOnNewDocument(
+      (src: string, docJson: string) => {
+        new Function(src)()
+        localStorage.setItem('modulo.layout.v1', docJson)
+      },
+      STUB_SOURCE,
+      JSON.stringify(LAYOUT_DOC),
+    )
+    await gotoWorkbench(page, url)
+    await page.waitForSelector('button.wide[title="外观设置"]', { timeout: 15000 })
+    const openReminders = async (): Promise<void> => {
+      await page.evaluate(() => (document.querySelector('button.wide[title="外观设置"]') as HTMLElement).click())
+      await page.waitForSelector('.panel .nav-item[data-group="reminders"]', { timeout: 10000 })
+      await page.evaluate(() => (document.querySelector('.panel .nav-item[data-group="reminders"]') as HTMLElement).click())
+      await page.waitForSelector('.panel .times input[type="time"]', { timeout: 10000 })
+    }
+    await openReminders()
+    await page.evaluate(() => {
+      const cb = document.querySelector('.panel input[type="checkbox"]') as HTMLInputElement
+      cb.click()
+      const t = document.querySelector('.panel .times input[type="time"]') as HTMLInputElement
+      t.value = '21:30'
+      t.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.reminders.v1')
+        if (!raw) return false
+        try {
+          const doc = JSON.parse(raw) as { settings?: { enabled?: boolean; quietStart?: string } }
+          return doc.settings?.enabled === false && doc.settings?.quietStart === '21:30'
+        } catch {
+          return false
+        }
+      },
+      { timeout: 10000 },
+    )
+    const info = await page.evaluate(() => {
+      const calls =
+        (window as unknown as { __STUB_CALLS__?: { cmd: string; args?: { name?: string } }[] }).__STUB_CALLS__ ?? []
+      return {
+        saveCalls: calls.filter((c) => c.cmd === 'reminders_save').length,
+        legacyWrites: calls.filter((c) => c.cmd === 'write_doc' && c.args?.name === 'modulo.reminders.v1').length,
+      }
+    })
+    expect(info.saveCalls).toBeGreaterThanOrEqual(2)
+    expect(info.legacyWrites).toBe(0)
+    expect(errs).toEqual([])
+
+    await page.reload({ waitUntil: 'networkidle2' })
+    await enterWorkbench(page)
+    await page.waitForSelector('.grid', { timeout: 15000 })
+    await openReminders()
+    const after = await page.evaluate(() => {
+      const cb = document.querySelector('.panel input[type="checkbox"]') as HTMLInputElement
+      const t = document.querySelector('.panel .times input[type="time"]') as HTMLInputElement
+      return { enabled: cb.checked, quietStart: t.value }
+    })
+    expect(after).toEqual({ enabled: false, quietStart: '21:30' })
     await browser.close()
   })
 })

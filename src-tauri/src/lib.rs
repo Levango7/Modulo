@@ -415,6 +415,9 @@ pub fn run() {
             ai::taskqueue::taskqueue_enqueue,
             ai::taskqueue::taskqueue_remove,
             ai::taskqueue::taskqueue_take_next,
+            // F-44：提醒域写路径下沉 Rust（设置 + 当日已提醒集合）；
+            // 调用点全在 `src/vue/useReminders.ts`（桌面），同口径清洗 + 原子落盘。
+            ai::reminders::reminders_save,
             // F-36：AI 记忆域写路径下沉 Rust（add / edit / remove / replace）；
             // 调用点全在 `src/vue/useMemory.ts`（桌面），Rust 做校验 + 原子落盘。
             ai::memory::memory_add,

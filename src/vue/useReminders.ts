@@ -9,8 +9,13 @@
  *
  * 设置与"今天提醒过哪些"放同一个键：两者都是**本机状态**，而且写它们的时机天然在一起
  * （投递后立刻记 fired）。分开成两个键只会多一处可能不同步的地方。
+ *
+ * F-44：桌面端把整份文档的落盘下沉到 Rust `reminders_save`（`ai/reminders.rs` 同口径清洗 +
+ * 原子写）；本层保留本地同步实现给 web / 单测，远端经 `RemindersBridge` 串行写并按 Rust 返回的
+ * 权威文档回填。
  */
 
+import { invoke } from '@tauri-apps/api/core'
 import { computed, reactive, ref, watch } from 'vue'
 import {
   DEFAULT_REMINDER_SETTINGS,
@@ -36,8 +41,29 @@ interface StoredState {
   fired: string[]
 }
 
+/** 落盘/回传的整份快照（与 `modulo.reminders.v1` 文档同形） */
+export interface RemindersSnapshot extends StoredState {}
+
+export interface RemindersBridge {
+  save(snapshot: RemindersSnapshot): Promise<RemindersSnapshot>
+}
+
+/** 桌面端 Rust 命令桥（字面 invoke —— `scripts/cmd-surface.mjs` 只认字面）。 */
+export const tauriRemindersBridge: RemindersBridge = {
+  save: (snapshot) =>
+    invoke<RemindersSnapshot>('reminders_save', {
+      settings: snapshot.settings,
+      day: snapshot.day,
+      fired: snapshot.fired,
+    }),
+}
+
 export interface RemindersOptions {
   storage?: StorageAdapter
+  /** 桌面端 Rust 写路径桥；不给 = 本地 storage.set（web / 单测） */
+  bridge?: RemindersBridge
+  /** 远端写失败 / 恢复通知（App 写进 storage.error；不给 = 静默，与本地写失败由适配器报错同语义） */
+  onWriteError?: (message: string | null) => void
   /** 测试缝：注入时钟；生产不传 = 真实时间 */
   now?: () => Date
   /** 投递回调（阶段 1 = 应用内横幅） */
@@ -72,6 +98,39 @@ function readStored(storage?: StorageAdapter): StoredState {
   }
 }
 
+/** Rust 权威快照守卫：形状不对返回 null（桥是外部输入，不信任）；fired 只收字符串 */
+export function cleanAuthoritative(next: unknown): RemindersSnapshot | null {
+  if (!next || typeof next !== 'object') return null
+  const o = next as Record<string, unknown>
+  const s = o.settings
+  if (!s || typeof s !== 'object') return null
+  const st = s as Record<string, unknown>
+  if (typeof st.enabled !== 'boolean') return null
+  if (typeof st.quietStart !== 'string') return null
+  if (typeof st.quietEnd !== 'string') return null
+  if (typeof st.habitAfter !== 'string') return null
+  if (typeof st.systemNotifications !== 'boolean') return null
+  if (typeof o.day !== 'string') return null
+  const rawFired = o.fired
+  if (!Array.isArray(rawFired)) return null
+  const fired: string[] = []
+  for (const x of rawFired) {
+    if (typeof x !== 'string') return null
+    fired.push(x)
+  }
+  return {
+    settings: {
+      enabled: st.enabled,
+      quietStart: st.quietStart,
+      quietEnd: st.quietEnd,
+      habitAfter: st.habitAfter,
+      systemNotifications: st.systemNotifications,
+    },
+    day: o.day,
+    fired,
+  }
+}
+
 export function useReminders(cardData: () => CardData, opts: RemindersOptions = {}) {
   const state = reactive<StoredState>(readStored(opts.storage))
   const clock = opts.now ?? (() => new Date())
@@ -79,12 +138,61 @@ export function useReminders(cardData: () => CardData, opts: RemindersOptions = 
   /** 用全局 setInterval（不是 window.*）：node 里的单测与浏览器共用同一条路径，不必为环境分叉 */
   let timer: ReturnType<typeof setInterval> | null = null
 
-  const persist = () => {
+  const snapshot = (): RemindersSnapshot => ({
+    settings: { ...state.settings },
+    day: state.day,
+    fired: [...state.fired],
+  })
+
+  /** 回填 Rust 返回的权威快照；形状不对就忽略（桥是外部输入，不信任） */
+  let applyingRemote = false
+  function applyAuthoritative(next: unknown): void {
+    const clean = cleanAuthoritative(next)
+    if (!clean) return
+    const changed =
+      JSON.stringify([clean.settings, clean.day, clean.fired]) !==
+      JSON.stringify([state.settings, state.day, state.fired])
+    if (!changed) return
+    applyingRemote = true
     try {
-      opts.storage?.set(REMINDERS_KEY, JSON.stringify({ settings: state.settings, day: state.day, fired: state.fired }))
-    } catch {
-      /* 写失败由存储适配器自己的 error 通道报（fileStorage 会把红条顶出来），这里不吞第二次 */
+      state.settings = clean.settings
+      state.day = clean.day
+      state.fired = clean.fired
+    } finally {
+      applyingRemote = false
     }
+  }
+
+  /**
+   * 写盘。本地（web）保持同步 `storage.set`；桌面端经桥串行写（同一键的写按发起顺序落盘，
+   * 避免两次 invoke 并发写同一文件），只有最新一次写的权威回传才回填镜像，旧回传丢弃。
+   */
+  const onWriteError = opts.onWriteError ?? (() => {})
+  let writeRev = 0
+  let writeChain: Promise<void> = Promise.resolve()
+  const persist = () => {
+    const snap = snapshot()
+    const bridge = opts.bridge
+    if (!bridge) {
+      try {
+        opts.storage?.set(REMINDERS_KEY, JSON.stringify(snap))
+      } catch {
+        /* 写失败由存储适配器自己的 error 通道报（fileStorage 会把红条顶出来），这里不吞第二次 */
+      }
+      return
+    }
+    const rev = ++writeRev
+    writeChain = writeChain.then(async () => {
+      try {
+        const authoritative = await bridge.save(snap)
+        if (rev !== writeRev) return
+        applyAuthoritative(authoritative)
+        onWriteError(null)
+      } catch (e) {
+        if (rev !== writeRev) return
+        onWriteError(`「${REMINDERS_KEY}」没能写入磁盘：${String(e)}。当前改动只在内存里，重启会丢。`)
+      }
+    })
   }
 
   /** 今天还没提醒过的那些（静默与否都算在内 —— 静默只影响投递） */
@@ -156,6 +264,7 @@ export function useReminders(cardData: () => CardData, opts: RemindersOptions = 
   watch(
     () => ({ ...state.settings }),
     () => {
+      if (applyingRemote) return
       persist()
       tick()
     },

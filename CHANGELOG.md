@@ -11,6 +11,24 @@
 
 ## 未发布
 
+### F-44 本地写路径下沉 v6：提醒域 Rust 命令（2026-12-27）
+
+- 新增 `src-tauri/src/ai/reminders.rs`（+ `reminders_tests.rs`）：`reminders_save(settings, day, fired)`
+  按 `useReminders.ts` 的 `readStored` 同口径清洗（合法 `HH:MM` trim 保留否则回默认、布尔缺省 true、
+  `day` 只认 `YYYY-MM-DD`、`fired` 只留字符串），返回 `{settings, day, fired}` 并经
+  `storage::write_doc_raw` 原子写；`lib.rs` 注册。
+- 前端 `useReminders.ts` 新增 `RemindersBridge` / 字面 invoke `tauriRemindersBridge` 与
+  `cleanAuthoritative` 守卫；桌面端经 `writeChain` 串行写、仅最新一次的权威回传回填镜像（旧回传 /
+  旧失败忽略），写失败经 `onWriteError` 写进 `storage.error`；`App.vue` 按 `isDesktop` 注入；
+  `tauri-stub.js` 同形实现；web 端保留本地同步实现。
+- 顺手修既有缺陷：`SettingsPanel.vue` 三个时间输入原 `@change="setReminderTime('quietStart')"` 只求值出
+  柯里化函数却未用事件调用（时间输入从未写入设置），改为 `setReminderTime('quietStart', $event)`。
+- 测试：Rust `ai::reminders` +3（307 → 310）；TS `useReminders.test.ts` +6（3416 → 3422 / 180 文件，
+  `useReminders.ts` 分支 100%）；E2E 255 → 256（`reminders.spec.ts` 增桌面形态 `reminders_save` 落盘 /
+  不经 `write_doc` / 刷新读回用例）；覆盖 95.60% → 95.62%；JS 855.84 → 857.22 kB；CSS 214.72 kB 不变。
+- 边界：只覆盖提醒文档桌面写路径；提醒判定 / 投递 / 定时器语义未变；卡片 / 版面 / 任务账本等仍在 TS；
+  web 仍走 localStorage；审批语义未变；判据④仍部分成立。
+
 ### F-43 修复 #515 × F-41 合并回归：AI 设置 contextWindow / maxOutputTokens 丢失（2026-12-27）
 
 - #515（上下文预算 v2）与 F-41（ai_settings_save）合并后，Rust 规范化未包含 `contextWindow` / `maxOutputTokens`，

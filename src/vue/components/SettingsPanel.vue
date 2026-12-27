@@ -53,7 +53,7 @@ const onboardingState = computed(() => parseOnboarding(storage.get(ONBOARDING_KE
 
 const setRemindersOn = (e: Event) => reminders.setSettings({ enabled: (e.target as HTMLInputElement).checked })
 const setSystemNotifications = (e: Event) => reminders.setSettings({ systemNotifications: (e.target as HTMLInputElement).checked })
-const setReminderTime = (key: 'quietStart' | 'quietEnd' | 'habitAfter') => (e: Event) =>
+const setReminderTime = (key: 'quietStart' | 'quietEnd' | 'habitAfter', e: Event) =>
   reminders.setSettings({ [key]: (e.target as HTMLInputElement).value })
 
 const dataDir = ref<string | null>(null)
@@ -233,15 +233,15 @@ onBeforeUnmount(stopRecord)
               <div class="times">
                 <label>
                   <span>静默从</span>
-                  <input type="time" :value="reminders.state.settings.quietStart" @change="setReminderTime('quietStart')" />
+                  <input type="time" :value="reminders.state.settings.quietStart" @change="setReminderTime('quietStart', $event)" />
                 </label>
                 <label>
                   <span>到</span>
-                  <input type="time" :value="reminders.state.settings.quietEnd" @change="setReminderTime('quietEnd')" />
+                  <input type="time" :value="reminders.state.settings.quietEnd" @change="setReminderTime('quietEnd', $event)" />
                 </label>
                 <label>
                   <span>习惯提醒从</span>
-                  <input type="time" :value="reminders.state.settings.habitAfter" @change="setReminderTime('habitAfter')" />
+                  <input type="time" :value="reminders.state.settings.habitAfter" @change="setReminderTime('habitAfter', $event)" />
                 </label>
               </div>
               <p class="hint">

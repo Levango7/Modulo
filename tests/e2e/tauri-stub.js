@@ -530,6 +530,28 @@
     return id
   }
 
+  /** F-44：提醒域写命令的桩（与 ai::reminders::reminders_save 同形） */
+  const REMINDERS_STUB_KEY = 'modulo.__stubdoc.modulo.reminders.v1'
+  const rmHm = (s) => typeof s === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(s.trim())
+  const rmTime = (v, fallback) => (rmHm(v) ? v.trim() : fallback)
+  const rmSave = (args) => {
+    const src =
+      args?.settings && typeof args.settings === 'object' && !Array.isArray(args.settings) ? args.settings : {}
+    const out = {
+      settings: {
+        enabled: typeof src.enabled === 'boolean' ? src.enabled : true,
+        quietStart: rmTime(src.quietStart, '00:00'),
+        quietEnd: rmTime(src.quietEnd, '00:00'),
+        habitAfter: rmTime(src.habitAfter, '20:00'),
+        systemNotifications: typeof src.systemNotifications === 'boolean' ? src.systemNotifications : true,
+      },
+      day: typeof args?.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.day) ? args.day : '',
+      fired: Array.isArray(args?.fired) ? args.fired.filter((x) => typeof x === 'string') : [],
+    }
+    localStorage.setItem(REMINDERS_STUB_KEY, JSON.stringify(out))
+    return out
+  }
+
   /** 记账时把 Channel 换成占位串：Channel 带私有字段，跨 evaluate 序列化会直接抛 */
   const sanitizeArgs = (args) => {
     if (!args || typeof args !== 'object') return args
@@ -676,6 +698,9 @@
         tqSave(rest)
         return Promise.resolve({ item, items: rest })
       }
+      // —— F-44 提醒域写命令（与 ai::reminders::reminders_save 同形）——
+      case 'reminders_save':
+        return Promise.resolve(rmSave(args))
       case 'ai_providers': {
         let doc = {}
         try {
