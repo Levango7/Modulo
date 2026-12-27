@@ -826,9 +826,9 @@ const workflow = createWorkflow({
     else if (storage.error.value?.startsWith(`「${WORKFLOW_DOC_KEY}」`)) storage.error.value = null
   },
   providers: () => aiSettings.providers.value,
-  // ????? 2 ?????????? agent ???????? host ? providers?
+  // 调度统一第 2 小步：走后台 agent 宿主（agentTurn runTurn），不再直连 ai_chat
   runAgent: runScheduled,
-  // ?????2026-12-21???? workflow = ????????? run?
+  // 调度统一（2026-12-21）：整条 workflow = 一条任务（工作流：<name>）；每步一条 run
   tasks,
 })
 provide('workflow', workflow)

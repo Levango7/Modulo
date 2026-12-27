@@ -25,7 +25,7 @@
 - 测试：Rust `ai::workflow` +4（310 → 314）；TS `useWorkflow.test.ts` +7（3422 → 3429 / 180 文件）；
   E2E 256 条不变（`workflow-create` 首用例补断言 `workflow_save` 真被调用、不经 `write_doc` 落
   `modulo.workflow.v1`；5 条建流程 + `chat-dock` 工作流真跑用例通过）；覆盖 95.62% 不变；JS
-  857.22 → 858.15 kB；CSS 214.72 kB 不变。
+  857.22 → 858.16 kB；CSS 214.72 kB 不变。
 
 ### F-44 本地写路径下沉 v6：提醒域 Rust 命令（2026-12-27）
 

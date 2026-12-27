@@ -151,17 +151,20 @@ export function createWorkflow(opts: WorkflowOptions = {}): WorkflowApi {
       return Promise.resolve()
     }
     const rev = ++writeRev
-    writeChain = writeChain.then(async () => {
-      try {
-        const authoritative = await bridge.save(snap)
-        if (rev !== writeRev) return
-        applyAuthoritative(authoritative)
-        onWriteError(null)
-      } catch (e) {
-        if (rev !== writeRev) return
-        onWriteError(`「${WORKFLOW_DOC_KEY}」没能写入磁盘：${String(e)}。当前改动只在内存里，重启会丢。`)
-      }
-    })
+    writeChain = writeChain
+      .then(async () => {
+        try {
+          const authoritative = await bridge.save(snap)
+          if (rev !== writeRev) return
+          applyAuthoritative(authoritative)
+          onWriteError(null)
+        } catch (e) {
+          if (rev !== writeRev) return
+          onWriteError(`「${WORKFLOW_DOC_KEY}」没能写入磁盘：${String(e)}。当前改动只在内存里，重启会丢。`)
+        }
+      })
+      // 回调自身抛错也不能让写链永久进入 rejected（否则后续写永远不会跑）
+      .catch(() => {})
     return writeChain
   }
 
