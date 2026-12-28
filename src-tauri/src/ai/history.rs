@@ -301,12 +301,27 @@ fn merge_recovered(current: &mut HistoryDoc, recovered: HistoryDoc) -> MergeStat
     }
 }
 
-/// 原子写（tmp + rename，同 storage.rs 纪律）。调用方必须已持 HISTORY_LOCK
-fn write_history(app: &AppHandle, doc: &HistoryDoc) -> Result<(), String> {
-    // P2-2：写前再夹一次上限（读档已 trim 过；upsert 刚合并完的那一条也可能超）。
+/// F-50：历史文档序列化 + 上限硬闸（`trim_doc` 后再量字节数）。
+/// 与 `read_history` 的 32 MiB 上限同一条线：超限不落盘，保留旧文件（下一次读不会把
+/// 旧档隔离；也不把超限文档写进去再被隔离）。
+fn serialize_history_checked(doc: &HistoryDoc, max_bytes: u64) -> Result<Vec<u8>, String> {
     let mut bounded = doc.clone();
     trim_doc(&mut bounded);
     let bytes = serde_json::to_vec(&bounded).map_err(|e| format!("序列化对话历史失败: {e}"))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(format!(
+            "对话历史超过大小上限（{} 字节 > {} 字节），没有写入；请清理历史后重试",
+            bytes.len(),
+            max_bytes
+        ));
+    }
+    Ok(bytes)
+}
+
+/// 原子写（tmp + rename，同 storage.rs 纪律）。调用方必须已持 HISTORY_LOCK
+fn write_history(app: &AppHandle, doc: &HistoryDoc) -> Result<(), String> {
+    // P2-2 + F-50：写前 trim + 32 MiB 硬闸（超限直接拒绝，旧文件不变）
+    let bytes = serialize_history_checked(doc, MAX_HISTORY_FILE_BYTES)?;
     let path = history_path(app)?;
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, &bytes).map_err(|e| format!("写历史临时文件失败: {e}"))?;
@@ -581,8 +596,8 @@ pub fn ai_history_corrupt_restore(
             "当前历史已达 {MAX_CONVERSATIONS} 条上限，留档里的对话都比当前历史更旧，没能恢复（留档仍在）"
         ));
     }
-    // 写前量一次合并后的字节数：write_history 自身没有 32 MiB 拦截，若写进去，下一次
-    // read_history（refresh 立刻就会读）会把它再次隔离 —— 宁可这次就拒并说明原因。
+    // F-50：write_history 已有同口径硬闸；这里先量一次是为了给恢复场景更具体的提示
+    // （说明留档仍在、应先清理当前历史或导出留档），避免把恢复失败写成通用写失败。
     let mut bounded = doc.clone();
     trim_doc(&mut bounded);
     let bytes = serde_json::to_vec(&bounded).map_err(|e| format!("序列化对话历史失败: {e}"))?;
@@ -1058,5 +1073,52 @@ mod tests {
             }
         );
         assert!(!full2.conversations.iter().any(|c| c.id == "ancient"));
+    }
+
+    #[test]
+    fn f50_历史序列化超上限返回错误且不产生字节() {
+        let doc = HistoryDoc {
+            conversations: vec![Conversation {
+                id: "c1".into(),
+                title: "t".into(),
+                updated_at: 1,
+                messages: vec![HistoryMsg {
+                    role: "user".into(),
+                    content: "字".repeat(200),
+                    ts: 0,
+                    usage: None,
+                }],
+            }],
+        };
+        assert!(serialize_history_checked(&doc, 50).is_err());
+        assert!(serialize_history_checked(&doc, 50)
+            .unwrap_err()
+            .contains("没有写入"));
+        // 上限内的同一份文档可正常序列化并读回
+        let bytes = serialize_history_checked(&doc, MAX_HISTORY_FILE_BYTES).unwrap();
+        let back: HistoryDoc = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(back.conversations.len(), 1);
+        assert_eq!(back.conversations[0].messages.len(), 1);
+    }
+
+    #[test]
+    fn f50_历史序列化先trim再判上限() {
+        let mut doc = HistoryDoc::default();
+        for i in 0..(MAX_CONVERSATIONS + 5) {
+            doc.conversations.push(Conversation {
+                id: format!("c{i}"),
+                title: "t".into(),
+                updated_at: i as u64,
+                messages: vec![HistoryMsg {
+                    role: "user".into(),
+                    content: "x".into(),
+                    ts: 0,
+                    usage: None,
+                }],
+            });
+        }
+        let bytes = serialize_history_checked(&doc, MAX_HISTORY_FILE_BYTES).unwrap();
+        let back: HistoryDoc = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(back.conversations.len(), MAX_CONVERSATIONS);
     }
 }
