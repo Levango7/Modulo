@@ -1,6 +1,6 @@
 # Modulo 现状（STATUS）
 
-> 更新：2026-12-26（master `2701512`，PR #515 合并后）。**一页；先读这个。**
+> 更新：2026-12-28（master `47080c0`，F-45/F-46 收口后）。**一页；先读这个。**
 > 本文只写「现在真实能做什么 / 不能做什么」，不写历史与愿景。定位正本是 [PRODUCT.md](PRODUCT.md)，
 > 架构是 [ARCHITECTURE.md](ARCHITECTURE.md)，逐刀变更见 [LOOP-V2.md](design/LOOP-V2.md) 与
 > [CHANGELOG.md](../CHANGELOG.md)。文中的判据与旧状态表（PRODUCT §1.2 等）**以本文为准**。
@@ -75,24 +75,23 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   消息没有摘要；写后超 32 MiB 没有硬拦（靠条数上限约束）。
 - 任务页的「继续任务」只是把 `resumePrompt` 填进输入框，仍要用户点发送。
 - **Windows 安装包没有 Authenticode 签名**（SmartScreen 会提示未知发布者；更新包另有 minisign）。
-- 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（2026-12-26 master CI 255 条通过）。
+- 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（2026-12-28 master CI 256 条通过）。
 - 文档漂移未尽：PRODUCT §1.2 的判据状态表停在 2026-12-03，ARCHITECTURE 开头仍是 layout-first
   旧定位（已加指针，正文未重写）；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料。
 
-## 验证现状（2026-12-26，master `2701512`）
+## 验证现状（2026-12-28，master `47080c0`）
 
-- PR #515 的 verify / 桌面壳（Rust 门禁 + 真打包）/ cargo audit 与 CodeQL 全绿；squash 合入后的
-  master push run `51857110471` 也全绿（release / web 按设计 skipped）。
-- `verify`：typecheck、单测 **3416 条 / 180 文件**、E2E **255 条**、受测层分支覆盖 **95.60%**、
-  构建 **JS 855.84 kB**、docs-check、SBOM、拖拽预算、发布点门禁通过。
+- F-45 / F-46 收口后的 master push run `52191151248` 全绿（verify / 桌面壳 / cargo audit；release / web 按设计 skipped）。
+- `verify`：typecheck、单测 **3429 条 / 180 文件**、E2E **256 条**、受测层分支覆盖 **95.62%**、
+  构建 **JS 858.16 kB**、docs-check、SBOM、拖拽预算、发布点门禁通过。
 - `桌面壳`：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`
-  （**307 条**，另有 2 条 `#[ignore]`）、`tauri build --no-bundle`、织布机运行时冒烟通过。
+  （**314 条**，另有 2 条 `#[ignore]`）、`tauri build --no-bundle`、织布机运行时冒烟通过。
 - `cargo audit`（2026-12-28 F-46）：zbus 6.8 → 6.9 修复 6.x 链；残留 `RUSTSEC-2026-0724`
   只在 Linux 专属的 zbus 5.19 链（tauri-plugin-notification / keyring→secret-service，
   Windows NSIS 不编译），已连同既有 3 条 zbus `unmaintained` 一并审阅豁免（见
   `src-tauri/.cargo/audit.toml`，含移除条件）。
 - 本机没有可直接编译 Tauri 的 Rust 工具链，Rust 编译 / clippy / 打包以 CI Windows desktop job
-  为准；不要沿用本文件 12-21 的 3368 条旧数字。
+  为准；数字以本节的当前快照与 `docs/ARCHITECTURE.md` 的 facts 行为准。
 
 ## 读哪几篇
 
