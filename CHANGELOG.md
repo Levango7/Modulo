@@ -11,6 +11,20 @@
 
 ## 未发布
 
+### F-47 历史坏档 UI 提示 + 恢复入口（2026-12-28）
+
+- 补 STATUS 明列缺口：历史坏档改名留档后用户只看到历史变空。Rust `ai/history.rs` 新增
+  `ai_history_corrupt_list`（只认 `history.corrupt-<数字>.json`，返 `{name,at,size}` 新→旧）、
+  `ai_history_corrupt_read`（文件名白名单 + 读原文）、`ai_history_corrupt_restore`（`parse_history`
+  最佳努力解析；按 id 合并、当前优先、`trim_doc`；原子写后留档改名 `.restored.json`；返
+  `{restored,total}`）；坏 JSON 回人话错误不动盘。
+- 前端 `useAiSessions` 增 `corrupt / historyBusy / historyNotice / refreshCorrupt / restoreCorrupt /
+  exportCorrupt`；`SessionRail` 启动 `refresh()` 后刷新坏档；`NoticeStrip` 增黄色坏档条（每份留档：
+  尝试恢复 / 导出原文）与回执条；`App.vue` 接线；`tauri-stub.js` 同形三命令。
+- 测试：Rust `ai::history` +2（314 → 316）；TS `useAiSessions.test.ts` +4（3429 → 3433 / 180 文件）；
+  E2E 256 → 258（`history-corrupt.spec.ts` 2 条）；覆盖 95.62% 不变；JS 858.16 → 860.63 kB；
+  CSS 214.72 → 216.90 kB。STATUS / ARCHITECTURE §12.193 同步。
+
 ### F-46 清 CI 红灯：RUSTSEC-2026-0724 zbus 通告处置（2026-12-28）
 
 - 新通告 `RUSTSEC-2026-0724`（zbus 未知 header 字段，medium 5.5，2026-12-26）命中 zbus 5.19.0 /

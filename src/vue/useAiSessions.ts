@@ -17,10 +17,28 @@
  *   `ai_history_list` → HistoryItem[]（id / title / updatedAt / messageCount，不带消息体）
  *   `ai_history_get`  → { id, messages }（HistoryMsg[]）
  *   `ai_history_delete` / `ai_history_clear`
+ *   F-47：`ai_history_corrupt_list` / `ai_history_corrupt_read` / `ai_history_corrupt_restore`
+ *         （坏档留档的提示 / 导出 / 恢复；不改变正常历史命令的返回形状）
  */
 import { ref, type Ref } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import type { HistoryItem, HistoryMsg } from './aiChat'
+import { downloadText } from './fileIo'
+
+/** F-47：一份坏档留档（文件名只认 `history.corrupt-<数字>.json`，由 Rust 校验） */
+export interface CorruptHistory {
+  name: string
+  /** 从文件名取出的 Unix 秒时间戳 */
+  at: number
+  /** 文件字节数 */
+  size: number
+}
+
+/** F-47：`ai_history_corrupt_restore` 返回（Rust serde camelCase） */
+export interface HistoryRestoreResult {
+  restored: number
+  total: number
+}
 
 export interface AiSessionsApi {
   /** 会话清单（updatedAt 倒序由后端保证；这里不再排一遍） */
@@ -48,7 +66,19 @@ export interface AiSessionsApi {
    * 判断「我这一笔之后是否又有人发起过载入 / 新对话」——旧结果不许交付。
    */
   loadEpoch: Ref<number>
+  /** F-47：坏档留档清单（新→旧；空 = 没有坏档） */
+  corrupt: Ref<CorruptHistory[]>
+  /** F-47：坏档恢复/导出在途（按钮据此禁用） */
+  historyBusy: Ref<boolean>
+  /** F-47：坏档相关的结果 / 失败提示（null = 不显示；由 UI 关闭或下一次操作覆盖） */
+  historyNotice: Ref<string | null>
   refresh(): Promise<void>
+  /** F-47：只刷新坏档留档清单（启动时在 `refresh()` 之后调用——列表读取会先触发隔离） */
+  refreshCorrupt(): Promise<void>
+  /** F-47：尝试把一份坏档留档恢复进当前历史（能解析才合并；同 id 以当前为准） */
+  restoreCorrupt(name: string): Promise<void>
+  /** F-47：把一份坏档留档原文下载到本机（不改历史） */
+  exportCorrupt(name: string): Promise<void>
   /** 取一条会话的消息体；调用方（坞）负责把 turns 换成返回值并把 active 指过去由这里做 */
   load(id: string): Promise<{ id: string; messages: HistoryMsg[] }>
   remove(id: string): Promise<void>
@@ -66,6 +96,9 @@ export function createAiSessions(): AiSessionsApi {
   const loadingConversation = ref(false)
   const newChatEpoch = ref(0)
   const loadEpoch = ref(0)
+  const corrupt = ref<CorruptHistory[]>([])
+  const historyBusy = ref(false)
+  const historyNotice = ref<string | null>(null)
   /** 最近一次 load 的序号：并发 load 时只有最后发起的那次能写 activeId / lastLoaded */
   let loadSeq = 0
 
@@ -79,6 +112,47 @@ export function createAiSessions(): AiSessionsApi {
       error.value = String(err)
     } finally {
       loading.value = false
+    }
+  }
+
+  async function refreshCorrupt(): Promise<void> {
+    try {
+      corrupt.value = await invoke<CorruptHistory[]>('ai_history_corrupt_list')
+    } catch (err) {
+      corrupt.value = []
+      historyNotice.value = `坏档留档列表读取失败：${String(err)}`
+    }
+  }
+
+  async function restoreCorrupt(name: string): Promise<void> {
+    historyBusy.value = true
+    try {
+      const out = await invoke<HistoryRestoreResult>('ai_history_corrupt_restore', { name })
+      historyNotice.value =
+        out.restored > 0
+          ? `已从留档恢复 ${out.restored} 条对话（当前共 ${out.total} 条）`
+          : `留档里的对话都已存在（当前共 ${out.total} 条）`
+      error.value = null
+      await refresh()
+      await refreshCorrupt()
+    } catch (err) {
+      historyNotice.value = `恢复留档失败：${String(err)}`
+    } finally {
+      historyBusy.value = false
+    }
+  }
+
+  async function exportCorrupt(name: string): Promise<void> {
+    historyBusy.value = true
+    try {
+      const raw = await invoke<string>('ai_history_corrupt_read', { name })
+      // 原文可能就是坏 JSON，标 text/plain 更诚实；文件名保留 .json 方便用户找回
+      downloadText(name, raw, 'text/plain;charset=utf-8')
+      historyNotice.value = `已导出坏档留档：${name}`
+    } catch (err) {
+      historyNotice.value = `导出留档失败：${String(err)}`
+    } finally {
+      historyBusy.value = false
     }
   }
 
@@ -153,7 +227,13 @@ export function createAiSessions(): AiSessionsApi {
     loadingConversation,
     newChatEpoch,
     loadEpoch,
+    corrupt,
+    historyBusy,
+    historyNotice,
     refresh,
+    refreshCorrupt,
+    restoreCorrupt,
+    exportCorrupt,
     load,
     remove,
     clearAll,

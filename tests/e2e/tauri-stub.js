@@ -132,6 +132,23 @@
     }
   }
   const aiHistSave = (list) => localStorage.setItem(AI_HIST, JSON.stringify(list))
+  // F-47：历史坏档留档（键 `modulo.__stubai.corrupt.<at>` 存原文；list/read/restore 与 Rust 同形）
+  const AI_CORRUPT = 'modulo.__stubai.corrupt.'
+  const aiCorruptName = (at) => `history.corrupt-${at}.json`
+  const aiCorruptKeys = () => {
+    const out = []
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i) ?? ''
+      if (!k.startsWith(AI_CORRUPT)) continue
+      const suffix = k.slice(AI_CORRUPT.length)
+      if (!/^\d+$/.test(suffix)) continue
+      const at = Number(suffix)
+      if (!Number.isSafeInteger(at) || at < 0) continue
+      out.push({ name: aiCorruptName(at), at, raw: localStorage.getItem(k) ?? '' })
+    }
+    return out.sort((a, b) => b.at - a.at)
+  }
+  const aiCorruptFind = (name) => aiCorruptKeys().find((c) => c.name === String(name ?? ''))
   /** F-36：AI 记忆域 Rust 写命令的桩（与 ai::memory 同形的 `{entries, rejected}`） */
   const MEMORY_STUB_KEY = 'modulo.__stubdoc.modulo.memory.v1'
   const memoryStubLoad = () => {
@@ -1041,6 +1058,52 @@
       case 'ai_history_clear':
         aiHistSave([])
         return Promise.resolve(undefined)
+      // —— F-47：历史坏档留档（与 ai::history 的 corrupt_list / read / restore 同形）——
+      case 'ai_history_corrupt_list':
+        return Promise.resolve(
+          aiCorruptKeys().map((c) => ({ name: c.name, at: c.at, size: c.raw.length })),
+        )
+      case 'ai_history_corrupt_read': {
+        const hit = aiCorruptFind(args?.name)
+        return hit ? Promise.resolve(hit.raw) : Promise.reject(new Error('找不到这份坏档留档'))
+      }
+      case 'ai_history_corrupt_restore': {
+        const hit = aiCorruptFind(args?.name)
+        if (!hit) return Promise.reject(new Error('找不到这份坏档留档'))
+        let doc = null
+        try {
+          doc = JSON.parse(hit.raw)
+        } catch {
+          doc = null
+        }
+        if (!doc || typeof doc !== 'object' || !Array.isArray(doc.conversations)) {
+          return Promise.reject(
+            new Error(
+              '这份留档不是能解析的对话历史（JSON 已损坏或不是历史格式），无法自动恢复；可以先导出原文再手工抢救',
+            ),
+          )
+        }
+        const current = aiHist()
+        let restored = 0
+        for (const c of doc.conversations) {
+          if (!c || typeof c !== 'object' || Array.isArray(c)) continue
+          if (
+            typeof c.id !== 'string' ||
+            !c.id ||
+            typeof c.title !== 'string' ||
+            typeof c.updatedAt !== 'number' ||
+            !Array.isArray(c.messages)
+          ) {
+            continue
+          }
+          if (current.some((x) => x.id === c.id)) continue
+          current.push(c)
+          restored += 1
+        }
+        aiHistSave(current)
+        localStorage.removeItem(AI_CORRUPT + hit.at)
+        return Promise.resolve({ restored, total: current.length })
+      }
       // —— F-34：历史 usage 聚合（形状照 Rust `UsageStats`，serde camelCase）。
       //    只统计 assistant 消息；totalTokens 缺/坏记 unknownMessages；since 为 Unix 秒。
       case 'ai_usage_stats': {

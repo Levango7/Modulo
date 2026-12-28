@@ -1421,9 +1421,15 @@ const onGlobalKey = useGlobalKeys({
         :storage-error="storage.error.value"
         :migration-notes="migrationNotes"
         :reminder-notes="reminderNotes"
+        :history-corrupt="aiSessions.corrupt.value"
+        :history-busy="aiSessions.historyBusy.value"
+        :history-notice="aiSessions.historyNotice.value"
         @dismiss-migration="migrationNotes = []"
         @dismiss-reminder="reminderNotes = []"
         @export-backup="backup.exportBackup()"
+        @restore-history="(name: string) => void aiSessions.restoreCorrupt(name)"
+        @export-history="(name: string) => void aiSessions.exportCorrupt(name)"
+        @dismiss-history="aiSessions.historyNotice.value = null"
       />
       <!--
         对话主轴（F-15 P0）：chat 态是**两栏** —— 左边对话占满剩余宽度，右边是产物面板。
