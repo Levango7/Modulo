@@ -216,12 +216,13 @@ pub async fn ai_chat(
                 } else {
                     None
                 };
-                let _ = super::history::upsert_conversation(
-                    &app2,
-                    &task_conv,
-                    &full,
-                    usage_for_history,
-                );
+                if let Err(error) =
+                    super::history::upsert_conversation(&app2, &task_conv, &full, usage_for_history)
+                {
+                    // F-50：历史写失败（如超过 32 MiB 硬闸）不把已成功的回复变成错误收尾，
+                    // 但不能再静默吞掉——至少留一行可排查日志，旧档保持原样不被覆盖。
+                    eprintln!("[history] 写入对话历史失败：{error}");
+                }
             }
             Err(msg) => {
                 // 先说明"哪里破了"，再给终止信号。两者分开是契约要求：Error 是通道级错误，

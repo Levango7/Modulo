@@ -11,6 +11,20 @@
 
 ## 未发布
 
+### F-50 历史写入 32 MiB 硬闸（2026-12-29）
+
+- 补 STATUS 明列缺口：`ai/history.rs` 的 `write_history` 此前只 `trim_doc` 不量字节数，
+  超大历史写进去后下次读取会被当坏档隔离。新增纯函数 `serialize_history_checked(doc, max)`
+  （trim 后序列化，超过 `MAX_HISTORY_FILE_BYTES` 32 MiB 返回错误、不产生可写字节），
+  `write_history` 改为用它（upsert / delete / clear / restore 全部经过）；恢复路径保留更具体
+  的「留档仍在」提示。`openai_compat` 的 `upsert_conversation` 错误不再静默吞掉，改为 stderr
+  日志（不把已成功的回复变成错误收尾，旧档保持原样）。
+- 测试：`history.rs` 新增 2 个单测（超限报错 / 先 trim 再判上限），Rust 320 → 322；
+  本机 `cargo fmt --check` / `check --locked --lib` / `clippy -D warnings` 通过；无 TS 改动，
+  JS 863.95 kB / CSS 216.90 kB 不变；ARCHITECTURE §12.196 同步。
+- 边界：只保证超限不落盘、不覆盖旧档；`ai_chat` 对历史写失败仍只打 stderr 日志，UI 暂无提示；
+  不自动裁剪旧对话，不改变读档 32 MiB 隔离策略；web 端不受影响。
+
 ### F-49 依赖积压清理：Dependabot 11 项合批 + sysinfo 0.40 适配（2026-12-28）
 
 - 清理 13 个 Dependabot PR 中的 11 个可合入升级（其余 2 个 TypeScript 7.1.2 暂留 open）：
