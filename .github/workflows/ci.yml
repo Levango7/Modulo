@@ -53,10 +53,10 @@ jobs:
       # fetch-depth: 0 —— 浅克隆（默认 depth=1）下 `HEAD~1` 与 `origin/master` 都不存在，
       # 协调板门禁的判据 2 每次都会吐一条「拿不到本次提交的改动清单」。
       # **永远消不掉的警告比没有警告更糟**（这条已写进 `coord-gate.mjs` 判据 3 的注释里）。
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -167,7 +167,7 @@ jobs:
       # P2-6（2026-12-22）：SBOM（CycloneDX 1.5）—— 从 npm / cargo 锁文件生成，随 run 上传 artifact。
       - name: 生成 SBOM（CycloneDX 1.5；npm + cargo 锁文件）
         run: npm run sbom
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: modulo-sbom
           path: sbom/modulo.cdx.json
@@ -194,7 +194,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - name: 安装 cargo-audit
         run: cargo install cargo-audit --locked
@@ -213,8 +213,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -404,7 +404,7 @@ jobs:
           Write-Host '[loom-smoke] 解压完成，起 MCP 冒烟'
           node scripts/loom-smoke.mjs --runtime $dst
           if ($LASTEXITCODE -ne 0) { Write-Error '织布机运行时冒烟没通过'; exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: modulo-windows-x64-exe
           path: src-tauri/target/release/modulo.exe
@@ -431,8 +431,8 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -642,7 +642,7 @@ jobs:
         run: npm run engine:publish -- --provenance
 
       - name: 保留产物（发布失败时也能从 artifact 拿到）
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: modulo-release-nsis
           path: |
@@ -665,8 +665,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm

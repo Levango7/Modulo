@@ -11,6 +11,24 @@
 
 ## 未发布
 
+### F-49 依赖积压清理：Dependabot 11 项合批 + sysinfo 0.40 适配（2026-12-28）
+
+- 清理 13 个 Dependabot PR 中的 11 个可合入升级（其余 2 个 TypeScript 7.1.2 暂留 open）：
+  - npm devDeps：`@vitejs/plugin-vue ^6.1.2`、`@vitest/coverage-v8 ^5.1.2`、`vite ^8.4.6`、
+    `vitest` 5.1.2、`vue ^3.5.48`、`vue-tsc ^3.4.4`、`puppeteer-core ^26.3.0`、
+    `@types/node ^26.6.12`。
+  - Cargo：`base64 0.23.1`、`windows 0.101.0`、`xcap 0.11.0`、`minisign-verify 0.3.2`、
+    `sysinfo 0.40.5`；F-46 的 `zbus 6.9.0` 保留；`sysmon.rs` 适配 sysinfo 0.40 的
+    `Result` 构造与 `Disks` / `Networks` 迭代 API（失败降级零值 / 空表）。
+  - GitHub Actions：`checkout@v7`、`setup-node@v7`、`upload-artifact@v7`。
+  - `sbom/modulo.cdx.json` 重生成（761 组件）。
+- 测试/数字：单测 3441 / 180、E2E 258、覆盖 95.64%、Rust 320 不变；JS 862.47 → 863.95 kB、
+  CSS 216.90 kB 不变；本机 npm ci / npm audit --audit-level=high / typecheck / build /
+  docs:check / cargo fmt+check --locked+clippy -D warnings / cron-create 5 + history-corrupt 2
+  条 E2E 通过。ARCHITECTURE §12.195 同步。
+- 未处理：#541（root TS 7.1.2）与 #533（engine TS 7.1.2）；`vue-tsc 3.4.4` 仍依赖
+  `typescript/lib/tsc`，TS 7 报 `ERR_PACKAGE_PATH_NOT_EXPORTED`，待 vue-tsc 支持后再升。
+
 ### F-48 定时任务域写路径下沉 Rust（2026-12-28）
 
 - 判据④「本地 JS 写路径下沉 Rust」第八刀：`modulo.cron.v1` 整份文档（tasks / runs /

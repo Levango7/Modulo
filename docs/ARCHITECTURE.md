@@ -80,7 +80,7 @@ F:\Nexus\Modulo\
 └─ docs\ARCHITECTURE.md
 ```
 
-上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-28 F-48 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **180 个文件**、单测 **3441 条**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.64%）、JS **862.47 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **320 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-28 F-49 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **180 个文件**、单测 **3441 条**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.64%）、JS **863.95 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **320 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 > **2026-10-12 说明（为什么数字从这里搬走了）**：上面那棵树原先在注释里带着三个规模数字> （`engine` 47 个文件 / `property` 5 条断言 / `e2e` 22 条），而**代码块里的数字挂不了门禁** ——
 > `docs-check` 认的是行尾的 `<!-- facts -->`，而这个标记放进代码块会**原样渲染成可见文本**。
 > 代价已经付过两次：批次 5 把单测推到 1091 条、文件推到 75 个、E2E 推到 26 条时，
@@ -434,7 +434,7 @@ MVP 先做 A1，A2 留一个 `projection.a2.test.ts` 做对照实验。不在没
 
 另外去掉了一处观感缺陷：编辑器标签条与卡片自身表头重复显示同一个名字（"便签 / 便签"），改为卡片在编辑态走 `chromeless`，每格只保留一层头部。
 
-当前状态（2026-12-28 F-48 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3441 条 / 180 个文件**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.64%）、JS **862.47 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **320 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+当前状态（2026-12-28 F-49 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3441 条 / 180 个文件**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.64%）、JS **863.95 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **320 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 
 上面那些交互断言原来只是我手动跑的脚本，等于没有防线。现在：
 
@@ -9453,3 +9453,33 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
   300 码点截断与占位兜底）；`slotPrompt` 的 NFKC 归一化未在 Rust 复刻（只剥离零宽字符）；运行结果
   `clipRunText` 截断仍在 TS；通用 `write_doc` 仍保留；web 端不走 Rust 命令；**不得宣称「绕过 UI
   无效」、本地写路径已全部下沉或判据④完整成立**。
+
+### 12.195 F-49 依赖积压清理：Dependabot 11 项合批 + sysinfo 0.40 API 适配（2026-12-28）
+
+- **背景**：仓库积压 13 个 Dependabot PR（2026-12-25 建）；本笔把其中 11 个可合入的
+  npm / Cargo / GitHub Actions 升级合为一批处理，2 个 TypeScript 7.1.2 PR 暂留 open。
+- **改动**：
+  - npm devDependencies（对应 #555 / #540 / #539）：`@vitejs/plugin-vue ^6.1.2`、
+    `@vitest/coverage-v8 ^5.1.2`、`vite ^8.4.6`、`vitest` 锁到 5.1.2、`vue ^3.5.48`、
+    `vue-tsc ^3.4.4`、`puppeteer-core ^26.3.0`、`@types/node ^26.6.12`；`npm ci` 后
+    `npm audit --audit-level=high` 0 漏洞。
+  - Cargo（对应 #538 / #535 / #534 / #532 / #536）：`base64 0.23.1`、`windows 0.101.0`、
+    `xcap 0.11.0`、`minisign-verify 0.3.2`、`sysinfo 0.40.5`；F-46 的 `zbus 6.9.0` 保留。
+    `sysinfo 0.40` 把 `System::new` / `Disks::new_with_refreshed_list` /
+    `Networks::new_with_refreshed_list` 改为返回 `Result`，且 `Disks` / `Networks` 的 `.list()`
+    移除（改由 `&Disks` / `&Networks` 迭代）：`sysmon.rs` 把构造失败按既有「不失败」纪律降级为
+    零值 / 空表，常驻 `Option<System>` 改为成功才写入。
+  - GitHub Actions（对应 #531 / #530 / #529）：`actions/checkout@v7`、
+    `actions/setup-node@v7`、`actions/upload-artifact@v7`。
+  - `sbom/modulo.cdx.json` 重生成（761 组件：npm 153 / cargo 608）。
+- **未处理**：#541（root TypeScript 7.1.2）与 #533（engine TypeScript 7.1.2）暂留 open；
+  `vue-tsc 3.4.4` 仍依赖 `typescript/lib/tsc` 导出路径，TS 7 会报
+  `ERR_PACKAGE_PATH_NOT_EXPORTED`；待 vue-tsc 支持 TS 7 后再一起升。
+- **判据**：本机 `npm ci`、`npm audit --audit-level=high`、`typecheck`、`cover:engine`
+  **3441 条 / 180 文件**（覆盖 95.64%）、`build`、`docs:check`、`cargo fmt --check`、
+  `cargo check --locked --lib`、`cargo clippy --all-targets -- -D warnings` 通过；
+  `cron-create` 5 条 + `history-corrupt` 2 条 E2E 通过（全量 E2E 以 CI 为准）。
+- **数字**：JS 862.47 → **863.95 kB**、CSS 216.90 kB 不变、Rust 320 条不变、单测 3441 条 /
+  E2E 258 条不变。
+- **边界**：仅依赖升级与 `sysinfo 0.40` 适配；不改产品语义；两个 TS 7 PR 未合；
+  `xcap 0.11` 的 Linux 依赖变化只影响 Linux 目标；打包产物体积未单独复测。

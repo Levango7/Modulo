@@ -27,7 +27,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
-sysinfo = "0.38.4"
+sysinfo = "0.40.5"
 encoding_rs = "0.8.42"
 keyring = { version = "4.2.0", features = ["v1"] }
 tokio = { version = "1.53.1", features = ["sync", "time", "macros"] }
@@ -42,10 +42,10 @@ sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["share
 sha2 = "0.11.1"
 tar = "0.4.46"
 bzip2 = "0.6.1"
-xcap = "0.9.8"
+xcap = "0.11.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 windows-capture = "2.0.1"
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp"] }
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp"] }
 cpal = "0.18.2"
 tauri-plugin-notification = "2"
 
@@ -57,8 +57,8 @@ strip = true
 [dev-dependencies]
 # 发布门禁测试（tests/release_signature.rs）用：与 tauri-plugin-updater **同一套实现**，
 # 不是另写一套自娱自乐 —— 判定口径逐行对应插件的 verify_signature()。
-minisign-verify = "0.2"
-base64 = "0.22"
+minisign-verify = "0.3"
+base64 = "0.23"
 # `ai/mcp/client_tests.rs` 的用例要自己搭 runtime（主依赖只开了 sync / time / macros，
 # 没有 rt，`tokio::runtime::Builder` 用不了）。**只加在 dev-dependencies、只加 feature 不加
 # crate** —— 打包产物不含 dev-deps，二进制里也就没有 runtime（J3 的有限放宽，见 §12.86）。
