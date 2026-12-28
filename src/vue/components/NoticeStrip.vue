@@ -15,6 +15,7 @@
  */
 import { BellRing, History, TriangleAlert } from 'lucide-vue-next'
 import type { Reminder } from '../reminders'
+import type { CorruptHistory } from '../useAiSessions'
 
 defineProps<{
   /** 存储层错误文案（null = 没错误，整条红条不出现） */
@@ -23,13 +24,26 @@ defineProps<{
   migrationNotes: string[]
   /** 到点的提醒（P0-④ 阶段 1），空数组不显示 */
   reminderNotes: Reminder[]
+  /** F-47：历史坏档留档（空数组不显示） */
+  historyCorrupt: CorruptHistory[]
+  /** F-47：坏档恢复 / 导出在途（按钮禁用） */
+  historyBusy: boolean
+  /** F-47：坏档操作结果 / 失败提示（null = 不显示） */
+  historyNotice: string | null
 }>()
 
 const emit = defineEmits<{
   'dismiss-migration': []
   'dismiss-reminder': []
   'export-backup': []
+  'restore-history': [name: string]
+  'export-history': [name: string]
+  'dismiss-history': []
 }>()
+
+function dateText(at: number): string {
+  return new Date(at * 1000).toLocaleString('zh-CN', { hour12: false })
+}
 </script>
 
 <template>
@@ -41,6 +55,31 @@ const emit = defineEmits<{
     <button v-if="storageError.includes('只在内存里')" class="rescue" @click="emit('export-backup')">
       立刻下载备份
     </button>
+  </p>
+  <!-- F-47：历史坏档留档 —— 用户只看到"历史变空"的话等于静默丢数据；这里把留档摆出来，
+       能解析的给「尝试恢复」，任何一份都能「导出原文」自己抢救。 -->
+  <div v-if="historyCorrupt.length" class="history-corrupt" role="alert" data-history-corrupt>
+    <TriangleAlert :size="14" />
+    <div class="txt">
+      <div>对话历史上次没能读出来，原文件已改名留档（当前列表可能不完整）：</div>
+      <ul>
+        <li v-for="c in historyCorrupt" :key="c.name">
+          <span class="name">{{ c.name }}</span>
+          <span class="meta">{{ dateText(c.at) }} · {{ c.size }} 字节</span>
+          <button data-history-restore :disabled="historyBusy" @click="emit('restore-history', c.name)">
+            尝试恢复
+          </button>
+          <button data-history-export :disabled="historyBusy" @click="emit('export-history', c.name)">
+            导出原文
+          </button>
+        </li>
+      </ul>
+    </div>
+  </div>
+  <p v-if="historyNotice" class="history-notice" role="status" data-history-notice>
+    <History :size="14" />
+    <span class="txt">{{ historyNotice }}</span>
+    <button class="dismiss" @click="emit('dismiss-history')">知道了</button>
   </p>
   <!-- 数据迁移提示（P0-⑤）：迁移过就写回并留了现场，这里如实说一句 -->
   <p v-if="migrationNotes.length" class="reminder-strip" role="status">
@@ -136,5 +175,95 @@ const emit = defineEmits<{
 }
 .reminder-strip .dismiss:hover {
   background: color-mix(in oklab, var(--brand-500) 10%, var(--bg-card));
+}
+.history-corrupt {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in oklab, var(--c-amber) 50%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--c-amber) 10%, var(--bg-card));
+  color: var(--text-1);
+  font-size: 12px;
+}
+.history-corrupt .txt {
+  flex: 1;
+  min-width: 0;
+}
+.history-corrupt ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.history-corrupt li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.history-corrupt .name {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+.history-corrupt .meta {
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.history-corrupt button {
+  flex: none;
+  height: 24px;
+  padding: 0 var(--space-3);
+  border: 1px solid color-mix(in oklab, var(--c-amber) 55%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--bg-card);
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.history-corrupt button:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--c-amber) 14%, var(--bg-card));
+}
+.history-corrupt button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.history-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in oklab, var(--c-amber) 40%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--c-amber) 8%, var(--bg-card));
+  color: var(--text-1);
+  font-size: 12px;
+}
+.history-notice .txt {
+  flex: 1;
+  min-width: 0;
+}
+.history-notice .dismiss {
+  flex: none;
+  height: 24px;
+  padding: 0 var(--space-3);
+  border: 1px solid color-mix(in oklab, var(--c-amber) 45%, transparent);
+  border-radius: var(--radius-pill);
+  background: var(--bg-card);
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.history-notice .dismiss:hover {
+  background: color-mix(in oklab, var(--c-amber) 10%, var(--bg-card));
 }
 </style>

@@ -25,6 +25,9 @@ const MAX_CONVERSATIONS: usize = 200;
 const MAX_MESSAGES_PER_CONV: usize = 500;
 /// 历史文件大小上限：超过就按坏档处理（改名留档 + 空历史继续），不把整份读进内存。
 const MAX_HISTORY_FILE_BYTES: u64 = 32 * 1024 * 1024;
+/// F-47：坏档留档命名（`quarantine_history` 写、坏档列表/读取/恢复只认这个形状）。
+const CORRUPT_PREFIX: &str = "history.corrupt-";
+const CORRUPT_SUFFIX: &str = ".json";
 
 /// 一条消息（落盘形态；ts 为 Unix 秒）
 #[derive(Serialize, Deserialize, Clone)]
@@ -71,6 +74,26 @@ pub struct HistoryItem {
 pub struct HistoryDetail {
     pub id: String,
     pub messages: Vec<HistoryMsg>,
+}
+
+/// F-47：坏档留档列表条目（`ai_history_corrupt_list`）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorruptHistoryInfo {
+    pub name: String,
+    /// 从文件名 `history.corrupt-<ts>.json` 里取出的 Unix 秒
+    pub at: u64,
+    pub size: u64,
+}
+
+/// F-47：恢复留档的结果（`ai_history_corrupt_restore`）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryRestoreOut {
+    /// 这次从留档新并入的对话条数（按 id 去重；当前已有的 id 以当前为准）
+    pub restored: usize,
+    /// 合并并 trim 后的历史总条数
+    pub total: usize,
 }
 
 /// F-34：全局 / 月度 token 用量统计（来自历史里已落盘的 assistant usage）。
@@ -121,14 +144,37 @@ fn usage_stats_of(messages: &[HistoryMsg], since: u64) -> UsageStats {
 /// 读改写全局锁：并发两个会话收尾不能互相覆盖
 static HISTORY_LOCK: Mutex<()> = Mutex::new(());
 
-fn history_path(app: &AppHandle) -> Result<PathBuf, String> {
+fn ai_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("拿不到数据目录: {e}"))?
         .join("ai");
     fs::create_dir_all(&dir).map_err(|e| format!("建 ai 目录失败: {e}"))?;
-    Ok(dir.join("history.json"))
+    Ok(dir)
+}
+
+fn history_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(ai_dir(app)?.join("history.json"))
+}
+
+/// F-47：坏档留档文件名只认 `history.corrupt-<数字>.json`（纯数字时间戳）。
+/// 返回时间戳秒；任何路径分隔 / 多余字符 / 大写一律拒 —— 坏档名来自前端，必须当不可信输入。
+fn parse_corrupt_at(name: &str) -> Option<u64> {
+    let digits = name
+        .strip_prefix(CORRUPT_PREFIX)?
+        .strip_suffix(CORRUPT_SUFFIX)?;
+    if digits.is_empty() || digits.len() > 20 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok()
+}
+
+fn corrupt_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+    if parse_corrupt_at(name).is_none() {
+        return Err("坏档留档文件名不合法".to_string());
+    }
+    Ok(ai_dir(app)?.join(name))
 }
 
 fn read_history(app: &AppHandle) -> Result<HistoryDoc, String> {
@@ -201,6 +247,21 @@ fn trim_doc(doc: &mut HistoryDoc) {
             .sort_by_key(|a| std::cmp::Reverse(a.updated_at));
         doc.conversations.truncate(MAX_CONVERSATIONS);
     }
+}
+
+/// F-47：把留档里解析出的对话并入当前历史；同 id 以当前为准，缺的追加，最后再 trim。
+/// 返回这次新并入的条数（当前已有同 id 不算）。
+fn merge_recovered(current: &mut HistoryDoc, recovered: HistoryDoc) -> usize {
+    let mut restored = 0;
+    for c in recovered.conversations {
+        if current.conversations.iter().any(|x| x.id == c.id) {
+            continue;
+        }
+        current.conversations.push(c);
+        restored += 1;
+    }
+    trim_doc(current);
+    restored
 }
 
 /// 原子写（tmp + rename，同 storage.rs 纪律）。调用方必须已持 HISTORY_LOCK
@@ -388,6 +449,81 @@ pub fn ai_history_clear(app: AppHandle) -> Result<(), String> {
     let mut doc = read_history(&app)?;
     doc.conversations.clear();
     write_history(&app, &doc)
+}
+
+/// F-47：列出 `ai/history.corrupt-<数字>.json` 坏档留档（新 → 旧）。
+#[tauri::command]
+pub fn ai_history_corrupt_list(app: AppHandle) -> Result<Vec<CorruptHistoryInfo>, String> {
+    let dir = ai_dir(&app)?;
+    let entries = fs::read_dir(&dir).map_err(|e| format!("读坏档留档目录失败: {e}"))?;
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(at) = parse_corrupt_at(&name) else {
+            continue;
+        };
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        out.push(CorruptHistoryInfo {
+            name,
+            at,
+            size: meta.len(),
+        });
+    }
+    out.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| b.name.cmp(&a.name)));
+    Ok(out)
+}
+
+/// F-47：读一份坏档留档的原文（供前端导出；文件名严格校验）。
+#[tauri::command]
+pub fn ai_history_corrupt_read(app: AppHandle, name: String) -> Result<String, String> {
+    let path = corrupt_path(&app, &name)?;
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("找不到这份坏档留档".to_string()),
+        Err(e) => Err(format!("读坏档留档失败: {e}")),
+    }
+}
+
+/// F-47：尝试把坏档留档恢复进当前历史 —— 能解析（含逐条抢救）才合并；同 id 以当前为准；
+/// 原子写成功后才把留档改名 `.restored.json`（不再出现在坏档列表；失败不动留档）。
+#[tauri::command]
+pub fn ai_history_corrupt_restore(
+    app: AppHandle,
+    name: String,
+) -> Result<HistoryRestoreOut, String> {
+    let _guard = HISTORY_LOCK.lock().unwrap();
+    let path = corrupt_path(&app, &name)?;
+    let text = match fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err("找不到这份坏档留档".to_string())
+        }
+        Err(e) => return Err(format!("读坏档留档失败: {e}")),
+    };
+    let Some(recovered) = parse_history(&text) else {
+        return Err(
+            "这份留档不是能解析的对话历史（JSON 已损坏或不是历史格式），无法自动恢复；可以先导出原文再手工抢救"
+                .to_string(),
+        );
+    };
+    let mut doc = read_history(&app)?;
+    let restored = merge_recovered(&mut doc, recovered);
+    write_history(&app, &doc)?;
+    let total = doc.conversations.len();
+    let target = path.with_file_name(format!("{name}.restored.json"));
+    if target.exists() {
+        let _ = fs::remove_file(&target);
+    }
+    // 留档改名失败不影响已恢复的数据（下次列表仍会看到它，可再次恢复——同 id 不会重复）
+    let _ = fs::rename(&path, &target);
+    Ok(HistoryRestoreOut { restored, total })
 }
 
 #[cfg(test)]
@@ -708,5 +844,84 @@ mod tests {
                 .unwrap();
         assert_eq!(legacy.conversations.len(), 1);
         assert!(legacy.conversations[0].messages.is_empty());
+    }
+
+    #[test]
+    fn f47_坏档文件名只认固定前缀加纯数字时间戳() {
+        assert_eq!(
+            parse_corrupt_at("history.corrupt-1700000000.json"),
+            Some(1_700_000_000)
+        );
+        assert_eq!(parse_corrupt_at("history.corrupt-0.json"), Some(0));
+        for bad in [
+            "history.json",
+            "history.corrupt-.json",
+            "history.corrupt-1700000000.json.restored.json",
+            "history.corrupt-1700000000.restored.json",
+            "history.corrupt-abc.json",
+            "history.corrupt-1700000000.JSON",
+            "../history.corrupt-1700000000.json",
+            "history.corrupt-1700000000.json/../x",
+            "history.corrupt-123456789012345678901.json",
+            "xhistory.corrupt-1.json",
+        ] {
+            assert!(parse_corrupt_at(bad).is_none(), "{bad} 应被拒");
+        }
+    }
+
+    #[test]
+    fn f47_恢复合并同id以当前为准并追加缺失再trim() {
+        let mut current = HistoryDoc {
+            conversations: vec![Conversation {
+                id: "c1".into(),
+                title: "当前版本".into(),
+                updated_at: 100,
+                messages: vec![msg("user", "now")],
+            }],
+        };
+        let recovered = HistoryDoc {
+            conversations: vec![
+                Conversation {
+                    id: "c1".into(),
+                    title: "旧版本".into(),
+                    updated_at: 1,
+                    messages: vec![msg("user", "old")],
+                },
+                Conversation {
+                    id: "c2".into(),
+                    title: "恢复进来".into(),
+                    updated_at: 50,
+                    messages: vec![msg("user", "recovered")],
+                },
+            ],
+        };
+        let n = merge_recovered(&mut current, recovered);
+        assert_eq!(n, 1, "同 id 的 c1 不算新增");
+        assert_eq!(current.conversations.len(), 2);
+        assert_eq!(current.conversations[0].title, "当前版本");
+        assert_eq!(current.conversations[1].id, "c2");
+
+        // 超上限时 trim 掉最旧的（当前与恢复合并后一起按 updated_at 排序截断）
+        let mut full = HistoryDoc::default();
+        for i in 0..MAX_CONVERSATIONS {
+            full.conversations.push(Conversation {
+                id: format!("old{i}"),
+                title: "old".into(),
+                updated_at: i as u64,
+                messages: vec![],
+            });
+        }
+        let recovered2 = HistoryDoc {
+            conversations: vec![Conversation {
+                id: "newest".into(),
+                title: "new".into(),
+                updated_at: 999,
+                messages: vec![],
+            }],
+        };
+        assert_eq!(merge_recovered(&mut full, recovered2), 1);
+        assert_eq!(full.conversations.len(), MAX_CONVERSATIONS);
+        assert!(full.conversations.iter().any(|c| c.id == "newest"));
+        assert!(!full.conversations.iter().any(|c| c.id == "old0"));
     }
 }

@@ -407,6 +407,11 @@ pub fn run() {
             ai::history::ai_history_delete,
             ai::history::ai_history_clear,
             ai::history::ai_usage_stats,
+            // F-47：历史坏档留档的列表 / 原文读取 / 恢复；
+            // 调用点全在 `src/vue/useAiSessions.ts`（桌面）。
+            ai::history::ai_history_corrupt_list,
+            ai::history::ai_history_corrupt_read,
+            ai::history::ai_history_corrupt_restore,
             // F-41：AI 设置域写路径下沉 Rust（provider / autoCorrect / 预算）；
             // 调用点全在 `src/vue/useAiSettings.ts`（桌面），同口径校验 + 原子落盘。
             ai::settings::ai_settings_save,

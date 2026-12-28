@@ -221,7 +221,11 @@ function when(at: number): string {
   return `${Math.floor(d / 1440)} 天前`
 }
 
-onMounted(() => void sessions.refresh())
+onMounted(async () => {
+  await sessions.refresh()
+  // F-47：列表读取会先触发坏档隔离，之后再看有没有留档需要提示 / 恢复
+  await sessions.refreshCorrupt()
+})
 </script>
 
 <template>

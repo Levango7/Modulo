@@ -18,8 +18,10 @@ import type { HistoryItem, HistoryMsg } from '../../src/vue/aiChat'
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
+vi.mock('../../src/vue/fileIo', () => ({ downloadText: vi.fn() }))
 
 import { createAiSessions } from '../../src/vue/useAiSessions'
+import { downloadText } from '../../src/vue/fileIo'
 
 const item = (over: Partial<HistoryItem> = {}): HistoryItem => ({
   id: 'conv-1',
@@ -40,6 +42,7 @@ const detail = (id: string, messages: HistoryMsg[] = [msg()]) => ({ id, messages
 
 beforeEach(() => {
   invoke.mockReset()
+  vi.mocked(downloadText).mockClear()
 })
 
 describe('useAiSessions：refresh 与防双击', () => {
@@ -283,5 +286,91 @@ describe('useAiSessions：startNew 与命令形状', () => {
     expect(delCall[1]).toEqual({ id: 'conv-9' })
     const clearCall = invoke.mock.calls.find((c) => c[0] === 'ai_history_clear')!
     expect(clearCall).toHaveLength(1)
+  })
+})
+
+describe('F-47：历史坏档留档的列表 / 恢复 / 导出', () => {
+  it('refreshCorrupt 调 ai_history_corrupt_list 更新列表；失败清列表并落提示', async () => {
+    const rows = [{ name: 'history.corrupt-1700000000.json', at: 1_700_000_000, size: 42 }]
+    invoke.mockResolvedValueOnce(rows)
+    const s = createAiSessions()
+    await s.refreshCorrupt()
+    expect(invoke.mock.calls[0]).toEqual(['ai_history_corrupt_list'])
+    expect(s.corrupt.value).toEqual(rows)
+    expect(s.historyNotice.value).toBeNull()
+
+    invoke.mockRejectedValueOnce(new Error('目录读不到'))
+    await s.refreshCorrupt()
+    expect(s.corrupt.value).toEqual([])
+    expect(s.historyNotice.value).toContain('坏档留档列表读取失败')
+    expect(s.historyNotice.value).toContain('目录读不到')
+  })
+
+  it('restoreCorrupt 调 ai_history_corrupt_restore {name}，成功后刷列表与坏档并写成功提示', async () => {
+    invoke
+      .mockResolvedValueOnce({ restored: 2, total: 3 })
+      .mockResolvedValueOnce([item({ id: 'c1' }), item({ id: 'c2' }), item({ id: 'c3' })])
+      .mockResolvedValueOnce([])
+    const s = createAiSessions()
+    s.error.value = '旧错误'
+    s.corrupt.value = [{ name: 'history.corrupt-1700000000.json', at: 1_700_000_000, size: 42 }]
+    await s.restoreCorrupt('history.corrupt-1700000000.json')
+    expect(invoke.mock.calls[0]).toEqual([
+      'ai_history_corrupt_restore',
+      { name: 'history.corrupt-1700000000.json' },
+    ])
+    expect(invoke.mock.calls[1]).toEqual(['ai_history_list'])
+    expect(invoke.mock.calls[2]).toEqual(['ai_history_corrupt_list'])
+    expect(s.historyNotice.value).toBe('已从留档恢复 2 条对话（当前共 3 条）')
+    expect(s.items.value).toHaveLength(3)
+    expect(s.corrupt.value).toEqual([])
+    expect(s.error.value).toBeNull()
+    expect(s.historyBusy.value).toBe(false)
+  })
+
+  it('restoreCorrupt 恢复 0 条也有如实提示；失败写提示且不动当前列表 / 坏档', async () => {
+    invoke
+      .mockResolvedValueOnce({ restored: 0, total: 1 })
+      .mockResolvedValueOnce([item()])
+      .mockResolvedValueOnce([])
+    const s = createAiSessions()
+    await s.restoreCorrupt('history.corrupt-1.json')
+    expect(s.historyNotice.value).toBe('留档里的对话都已存在（当前共 1 条）')
+
+    invoke.mockReset()
+    invoke.mockRejectedValueOnce('这份留档不是能解析的对话历史')
+    const beforeItems = s.items.value
+    s.corrupt.value = [{ name: 'history.corrupt-2.json', at: 2, size: 9 }]
+    await s.restoreCorrupt('history.corrupt-2.json')
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(s.historyNotice.value).toContain('恢复留档失败')
+    expect(s.historyNotice.value).toContain('不是能解析的对话历史')
+    expect(s.items.value).toBe(beforeItems)
+    expect(s.corrupt.value).toHaveLength(1)
+    expect(s.historyBusy.value).toBe(false)
+  })
+
+  it('exportCorrupt 读原文并 downloadText；失败写提示、不下载', async () => {
+    invoke.mockResolvedValueOnce('{"conversations":[')
+    const s = createAiSessions()
+    await s.exportCorrupt('history.corrupt-1700000000.json')
+    expect(invoke.mock.calls[0]).toEqual([
+      'ai_history_corrupt_read',
+      { name: 'history.corrupt-1700000000.json' },
+    ])
+    expect(vi.mocked(downloadText)).toHaveBeenCalledWith(
+      'history.corrupt-1700000000.json',
+      '{"conversations":[',
+      'text/plain;charset=utf-8',
+    )
+    expect(s.historyNotice.value).toBe('已导出坏档留档：history.corrupt-1700000000.json')
+
+    vi.mocked(downloadText).mockClear()
+    invoke.mockRejectedValueOnce(new Error('读不到'))
+    await s.exportCorrupt('history.corrupt-2.json')
+    expect(vi.mocked(downloadText)).not.toHaveBeenCalled()
+    expect(s.historyNotice.value).toContain('导出留档失败')
+    expect(s.historyNotice.value).toContain('读不到')
+    expect(s.historyBusy.value).toBe(false)
   })
 })
