@@ -1061,7 +1061,7 @@
       // —— F-47：历史坏档留档（与 ai::history 的 corrupt_list / read / restore 同形）——
       case 'ai_history_corrupt_list':
         return Promise.resolve(
-          aiCorruptKeys().map((c) => ({ name: c.name, at: c.at, size: c.raw.length })),
+          aiCorruptKeys().map((c) => ({ name: c.name, at: c.at, size: new TextEncoder().encode(c.raw).length })),
         )
       case 'ai_history_corrupt_read': {
         const hit = aiCorruptFind(args?.name)
@@ -1083,26 +1083,52 @@
             ),
           )
         }
-        const current = aiHist()
-        let restored = 0
+        const rawCount = doc.conversations.length
+        const parsed = []
         for (const c of doc.conversations) {
           if (!c || typeof c !== 'object' || Array.isArray(c)) continue
-          if (
-            typeof c.id !== 'string' ||
-            !c.id ||
-            typeof c.title !== 'string' ||
-            typeof c.updatedAt !== 'number' ||
-            !Array.isArray(c.messages)
-          ) {
+          if (typeof c.id !== 'string' || !c.id) continue
+          if (typeof c.title !== 'string') continue
+          if (typeof c.updatedAt !== 'number' || !Number.isInteger(c.updatedAt) || c.updatedAt < 0) continue
+          if (c.messages !== undefined && !Array.isArray(c.messages)) continue
+          parsed.push({ ...c, messages: Array.isArray(c.messages) ? c.messages : [] })
+        }
+        const malformed = rawCount - parsed.length
+        if (rawCount > 0 && parsed.length === 0) {
+          return Promise.reject(
+            new Error(
+              `留档里有 ${rawCount} 条对话，但都解析不出来（条目字段损坏），无法自动恢复；可以先导出原文再手工抢救`,
+            ),
+          )
+        }
+        const current = aiHist()
+        const ids = new Set(current.map((x) => x.id))
+        const added = []
+        let existing = 0
+        for (const c of parsed) {
+          if (ids.has(c.id)) {
+            existing += 1
             continue
           }
-          if (current.some((x) => x.id === c.id)) continue
+          ids.add(c.id)
+          added.push(c.id)
           current.push(c)
-          restored += 1
+        }
+        if (current.length > 200) {
+          current.sort((a, b) => Number(b.updatedAt) - Number(a.updatedAt))
+          current.length = 200
+        }
+        const finalIds = new Set(current.map((x) => x.id))
+        const restored = added.filter((id) => finalIds.has(id)).length
+        const dropped = added.length - restored
+        if (restored === 0 && dropped > 0) {
+          return Promise.reject(
+            new Error('当前历史已达 200 条上限，留档里的对话都比当前历史更旧，没能恢复（留档仍在）'),
+          )
         }
         aiHistSave(current)
-        localStorage.removeItem(AI_CORRUPT + hit.at)
-        return Promise.resolve({ restored, total: current.length })
+        if (malformed === 0 && dropped === 0) localStorage.removeItem(AI_CORRUPT + hit.at)
+        return Promise.resolve({ restored, existing, dropped, malformed, total: current.length })
       }
       // —— F-34：历史 usage 聚合（形状照 Rust `UsageStats`，serde camelCase）。
       //    只统计 assistant 消息；totalTokens 缺/坏记 unknownMessages；since 为 Unix 秒。
