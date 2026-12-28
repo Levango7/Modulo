@@ -48,7 +48,19 @@ static SYS: Mutex<Option<System>> = Mutex::new(None);
 #[tauri::command]
 pub fn sys_stats() -> SysStats {
     let mut guard = SYS.lock().unwrap();
-    let sys = guard.get_or_insert_with(System::new);
+    if guard.is_none() {
+        *guard = System::new().ok();
+    }
+    let Some(sys) = guard.as_mut() else {
+        return SysStats {
+            cpu_percent: 0.0,
+            mem_used: 0,
+            mem_total: 0,
+            disks: Vec::new(),
+            net_rx_total: 0,
+            net_tx_total: 0,
+        };
+    };
 
     sys.refresh_cpu_usage();
     sys.refresh_memory();
@@ -57,25 +69,29 @@ pub fn sys_stats() -> SysStats {
     let mem_total = sys.total_memory();
 
     let mut disks = Vec::new();
-    for d in Disks::new_with_refreshed_list().list() {
-        let total = d.total_space();
-        let avail = d.available_space();
-        // 某些卷（空光驱/未挂载）总量为 0 —— 除零的源头，跳过而不是给前端一个 NaN 比例
-        if total == 0 || avail > total {
-            continue;
+    if let Ok(disks_now) = Disks::new_with_refreshed_list() {
+        for d in &disks_now {
+            let total = d.total_space();
+            let avail = d.available_space();
+            // 某些卷（空光驱/未挂载）总量为 0 —— 除零的源头，跳过而不是给前端一个 NaN 比例
+            if total == 0 || avail > total {
+                continue;
+            }
+            disks.push(DiskInfo {
+                mount: d.mount_point().to_string_lossy().into_owned(),
+                used: total - avail,
+                total,
+            });
         }
-        disks.push(DiskInfo {
-            mount: d.mount_point().to_string_lossy().into_owned(),
-            used: total - avail,
-            total,
-        });
     }
 
     let mut net_rx_total = 0u64;
     let mut net_tx_total = 0u64;
-    for data in Networks::new_with_refreshed_list().list().values() {
-        net_rx_total += data.received();
-        net_tx_total += data.transmitted();
+    if let Ok(nets_now) = Networks::new_with_refreshed_list() {
+        for (_, data) in &nets_now {
+            net_rx_total += data.received();
+            net_tx_total += data.transmitted();
+        }
     }
 
     SysStats {
@@ -157,7 +173,15 @@ fn pick_top(mut procs: Vec<ProcInfo>, sort: &str, limit: usize) -> ProcPage {
 #[tauri::command]
 pub fn proc_list(sort: String, limit: Option<usize>) -> ProcPage {
     let mut guard = SYS.lock().unwrap();
-    let sys = guard.get_or_insert_with(System::new);
+    if guard.is_none() {
+        *guard = System::new().ok();
+    }
+    let Some(sys) = guard.as_mut() else {
+        return ProcPage {
+            procs: Vec::new(),
+            total: 0,
+        };
+    };
     // 全量刷新一次进程表（~2s 轮询节奏与 sys_stats 相同，由前端 timer 驱动）。
     // 第二个参数 true：顺带清掉已退出的进程，HashMap 不无限膨胀
     sys.refresh_processes(ProcessesToUpdate::All, true);
