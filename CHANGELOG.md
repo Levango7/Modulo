@@ -11,6 +11,32 @@
 
 ## 未发布
 
+### F-48 定时任务域写路径下沉 Rust（2026-12-28）
+
+- 判据④「本地 JS 写路径下沉 Rust」第八刀：`modulo.cron.v1` 整份文档（tasks / runs /
+  day / fired / missed）落盘下沉 Rust `cron_save`（`ai/cron.rs` + `cron_tests.rs`）：按
+  `parseCronDoc` + `useCron` 读档同口径清洗，经 `storage::write_doc_raw` 原子写并返回权威快照
+  `{tasks, runs, day, fired, missed}`。tasks ≤8 / id 非空去重 / prompt trim 非空 ≤4000 UTF-16
+  单元 / time HH:MM / weekday 0–6 整数去重升序（缺省或空 = 每天，坏形态丢整条）/ monthday 1–31
+  （缺省 = 每天，坏形态丢整条）/ providerId 非字符串回 `""` / enabled 仅显式 false 为 false /
+  createdAt 有限数回 0 / 同 `(time, slotPrompt(prompt))` 只留第一条；runs ≤20 / taskId 字符串 /
+  status ok|error|missed / id 缺失回退 `r-fallback-<原索引>` / at 有限数回 0 / text 可选字符串 /
+  error 仅非 ok 时收窄（300 码点截断 + 占位兜底）/ convId 非空串；`day` 原样保留，fired/missed
+  只留字符串。
+- 前端 `useCron.ts` 新增 `CronSnapshot` / `CronBridge` / 字面 invoke `tauriCronBridge` 与
+  `cleanAuthoritative`（形状校验 + 深层复用 `parseCronDoc`）；桌面端 `persist()` 经 `writeChain`
+  串行写、`writeRev` 只回填最新一次权威快照（旧回传 / 旧失败忽略），写失败 / 恢复经
+  `onWriteError` 上报（`App.vue` 写进 / 清掉 `storage.error`）；web 端保留同步本地 `storage.set`；
+  `App.vue` 按 `isDesktop` 注入桥；`tauri-stub.js` 同形实现 `cron_save`。
+- 边界：`addTask` / `removeTask` / `setTaskEnabled` 业务拒收文案与 id 生成仍在 TS `cron.ts`；
+  错误文本的 URL / 路径隐私收窄仍由前端 `clipRunError` 完成；`slotPrompt` 的 NFKC 归一化未在
+  Rust 复刻（只剥离零宽字符）；`clipRunText` 截断仍在 TS；通用 `write_doc` 仍保留，web 端不走
+  Rust；不得宣称「绕过 UI 无效」或判据④完整成立。
+- 测试：Rust `ai::cron` +4（316 → 320）；TS `useCron.test.ts` 28 → 36（+8，3433 → 3441 条 /
+  180 文件，3440 passed + 1 skipped）；E2E 258 条不变（`cron-create` 首用例补 `cron_save` 真被
+  调用且不经 `write_doc` 落 `modulo.cron.v1` 断言；`chat-dock` 两条定时用例通过）；覆盖
+  95.63% → 95.64%；JS 861.05 → 862.47 kB；CSS 216.90 kB 不变。STATUS / ARCHITECTURE §12.194 同步。
+
 ### F-47 历史坏档 UI 提示 + 恢复入口（2026-12-28）
 
 - 补 STATUS 明列缺口：历史坏档改名留档后用户只看到历史变空。Rust `ai/history.rs` 新增

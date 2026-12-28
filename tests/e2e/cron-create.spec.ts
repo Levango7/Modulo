@@ -223,6 +223,18 @@ describe.skipIf(skip)('定时任务建任务表单（真浏览器 · 五条）',
     expect('weekday' in t).toBe(false)
     expect('monthday' in t).toBe(false)
 
+    // F-48：桌面端落盘走 Rust 命令 cron_save，不再经通用 write_doc 落定时键
+    const calls = await page.evaluate(
+      () =>
+        (window as unknown as { __STUB_CALLS__?: { cmd: string; args?: { name?: string } }[] })
+          .__STUB_CALLS__ ?? [],
+    )
+    expect(calls.some((c) => c.cmd === 'cron_save'), '落盘走 cron_save').toBe(true)
+    expect(
+      calls.filter((c) => c.cmd === 'write_doc' && c.args?.name === 'modulo.cron.v1'),
+      '不再经 write_doc 落定时任务',
+    ).toHaveLength(0)
+
     // reload：DATA_KEYS 里登记了 `modulo.cron.v1`，写得下去就要读得回来
     await page.reload({ waitUntil: 'networkidle2' })
     await gotoCron(page)

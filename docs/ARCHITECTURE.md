@@ -80,7 +80,7 @@ F:\Nexus\Modulo\
 └─ docs\ARCHITECTURE.md
 ```
 
-上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-28 F-47 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **180 个文件**、单测 **3433 条**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.63%）、JS **861.05 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **316 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-28 F-48 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **180 个文件**、单测 **3441 条**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.64%）、JS **862.47 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **320 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 > **2026-10-12 说明（为什么数字从这里搬走了）**：上面那棵树原先在注释里带着三个规模数字> （`engine` 47 个文件 / `property` 5 条断言 / `e2e` 22 条），而**代码块里的数字挂不了门禁** ——
 > `docs-check` 认的是行尾的 `<!-- facts -->`，而这个标记放进代码块会**原样渲染成可见文本**。
 > 代价已经付过两次：批次 5 把单测推到 1091 条、文件推到 75 个、E2E 推到 26 条时，
@@ -434,7 +434,7 @@ MVP 先做 A1，A2 留一个 `projection.a2.test.ts` 做对照实验。不在没
 
 另外去掉了一处观感缺陷：编辑器标签条与卡片自身表头重复显示同一个名字（"便签 / 便签"），改为卡片在编辑态走 `chromeless`，每格只保留一层头部。
 
-当前状态（2026-12-28 F-47 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3433 条 / 180 个文件**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.63%）、JS **861.05 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **316 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+当前状态（2026-12-28 F-48 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3441 条 / 180 个文件**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.64%）、JS **862.47 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **320 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 
 上面那些交互断言原来只是我手动跑的脚本，等于没有防线。现在：
 
@@ -9413,3 +9413,43 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
   数据目录）；超过 32 MiB 的留档拒绝在界面读取 / 恢复 / 导出；恢复是「按 id 合并且当前优先」，
   不是替换；正常恢复的留档改名保留而非删除；trim 最旧消息无摘要、写后超 32 MiB 无硬拦未改；
   正常历史写入 / 合并 / 备份 / 同步语义未变。
+
+### 12.194 F-48 定时任务域写路径下沉 Rust（2026-12-28）
+
+- **补哪一格**：判据④「本地 JS 写路径下沉 Rust」第八刀 —— 定时任务文档 `modulo.cron.v1` 的整份
+  落盘（任务定义 `tasks` + 运行记录 `runs` + 当日调度状态 `day` / `fired` / `missed`）收归 Rust
+  命令 `cron_save`；前端 `useCron` 在桌面端经桥写，web 端保留同形本地 `storage.set`。
+- **Rust 命令**（`ai/cron.rs` + `cron_tests.rs`，`lib.rs` 注册）：
+  - `cron_save(tasks, runs, day, fired, missed)` 按 `cron.ts` 的 `parseCronDoc` 与 `useCron.ts`
+    读档同口径清洗，经 `storage::write_doc_raw` 原子写 `schemaVersion: 1` 同形文档，返回权威快照
+    `{tasks, runs, day, fired, missed}`（camelCase）。
+  - `tasks` ≤ 8：`id` 非空且不重复；`prompt` trim 后非空且 ≤ 4000 UTF-16 单元；`time` 为 `HH:MM`；
+    `weekday` 缺省 / 空 = 每天，否则只收 0–6 整数去重升序（非数组 / 非空但零合法值丢整条）；
+    `monthday` 缺省 = 每天，否则只收 1–31 整数（坏形态丢整条）；`providerId` 非字符串回 `""`；
+    `enabled` 仅显式 `false` 为 `false`；`createdAt` 非有限数回 `0`；同 `(time, slotPrompt(prompt))`
+    只留第一条（`slotPrompt` 剥离零宽字符；**NFKC 归一化未复刻**，边界见下）。
+  - `runs` ≤ 20：`taskId` 字符串；`status` 仅 `ok` / `error` / `missed`；`id` 缺失回退
+    `r-fallback-<原索引>`；`at` 非有限数回 `0`；`text` 可选字符串；`error` 仅非 `ok` 时收窄
+    （300 码点截断 + 占位兜底；**URL / 路径隐私替换仍在前端 `clipRunError`**）；`convId` 仅非空串。
+  - `day` 原样保留；`fired` / `missed` 只留字符串。
+- **前端**：`useCron.ts` 新增 `CronSnapshot` / `CronBridge` / 字面 invoke `tauriCronBridge` 与
+  `cleanAuthoritative` 守卫（形状校验后深层复用 `parseCronDoc`）；桌面端 `persist()` 经
+  `writeChain` 串行写、`writeRev` 只回填最新一次权威快照（旧回传 / 旧失败忽略），写失败 / 恢复经
+  `onWriteError` 上报（`App.vue` 写进 / 清掉 `storage.error`）；web 端保留同步本地写。
+  `App.vue` 按 `isDesktop` 注入桥；`tauri-stub.js` 同形实现 `cron_save`。
+- **判据**：Rust `ai::cron` +4（`f48_` 四例：合法快照规范化与落盘形状、任务清洗去重与上限、
+  运行记录清洗与上限、调度字段只留字符串且 `day` 原样保留）→ **316 → 320 条**；TS
+  `useCron.test.ts` 28 → 36（+8：字面 invoke 传参、`cleanAuthoritative` 形状与深层清洗、桥串行写
+  与权威回填、旧回传 / 旧失败忽略与最新失败上报、坏回传与回调再抛不拖死写链、tick / 无 provider
+  经桥落盘、本地写异常与拒收不调桥）→ 单测 **3433 → 3441 条 / 180 文件**（3440 passed + 1
+  skipped）；E2E **258 条**不变（`cron-create` 首用例补断言 `cron_save` 真被调用且不经 `write_doc`
+  落 `modulo.cron.v1`；`chat-dock` 两条定时用例通过）。
+- **数字**：受测层分支覆盖 **95.63% → 95.64%**、JS **861.05 → 862.47 kB**、CSS **216.90 kB**
+  不变、Rust **320 条**；本机 `typecheck`、`cmd-surface` 87/87/68、`cargo fmt --check`、
+  `cargo check --locked --lib`、`cargo clippy --all-targets -- -D warnings` 通过（Rust 测试以 CI
+  desktop job 为准）。
+- **边界（不得宣称）**：`addTask` / `removeTask` / `setTaskEnabled` 的业务拒收文案与 id 生成仍在
+  前端 `cron.ts`；错误文本的 URL / 路径隐私收窄仍由前端 `clipRunError` 在写入前完成（Rust 只做
+  300 码点截断与占位兜底）；`slotPrompt` 的 NFKC 归一化未在 Rust 复刻（只剥离零宽字符）；运行结果
+  `clipRunText` 截断仍在 TS；通用 `write_doc` 仍保留；web 端不走 Rust 命令；**不得宣称「绕过 UI
+  无效」、本地写路径已全部下沉或判据④完整成立**。

@@ -22,7 +22,14 @@ const { invoke, FakeChannel } = vi.hoisted(() => {
 })
 vi.mock('@tauri-apps/api/core', () => ({ invoke, Channel: FakeChannel }))
 
-import { createCron, RUN_TIMEOUT_MS } from '../../src/vue/useCron'
+import {
+  cleanAuthoritative,
+  createCron,
+  RUN_TIMEOUT_MS,
+  tauriCronBridge,
+  type CronBridge,
+  type CronSnapshot,
+} from '../../src/vue/useCron'
 import { CRON_DOC_KEY } from '../../src/vue/cron'
 import { memoryStorage } from '../../src/vue/store'
 import { createTasks, type TasksApi } from '../../src/vue/useTasks'
@@ -42,6 +49,10 @@ interface MakeOpts {
   tasks?: TasksApi
   /** 调度统一第 2 小步：注入后台 agent runner */
   runAgent?: ScheduledRunAgent
+  /** F-48：桌面端 Rust 写路径桥 */
+  bridge?: CronBridge
+  /** F-48：远端写失败 / 恢复通知 */
+  onWriteError?: (message: string | null) => void
 }
 
 function makeCron(opts: MakeOpts = {}) {
@@ -57,6 +68,8 @@ function makeCron(opts: MakeOpts = {}) {
     ...(opts.brief ? { brief: opts.brief } : {}),
     ...(opts.tasks ? { tasks: opts.tasks } : {}),
     ...(opts.runAgent ? { runAgent: opts.runAgent } : {}),
+    ...(opts.bridge ? { bridge: opts.bridge } : {}),
+    ...(opts.onWriteError ? { onWriteError: opts.onWriteError } : {}),
   })
   return { cron, storage }
 }
@@ -429,5 +442,246 @@ describe('调度统一第一刀：定时执行也落任务账本（2026-12-21）
     push({ t: 'error', message: '模型服务报错' })
     push({ t: 'done', reason: 'error' })
     expect(ledger2.tasks.value[0]!.status).toBe('failed')
+  })
+})
+
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  let reject!: (e: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+describe('F-48：定时任务域写路径下沉 Rust（cron_save 桥）', () => {
+  it('tauriCronBridge.save 字面调 cron_save，五块快照逐字传参', async () => {
+    const snap: CronSnapshot = {
+      tasks: [
+        { id: 'c1', prompt: '早安', time: '09:00', providerId: 'p1', enabled: true, createdAt: 0 },
+      ],
+      runs: [],
+      day: '2026-11-08',
+      fired: ['c1'],
+      missed: [],
+    }
+    invoke.mockResolvedValueOnce(snap)
+    await expect(tauriCronBridge.save(snap)).resolves.toEqual(snap)
+    expect(invoke).toHaveBeenCalledWith('cron_save', {
+      tasks: snap.tasks,
+      runs: snap.runs,
+      day: snap.day,
+      fired: snap.fired,
+      missed: snap.missed,
+    })
+  })
+
+  it('cleanAuthoritative：形状不对返回 null；有效回传深层清洗并滤掉非字符串调度字段', () => {
+    expect(cleanAuthoritative(null)).toBeNull()
+    expect(cleanAuthoritative('x')).toBeNull()
+    expect(cleanAuthoritative({})).toBeNull()
+    expect(cleanAuthoritative({ tasks: [], runs: [], day: 1, fired: [], missed: [] })).toBeNull()
+    expect(
+      cleanAuthoritative({ tasks: [], runs: [], day: '2026-11-08', fired: [], missed: [] }),
+    ).toEqual({ tasks: [], runs: [], day: '2026-11-08', fired: [], missed: [] })
+    expect(
+      cleanAuthoritative({
+        tasks: [
+          {
+            id: 'c1',
+            prompt: ' 早安 ',
+            time: '09:00',
+            weekday: [1, 'x', 1],
+            providerId: 'p1',
+            enabled: true,
+            createdAt: 1,
+          },
+          { id: 'c1', prompt: '重复 id', time: '10:00', providerId: 'p1', enabled: true, createdAt: 1 },
+        ],
+        runs: [
+          { id: 'r1', taskId: 'c1', at: 1, status: 'ok', text: 'hi' },
+          { id: 'r2', taskId: 'c1', at: 1, status: 'nope' },
+        ],
+        day: '2026-11-08',
+        fired: ['c1', 5],
+        missed: [null, 'c2'],
+      }),
+    ).toEqual({
+      tasks: [
+        {
+          id: 'c1',
+          prompt: '早安',
+          time: '09:00',
+          weekday: [1],
+          providerId: 'p1',
+          enabled: true,
+          createdAt: 1,
+        },
+      ],
+      runs: [{ id: 'r1', taskId: 'c1', at: 1, status: 'ok', text: 'hi' }],
+      day: '2026-11-08',
+      fired: ['c1'],
+      missed: ['c2'],
+    })
+    // JSON 序列化失败（坏回传里带 toJSON 抛错）也只能忽略，不能把写链打断
+    expect(
+      cleanAuthoritative({
+        tasks: [
+          {
+            toJSON() {
+              throw new Error('boom')
+            },
+          },
+        ],
+        runs: [],
+        day: '',
+        fired: [],
+        missed: [],
+      }),
+    ).toBeNull()
+  })
+
+  it('桌面端 add / toggle / remove 串行走桥落盘；回传相同快照不重复赋值，改动过的回传会回填', async () => {
+    const save = vi.fn(async (s: CronSnapshot) => s)
+    const onWriteError = vi.fn()
+    const { cron } = makeCron({ bridge: { save }, onWriteError })
+    cron.add({ prompt: '早安', time: '09:00', providerId: 'p1' })
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    expect(onWriteError).toHaveBeenLastCalledWith(null)
+    const id = cron.tasks.value[0]!.id
+    cron.toggle(id)
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    expect(save.mock.calls[1]![0].tasks[0]!.enabled).toBe(false)
+    // 桥回传改过的权威快照 ⇒ 回填到内存（Rust 清洗后的结果就是真相）
+    save.mockResolvedValueOnce({
+      ...save.mock.calls[1]![0],
+      tasks: [{ ...cron.tasks.value[0]!, prompt: '润色后', enabled: true }],
+    })
+    cron.toggle(id)
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(3))
+    await vi.waitFor(() => expect(cron.tasks.value[0]!.prompt).toBe('润色后'))
+    cron.remove(id)
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(4))
+    expect(save.mock.calls[3]![0].tasks).toEqual([])
+    expect(save.mock.calls[3]![0].runs).toEqual([])
+  })
+
+  it('旧回传 / 旧失败被忽略，只有最新一次写回填；最新成功会清掉错误横幅', async () => {
+    const d1 = deferred<CronSnapshot>()
+    const d2 = deferred<CronSnapshot>()
+    const save = vi.fn(async (s: CronSnapshot) => s)
+    save.mockReturnValueOnce(d1.promise).mockReturnValueOnce(d2.promise)
+    const onWriteError = vi.fn()
+    const { cron } = makeCron({ bridge: { save }, onWriteError })
+    cron.add({ prompt: '第一条', time: '09:00', providerId: 'p1' })
+    cron.toggle(cron.tasks.value[0]!.id)
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    const snap1 = save.mock.calls[0]![0]
+    d1.resolve({ ...snap1, tasks: snap1.tasks.map((t) => ({ ...t, prompt: '旧回传' })) })
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    expect(cron.tasks.value[0]!.prompt, '旧回传不能覆盖新状态').toBe('第一条')
+    const snap2 = save.mock.calls[1]![0]
+    expect(snap2.tasks[0]!.enabled).toBe(false)
+    d2.resolve({ ...snap2, tasks: snap2.tasks.map((t) => ({ ...t, prompt: '新回传', enabled: true })) })
+    await vi.waitFor(() => expect(cron.tasks.value[0]!.prompt).toBe('新回传'))
+    expect(cron.tasks.value[0]!.enabled).toBe(true)
+    expect(onWriteError).toHaveBeenLastCalledWith(null)
+  })
+
+  it('旧失败被忽略不弹错；最新失败报错（含文档名），下一次成功后清空', async () => {
+    const d1 = deferred<CronSnapshot>()
+    const d2 = deferred<CronSnapshot>()
+    const save = vi.fn(async (s: CronSnapshot) => s)
+    save.mockReturnValueOnce(d1.promise).mockReturnValueOnce(d2.promise)
+    const onWriteError = vi.fn()
+    const { cron } = makeCron({ bridge: { save }, onWriteError })
+    cron.add({ prompt: '第一条', time: '09:00', providerId: 'p1' })
+    cron.toggle(cron.tasks.value[0]!.id)
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    d1.reject(new Error('旧失败'))
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2))
+    expect(onWriteError).not.toHaveBeenCalled()
+    const snap2 = save.mock.calls[1]![0]
+    d2.resolve(snap2)
+    await vi.waitFor(() => expect(onWriteError).toHaveBeenCalledWith(null))
+
+    save.mockRejectedValueOnce(new Error('磁盘满了'))
+    cron.add({ prompt: '第二条', time: '10:00', providerId: 'p1' })
+    await vi.waitFor(() =>
+      expect(onWriteError).toHaveBeenLastCalledWith(expect.stringContaining('磁盘满了')),
+    )
+    expect(onWriteError.mock.calls.at(-1)![0]).toContain(CRON_DOC_KEY)
+    expect(cron.tasks.value).toHaveLength(2)
+    save.mockResolvedValueOnce({
+      tasks: cron.tasks.value,
+      runs: [],
+      day: '',
+      fired: [],
+      missed: [],
+    })
+    cron.toggle(cron.tasks.value[0]!.id)
+    await vi.waitFor(() => {
+      expect(onWriteError.mock.calls.at(-1)).toEqual([null])
+    })
+  })
+
+  it('桥回传形状不对被忽略；桥抛错时 onWriteError 自己再抛也不拖死写链', async () => {
+    const save = vi.fn(async () => null as unknown as CronSnapshot)
+    const onWriteError = vi.fn()
+    const { cron } = makeCron({ bridge: { save }, onWriteError })
+    cron.add({ prompt: '早安', time: '09:00', providerId: 'p1' })
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(onWriteError).toHaveBeenLastCalledWith(null))
+    expect(cron.tasks.value).toHaveLength(1)
+
+    const badSave = vi.fn(async () => {
+      throw new Error('写失败')
+    })
+    const thrower = vi.fn(() => {
+      throw new Error('回调也炸')
+    })
+    const h = makeCron({ bridge: { save: badSave }, onWriteError: thrower })
+    h.cron.add({ prompt: '一', time: '09:00', providerId: 'p1' })
+    h.cron.add({ prompt: '二', time: '10:00', providerId: 'p1' })
+    await vi.waitFor(() => expect(badSave).toHaveBeenCalledTimes(2))
+    expect(thrower).toHaveBeenCalled()
+  })
+
+  it('tick 到点的 fired 经桥落盘；没有 provider 的执行失败同样经桥落盘', async () => {
+    const save = vi.fn(async (s: CronSnapshot) => s)
+    const { cron } = makeCron({ seed: seedTask(), bridge: { save } })
+    cron.tick()
+    await vi.waitFor(() => expect(save).toHaveBeenCalled())
+    expect(save.mock.calls[0]![0]).toMatchObject({ tasks: [{ id: 'c1' }], fired: ['c1'] })
+    FakeChannel.last!.onmessage!({ delta: '好了', done: true })
+    await vi.waitFor(() => expect(save.mock.calls.length).toBeGreaterThanOrEqual(2))
+
+    invoke.mockClear()
+    const save2 = vi.fn(async (s: CronSnapshot) => s)
+    const h = makeCron({ seed: seedTask(), providers: () => [], bridge: { save: save2 } })
+    h.cron.tick()
+    await vi.waitFor(() => expect(save2).toHaveBeenCalled())
+    expect(save2.mock.calls[0]![0].runs[0]).toMatchObject({ taskId: 'c1', status: 'error' })
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
+  it('本地写路径 storage.set 抛错被吞掉（由适配器自己的 error 通道报）；拒收不调桥', () => {
+    const storage = {
+      get: () => null,
+      set: () => {
+        throw new Error('quota')
+      },
+    }
+    const cron = createCron({
+      storage,
+      now: () => new Date(fake.getTime()),
+      providers: () => [{ id: 'p1' }],
+    })
+    expect(() => cron.add({ prompt: '早安', time: '09:00', providerId: 'p1' })).not.toThrow()
+    const save = vi.fn(async (s: CronSnapshot) => s)
+    const h = makeCron({ bridge: { save } })
+    expect(h.cron.add({ prompt: '  ', time: '09:00', providerId: 'p1' }).length).toBeGreaterThan(0)
+    expect(save).not.toHaveBeenCalled()
   })
 })

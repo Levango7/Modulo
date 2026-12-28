@@ -665,6 +665,110 @@
     return { flows, runs }
   }
 
+  /** F-48：定时任务域写命令的桩（与 ai::cron::cron_save 同形） */
+  const CRON_STUB_KEY = 'modulo.__stubdoc.modulo.cron.v1'
+  const CRON_STUB_PROMPT_MAX = 4000
+  const CRON_STUB_RUN_ERROR_HIDDEN = '出错了（细节已隐去，请检查模型服务设置）'
+  const crNum = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+  const crClipErr = (text) => {
+    const s = String(text).trim()
+    if (!s || /^(（(?:地址|路径)已隐去）)+$/.test(s)) return CRON_STUB_RUN_ERROR_HIDDEN
+    const chars = Array.from(s)
+    if (chars.length <= 300) return s
+    let cut = chars.slice(0, 300).join('')
+    const open = cut.lastIndexOf('（')
+    if (open >= 0 && ['（地址已隐去）', '（路径已隐去）'].some((p) => p.startsWith(cut.slice(open)))) cut = cut.slice(0, open)
+    return `${cut}…（错误信息已截断）`
+  }
+  const crWeekday = (v) => {
+    if (v === undefined) return { ok: true, val: undefined }
+    if (!Array.isArray(v)) return { ok: false }
+    const set = new Set()
+    for (const d of v) {
+      if (typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6) set.add(d)
+    }
+    const out = [...set].sort((a, b) => a - b)
+    if (v.length > 0 && out.length === 0) return { ok: false }
+    return { ok: true, val: out.length ? out : undefined }
+  }
+  const crMonthday = (v) => {
+    if (v === undefined) return { ok: true, val: undefined }
+    if (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 31) return { ok: true, val: v }
+    return { ok: false }
+  }
+  const crTask = (v, taken) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+    if (typeof v.id !== 'string' || !v.id || taken.has(v.id)) return null
+    if (typeof v.prompt !== 'string') return null
+    const prompt = v.prompt.trim()
+    if (!prompt || prompt.length > CRON_STUB_PROMPT_MAX) return null
+    if (typeof v.time !== 'string' || !/^([01]\d|2[0-3]):([0-5]\d)$/.test(v.time.trim())) return null
+    const wd = crWeekday(v.weekday)
+    if (!wd.ok) return null
+    const md = crMonthday(v.monthday)
+    if (!md.ok) return null
+    taken.add(v.id)
+    const out = {
+      id: v.id,
+      prompt,
+      time: v.time.trim(),
+    }
+    if (wd.val !== undefined) out.weekday = wd.val
+    if (md.val !== undefined) out.monthday = md.val
+    out.providerId = typeof v.providerId === 'string' ? v.providerId : ''
+    out.enabled = v.enabled !== false
+    out.createdAt = crNum(v.createdAt)
+    return out
+  }
+  const crSlot = (prompt) => prompt.replace(/[\u200B-\u200D\uFEFF]/g, '')
+  const crRun = (v, i) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+    if (typeof v.taskId !== 'string') return null
+    const status = v.status === 'ok' || v.status === 'error' || v.status === 'missed' ? v.status : null
+    if (!status) return null
+    const out = {
+      id: typeof v.id === 'string' && v.id ? v.id : `r-fallback-${i}`,
+      taskId: v.taskId,
+      at: crNum(v.at),
+      status,
+    }
+    if (typeof v.text === 'string') out.text = v.text
+    if (status !== 'ok' && typeof v.error === 'string') out.error = crClipErr(v.error)
+    if (typeof v.convId === 'string' && v.convId) out.convId = v.convId
+    return out
+  }
+  const crSave = (args) => {
+    const taken = new Set()
+    const slots = new Set()
+    const tasks = []
+    if (Array.isArray(args?.tasks)) {
+      for (const row of args.tasks) {
+        const t = crTask(row, taken)
+        if (t) {
+          const key = `${t.time}\u0000${crSlot(t.prompt)}`
+          if (!slots.has(key)) {
+            slots.add(key)
+            tasks.push(t)
+          }
+        }
+        if (tasks.length >= 8) break
+      }
+    }
+    const runs = []
+    if (Array.isArray(args?.runs)) {
+      for (let i = 0; i < args.runs.length; i++) {
+        const r = crRun(args.runs[i], i)
+        if (r) runs.push(r)
+        if (runs.length >= 20) break
+      }
+    }
+    const day = typeof args?.day === 'string' ? args.day : ''
+    const fired = Array.isArray(args?.fired) ? args.fired.filter((x) => typeof x === 'string') : []
+    const missed = Array.isArray(args?.missed) ? args.missed.filter((x) => typeof x === 'string') : []
+    localStorage.setItem(CRON_STUB_KEY, JSON.stringify({ schemaVersion: 1, tasks, runs, day, fired, missed }))
+    return { tasks, runs, day, fired, missed }
+  }
+
   /** 记账时把 Channel 换成占位串：Channel 带私有字段，跨 evaluate 序列化会直接抛 */
   const sanitizeArgs = (args) => {
     if (!args || typeof args !== 'object') return args
@@ -817,6 +921,9 @@
       // —— F-45 工作流域写命令（与 ai::workflow::workflow_save 同形）——
       case 'workflow_save':
         return Promise.resolve(wfSave(args))
+      // —— F-48 定时任务域写命令（与 ai::cron::cron_save 同形）——
+      case 'cron_save':
+        return Promise.resolve(crSave(args))
       case 'ai_providers': {
         let doc = {}
         try {
