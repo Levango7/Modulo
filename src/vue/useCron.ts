@@ -52,6 +52,10 @@ interface RuntimeState {
 
 export interface CronOptions {
   storage?: StorageAdapter
+  /** 桌面端 Rust 写路径桥；不给 = 本地 storage.set（web / 单测） */
+  bridge?: CronBridge
+  /** 远端写失败 / 恢复通知（App 写进 storage.error；不给 = 静默，与本地写失败由适配器报错同语义） */
+  onWriteError?: (message: string | null) => void
   /** 测试缝：注入时钟；生产不传 = 真实时间 */
   now?: () => Date
   /** 执行时解析模型服务（读启动时 hydrate 的 ai-settings 镜像，零 IO） */
@@ -102,6 +106,58 @@ export interface CronApi {
  */
 export type CronViewApi = Pick<CronApi, 'tasks' | 'runs' | 'add' | 'remove' | 'toggle'>
 
+/** 落盘/回传的整份定时任务快照（tasks + runs + 当日调度状态，与 `modulo.cron.v1` 同形） */
+export interface CronSnapshot {
+  tasks: CronTask[]
+  runs: CronRun[]
+  day: string
+  fired: string[]
+  missed: string[]
+}
+
+export interface CronBridge {
+  save(snapshot: CronSnapshot): Promise<CronSnapshot>
+}
+
+/** 桌面端 Rust 命令桥（字面 invoke —— `scripts/cmd-surface.mjs` 只认字面）。 */
+export const tauriCronBridge: CronBridge = {
+  save: (snapshot) =>
+    invoke<CronSnapshot>('cron_save', {
+      tasks: snapshot.tasks,
+      runs: snapshot.runs,
+      day: snapshot.day,
+      fired: snapshot.fired,
+      missed: snapshot.missed,
+    }),
+}
+
+/** Rust 权威快照守卫：形状不对返回 null（桥是外部输入，不信任）；深层复用 `parseCronDoc` */
+export function cleanAuthoritative(next: unknown): CronSnapshot | null {
+  if (!next || typeof next !== 'object') return null
+  const o = next as Record<string, unknown>
+  if (
+    !Array.isArray(o.tasks) ||
+    !Array.isArray(o.runs) ||
+    typeof o.day !== 'string' ||
+    !Array.isArray(o.fired) ||
+    !Array.isArray(o.missed)
+  ) {
+    return null
+  }
+  try {
+    const doc = parseCronDoc(JSON.stringify({ schemaVersion: 1, tasks: o.tasks, runs: o.runs }))
+    return {
+      tasks: doc.tasks,
+      runs: doc.runs,
+      day: o.day,
+      fired: o.fired.filter((x): x is string => typeof x === 'string'),
+      missed: o.missed.filter((x): x is string => typeof x === 'string'),
+    }
+  } catch {
+    return null
+  }
+}
+
 export function createCron(opts: CronOptions = {}): CronApi {
   const clock = opts.now ?? (() => new Date())
   const raw = opts.storage?.get(CRON_DOC_KEY) ?? null
@@ -123,15 +179,74 @@ export function createCron(opts: CronOptions = {}): CronApi {
     /* parseCronDoc 已兜住主文档；这三个字段读不到就当全新一天 */
   }
 
-  const persist = (): void => {
-    try {
-      opts.storage?.set(
-        CRON_DOC_KEY,
-        JSON.stringify({ schemaVersion: 1, tasks: tasks.value, runs: runs.value, ...sched.value }),
-      )
-    } catch {
-      /* 写失败由存储适配器自己的 error 通道报 */
+  const snapshot = (): CronSnapshot => ({
+    tasks: JSON.parse(JSON.stringify(tasks.value)) as CronTask[],
+    runs: JSON.parse(JSON.stringify(runs.value)) as CronRun[],
+    day: sched.value.day,
+    fired: [...sched.value.fired],
+    missed: [...sched.value.missed],
+  })
+
+  /** 回填 Rust 返回的权威快照（形状不对 / 深层清洗失败就忽略） */
+  function applyAuthoritative(next: unknown): void {
+    const clean = cleanAuthoritative(next)
+    if (!clean) return
+    const changed =
+      JSON.stringify([tasks.value, runs.value, sched.value]) !==
+      JSON.stringify([
+        clean.tasks,
+        clean.runs,
+        { day: clean.day, fired: clean.fired, missed: clean.missed },
+      ])
+    if (!changed) return
+    tasks.value = clean.tasks
+    runs.value = clean.runs
+    sched.value = { day: clean.day, fired: clean.fired, missed: clean.missed }
+  }
+
+  /**
+   * 写盘。本地（web）保持同步 `storage.set`；桌面端经桥串行写（同一键的写按发起顺序落盘），
+   * 只有最新一次写的权威回传才回填镜像，旧回传 / 旧失败忽略。
+   */
+  const onWriteError = opts.onWriteError ?? (() => {})
+  let writeRev = 0
+  let writeChain: Promise<void> = Promise.resolve()
+  const persist = (): Promise<void> => {
+    const snap = snapshot()
+    const bridge = opts.bridge
+    if (!bridge) {
+      try {
+        opts.storage?.set(
+          CRON_DOC_KEY,
+          JSON.stringify({
+            schemaVersion: 1,
+            tasks: snap.tasks,
+            runs: snap.runs,
+            day: snap.day,
+            fired: snap.fired,
+            missed: snap.missed,
+          }),
+        )
+      } catch {
+        /* 写失败由存储适配器自己的 error 通道报 */
+      }
+      return Promise.resolve()
     }
+    const rev = ++writeRev
+    writeChain = writeChain
+      .then(async () => {
+        try {
+          const authoritative = await bridge.save(snap)
+          if (rev !== writeRev) return
+          applyAuthoritative(authoritative)
+          onWriteError(null)
+        } catch (e) {
+          if (rev !== writeRev) return
+          onWriteError(`「${CRON_DOC_KEY}」没能写入磁盘：${String(e)}。当前改动只在内存里，重启会丢。`)
+        }
+      })
+      .catch(() => {})
+    return writeChain
   }
 
   function record(
@@ -169,10 +284,10 @@ export function createCron(opts: CronOptions = {}): CronApi {
     const pick = pickProvider(task.providerId)
     if (!pick.ok) {
       record(task.id, 'error', undefined, pick.reason)
-      persist()
       // 找不到 provider 也是「这次触发发生过」：同样在任务账本留一条 failed（给了 tasks 才记）
       const orphan = opts.tasks?.start(task.prompt)
       if (orphan) opts.tasks?.settle(orphan.id, 'failed')
+      await persist()
       return
     }
     const provider = pick.id
@@ -185,7 +300,7 @@ export function createCron(opts: CronOptions = {}): CronApi {
       }))
       if (r.error !== undefined) record(task.id, 'error', r.text || undefined, r.error, r.conversationId ?? null)
       else record(task.id, 'ok', r.text, undefined, r.conversationId ?? null)
-      persist()
+      await persist()
       return
     }
     /** 调度统一的账本条目：这一次触发 = 一条任务；成功 / 失败跟着本次运行的收尾一起结算。 */
@@ -202,7 +317,7 @@ export function createCron(opts: CronOptions = {}): CronApi {
       if (failed !== null) record(task.id, 'error', full || undefined, failed, conversationId)
       else record(task.id, 'ok', full, undefined, conversationId)
       if (ledgerTask) opts.tasks?.settle(ledgerTask.id, failed !== null ? 'failed' : 'done')
-      persist()
+      void persist()
     }
     // 事件流（F-15 P1a §2.2）：解析只走 `normalizeEvent`，收尾只认 `done`。
     // 定时任务不带 tools（工具面只在对话坞）；第三十九笔起注只读版面简报（system 块）。
@@ -276,7 +391,7 @@ export function createCron(opts: CronOptions = {}): CronApi {
       started.push(t)
       void execute(t)
     }
-    if (toMiss.length || due.length) persist()
+    if (toMiss.length || due.length) void persist()
     return started
   }
 
@@ -308,20 +423,20 @@ export function createCron(opts: CronOptions = {}): CronApi {
       const r = addTask(tasks.value, picked, clock().getTime())
       tasks.value = r.tasks
       // 有实际入库才落盘（一次全是拒收的提交不必空写一遍）
-      if (tasks.value.length !== before) persist()
+      if (tasks.value.length !== before) void persist()
       return r.rejected
     },
     remove(id) {
       tasks.value = removeTask(tasks.value, id)
       // 任务删了，它的运行记录也一起清（列表里挂着死任务的记录只会让人误会还能点）
       runs.value = runs.value.filter((r) => r.taskId !== id).slice(0, CRON_RUNS_MAX)
-      persist()
+      void persist()
     },
     toggle(id) {
       const t = tasks.value.find((x) => x.id === id)
       if (!t) return
       tasks.value = setTaskEnabled(tasks.value, id, !t.enabled)
-      persist()
+      void persist()
     },
     tick,
     start,

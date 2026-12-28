@@ -69,7 +69,8 @@ import {
 import { createAiSessions } from './vue/useAiSessions'
 import { createKnowledge, createKnowledgeRemote } from './vue/useKnowledge'
 import { createMemory, createMemoryRemote } from './vue/useMemory'
-import { createCron } from './vue/useCron'
+import { CRON_DOC_KEY } from './vue/cron'
+import { createCron, tauriCronBridge } from './vue/useCron'
 import { createTasks } from './vue/useTasks'
 import {
   createScheduledRunner,
@@ -803,6 +804,12 @@ const runScheduled: ScheduledRunAgent = (prompt, providerId) =>
 
 const cron = createCron({
   storage,
+  // F-48：桌面端落盘走 Rust `cron_save`（结构清洗 + 原子写）；web 端保持本地 storage.set。
+  bridge: isDesktop ? tauriCronBridge : undefined,
+  onWriteError: (message) => {
+    if (message) storage.error.value = message
+    else if (storage.error.value?.startsWith(`「${CRON_DOC_KEY}」`)) storage.error.value = null
+  },
   providers: () => aiSettings.providers.value,
   canRun: () => isDesktop,
   brief: aiBrief,

@@ -250,7 +250,8 @@ schema 预留 `owner` / `revision` / `externalRunId`：一旦节点执行，任�
    的 enqueue / remove / takeNext 下沉 Rust，见 §12.188）；**F-44（2026-12-27）** 续做提醒域
    （`modulo.reminders.v1` 设置 + 当日已提醒集合下沉 Rust `reminders_save`，见 §12.190）；
    **F-45（2026-12-28）** 续做工作流域（`modulo.workflow.v1` flows + runs 下沉 Rust
-   `workflow_save`，见 §12.191）；
+   `workflow_save`，见 §12.191）；**F-48（2026-12-28）** 续做定时任务域（`modulo.cron.v1`
+   tasks + runs + day/fired/missed 整份下沉 Rust `cron_save`，见 §12.194）；
    卡片 / 版面 / 任务账本等其余域仍在 TS，属独立迁移，
    不改变审批语义，也不宣称判据④成立。）
 2. **本机文件 / 命令 / 网页工具**：做不做、由谁执行（MCP server / 新 Rust 网关 / 节点）、
