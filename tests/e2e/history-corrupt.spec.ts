@@ -81,7 +81,7 @@ const bannerText = (page: Page): Promise<string> =>
   page.evaluate(() => document.querySelector('[data-history-corrupt]')?.textContent ?? '')
 
 describe.skipIf(skip)('F-47 历史坏档 UI 提示 + 恢复入口', () => {
-  it('两份留档：坏 JSON 恢复失败；可解析恢复并入历史并从留档消失；刷新后仍在', async () => {
+  it('三份留档：全坏条目 / 坏 JSON 恢复失败；可解析恢复并入历史并从留档消失；刷新后仍在', async () => {
     const url = process.env.MODULO_URL ?? 'http://localhost:1430'
     const valid = JSON.stringify({
       conversations: [
@@ -95,13 +95,25 @@ describe.skipIf(skip)('F-47 历史坏档 UI 提示 + 恢复入口', () => {
     })
     const { page, errs, close } = await openPage(url, {
       '1700000000': valid,
+      '1700000050': JSON.stringify({ conversations: [{ id: 1 }] }),
       '1700000100': '{broken json',
     })
     await page.waitForSelector('[data-history-corrupt]', { timeout: 15000 })
-    expect(await count(page, '[data-history-corrupt] li')).toBe(2)
+    expect(await count(page, '[data-history-corrupt] li')).toBe(3)
     const text = await bannerText(page)
     expect(text).toContain('history.corrupt-1700000000.json')
+    expect(text).toContain('history.corrupt-1700000050.json')
     expect(text).toContain('history.corrupt-1700000100.json')
+
+    // 全坏条目（数组在但字段全解析不出）：不判成功、不动盘、留档仍在
+    await clickRow(page, 'history.corrupt-1700000050.json', 'restore')
+    await page.waitForFunction(
+      () => (document.querySelector('[data-history-notice]')?.textContent ?? '').includes('都解析不出来'),
+      { timeout: 10000 },
+    )
+    expect(await noticeText(page)).toContain('留档里有 1 条对话，但都解析不出来')
+    expect(await count(page, '[data-history-corrupt] li')).toBe(3)
+    expect(await count(page, '[data-session]')).toBe(0)
 
     // 坏 JSON：尝试恢复 → 人话失败提示、不碰列表、留档仍在
     await clickRow(page, 'history.corrupt-1700000100.json', 'restore')
@@ -110,7 +122,7 @@ describe.skipIf(skip)('F-47 历史坏档 UI 提示 + 恢复入口', () => {
       { timeout: 10000 },
     )
     expect(await noticeText(page)).toContain('不是能解析的对话历史')
-    expect(await count(page, '[data-history-corrupt] li')).toBe(2)
+    expect(await count(page, '[data-history-corrupt] li')).toBe(3)
     expect(await count(page, '[data-session]')).toBe(0)
 
     // 可解析留档：恢复 → 会话出现、该留档从列表消失、提示条报恢复条数
@@ -123,21 +135,22 @@ describe.skipIf(skip)('F-47 历史坏档 UI 提示 + 恢复入口', () => {
     expect(await page.evaluate(() => document.querySelector('[data-session="c-restored"]')?.textContent ?? '')).toContain(
       '恢复的会话',
     )
-    expect(await count(page, '[data-history-corrupt] li')).toBe(1)
+    expect(await count(page, '[data-history-corrupt] li')).toBe(2)
     expect(await bannerText(page)).not.toContain('history.corrupt-1700000000.json')
 
     const calls = await page.evaluate(
       () =>
         (window as unknown as { __STUB_CALLS__?: { cmd: string; args?: Record<string, unknown> }[] }).__STUB_CALLS__ ?? [],
     )
-    expect(calls.filter((c) => c.cmd === 'ai_history_corrupt_restore')).toHaveLength(2)
+    expect(calls.filter((c) => c.cmd === 'ai_history_corrupt_restore')).toHaveLength(3)
 
-    // 刷新：会话仍在（落盘），坏 JSON 留档仍提示；不会因重新种子把已恢复的留档又种回来
+    // 刷新：会话仍在（落盘），两份坏留档仍提示；不会因重新种子把已恢复的留档又种回来
     await page.reload({ waitUntil: 'networkidle2' })
     await enterWorkbench(page)
     await page.waitForSelector('[data-session="c-restored"]', { timeout: 15000 })
     await page.waitForSelector('[data-history-corrupt]', { timeout: 15000 })
-    expect(await count(page, '[data-history-corrupt] li')).toBe(1)
+    expect(await count(page, '[data-history-corrupt] li')).toBe(2)
+    expect(await bannerText(page)).toContain('history.corrupt-1700000050.json')
     expect(await bannerText(page)).toContain('history.corrupt-1700000100.json')
     expect(errs).toEqual([])
     await close()

@@ -223,8 +223,8 @@ function when(at: number): string {
 
 onMounted(async () => {
   await sessions.refresh()
-  // F-47：列表读取会先触发坏档隔离，之后再看有没有留档需要提示 / 恢复
-  await sessions.refreshCorrupt()
+  // F-47：坏档留档只有桌面壳有（web 没有历史文件）；web 调这条命令只会失败并常驻错误提示
+  if (isDesktop) await sessions.refreshCorrupt()
 })
 </script>
 

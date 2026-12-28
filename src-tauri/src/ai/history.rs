@@ -8,6 +8,7 @@
 //! 版面 / 方案册 / 卡片内容与非敏感设置；历史含对话原文，体积与隐私都不该顺手带走。
 //! 一键清除已落地为 `ai_history_clear`（D-11，Spec §6），幂等，与 delete 共用 HISTORY_LOCK。
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -87,11 +88,17 @@ pub struct CorruptHistoryInfo {
 }
 
 /// F-47：恢复留档的结果（`ai_history_corrupt_restore`）。
-#[derive(Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryRestoreOut {
-    /// 这次从留档新并入的对话条数（按 id 去重；当前已有的 id 以当前为准）
+    /// 这次从留档真正并入且 trim 后仍留在历史里的对话条数
     pub restored: usize,
+    /// 留档里与当前历史同 id 而跳过的条数（当前优先）
+    pub existing: usize,
+    /// 并入了但因 `MAX_CONVERSATIONS` 上限又被 trim 掉的条数（留档会保留）
+    pub dropped: usize,
+    /// 留档里存在但解析不出来的坏条目数（>0 时留档会保留）
+    pub malformed: usize,
     /// 合并并 trim 后的历史总条数
     pub total: usize,
 }
@@ -177,6 +184,18 @@ fn corrupt_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     Ok(ai_dir(app)?.join(name))
 }
 
+/// F-47：留档原文里 `conversations` 数组的原始条数（坏条目也算）—— 用来区分
+/// 「数组里全是坏条目」与「数组本来就是空的」。
+fn archive_raw_count(text: &str) -> Option<usize> {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|v| {
+            v.get("conversations")
+                .and_then(serde_json::Value::as_array)
+                .map(|a| a.len())
+        })
+}
+
 fn read_history(app: &AppHandle) -> Result<HistoryDoc, String> {
     let path = history_path(app)?;
     let meta = match fs::metadata(&path) {
@@ -207,7 +226,7 @@ fn quarantine_history(path: &std::path::Path) -> Result<(), String> {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let target = path.with_file_name(format!("history.corrupt-{now}.json"));
+    let target = path.with_file_name(format!("{CORRUPT_PREFIX}{now}{CORRUPT_SUFFIX}"));
     fs::rename(path, &target).map_err(|e| format!("坏掉的历史文件移走失败: {e}"))
 }
 
@@ -249,19 +268,37 @@ fn trim_doc(doc: &mut HistoryDoc) {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct MergeStats {
+    restored: usize,
+    existing: usize,
+    dropped: usize,
+}
+
 /// F-47：把留档里解析出的对话并入当前历史；同 id 以当前为准，缺的追加，最后再 trim。
-/// 返回这次新并入的条数（当前已有同 id 不算）。
-fn merge_recovered(current: &mut HistoryDoc, recovered: HistoryDoc) -> usize {
-    let mut restored = 0;
+/// 返回真实统计（`restored` 只算 trim 后仍在历史里的新增；被上限 trim 掉的记 `dropped`）。
+fn merge_recovered(current: &mut HistoryDoc, recovered: HistoryDoc) -> MergeStats {
+    let mut current_ids: HashSet<String> =
+        current.conversations.iter().map(|c| c.id.clone()).collect();
+    let mut added: Vec<String> = Vec::new();
+    let mut existing = 0;
     for c in recovered.conversations {
-        if current.conversations.iter().any(|x| x.id == c.id) {
+        if !current_ids.insert(c.id.clone()) {
+            existing += 1;
             continue;
         }
+        added.push(c.id.clone());
         current.conversations.push(c);
-        restored += 1;
     }
     trim_doc(current);
-    restored
+    let final_ids: HashSet<String> = current.conversations.iter().map(|c| c.id.clone()).collect();
+    let restored = added.iter().filter(|id| final_ids.contains(*id)).count();
+    let dropped = added.len() - restored;
+    MergeStats {
+        restored,
+        existing,
+        dropped,
+    }
 }
 
 /// 原子写（tmp + rename，同 storage.rs 纪律）。调用方必须已持 HISTORY_LOCK
@@ -480,19 +517,40 @@ pub fn ai_history_corrupt_list(app: AppHandle) -> Result<Vec<CorruptHistoryInfo>
     Ok(out)
 }
 
-/// F-47：读一份坏档留档的原文（供前端导出；文件名严格校验）。
-#[tauri::command]
-pub fn ai_history_corrupt_read(app: AppHandle, name: String) -> Result<String, String> {
-    let path = corrupt_path(&app, &name)?;
-    match fs::read_to_string(&path) {
+/// F-47：读留档原文前先量字节数（与 `read_history` 的 32 MiB 上限同一条线）——
+/// 超限文件不解进内存、不通过 IPC 传给前端，直接给可执行的人话（去数据目录手工处理）。
+fn read_corrupt_text_checked(path: &std::path::Path) -> Result<String, String> {
+    let meta = match fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err("找不到这份坏档留档".to_string())
+        }
+        Err(e) => return Err(format!("读坏档留档失败: {e}")),
+    };
+    if meta.len() > MAX_HISTORY_FILE_BYTES {
+        return Err(format!(
+            "这份留档有 {} 字节，超过历史文件 32 MiB 上限，界面不读取 / 不恢复；请直接从数据目录打开该文件手工抢救",
+            meta.len()
+        ));
+    }
+    match fs::read_to_string(path) {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err("找不到这份坏档留档".to_string()),
         Err(e) => Err(format!("读坏档留档失败: {e}")),
     }
 }
 
+/// F-47：读一份坏档留档的原文（供前端导出；文件名严格校验 + 32 MiB 上限）。
+#[tauri::command]
+pub fn ai_history_corrupt_read(app: AppHandle, name: String) -> Result<String, String> {
+    let path = corrupt_path(&app, &name)?;
+    read_corrupt_text_checked(&path)
+}
+
 /// F-47：尝试把坏档留档恢复进当前历史 —— 能解析（含逐条抢救）才合并；同 id 以当前为准；
-/// 原子写成功后才把留档改名 `.restored.json`（不再出现在坏档列表；失败不动留档）。
+/// 原子写成功后才把留档改名 `.restored.json`。
+/// 忠实统计：`restored` 只算 trim 后仍在历史里的新增；全坏条目 / 全被上限丢弃 → 报错且不动盘；
+/// 部分解析失败或部分被上限丢弃 → 写盘但**保留留档**（仍可导出 / 再次尝试）。
 #[tauri::command]
 pub fn ai_history_corrupt_restore(
     app: AppHandle,
@@ -500,30 +558,57 @@ pub fn ai_history_corrupt_restore(
 ) -> Result<HistoryRestoreOut, String> {
     let _guard = HISTORY_LOCK.lock().unwrap();
     let path = corrupt_path(&app, &name)?;
-    let text = match fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err("找不到这份坏档留档".to_string())
-        }
-        Err(e) => return Err(format!("读坏档留档失败: {e}")),
-    };
+    let text = read_corrupt_text_checked(&path)?;
+    let raw_count = archive_raw_count(&text);
     let Some(recovered) = parse_history(&text) else {
         return Err(
             "这份留档不是能解析的对话历史（JSON 已损坏或不是历史格式），无法自动恢复；可以先导出原文再手工抢救"
                 .to_string(),
         );
     };
+    let parsed_count = recovered.conversations.len();
+    let raw_count = raw_count.unwrap_or(parsed_count);
+    let malformed = raw_count.saturating_sub(parsed_count);
+    if raw_count > 0 && parsed_count == 0 {
+        return Err(format!(
+            "留档里有 {raw_count} 条对话，但都解析不出来（条目字段损坏），无法自动恢复；可以先导出原文再手工抢救"
+        ));
+    }
     let mut doc = read_history(&app)?;
-    let restored = merge_recovered(&mut doc, recovered);
+    let stats = merge_recovered(&mut doc, recovered);
+    if stats.restored == 0 && stats.dropped > 0 {
+        return Err(format!(
+            "当前历史已达 {MAX_CONVERSATIONS} 条上限，留档里的对话都比当前历史更旧，没能恢复（留档仍在）"
+        ));
+    }
+    // 写前量一次合并后的字节数：write_history 自身没有 32 MiB 拦截，若写进去，下一次
+    // read_history（refresh 立刻就会读）会把它再次隔离 —— 宁可这次就拒并说明原因。
+    let mut bounded = doc.clone();
+    trim_doc(&mut bounded);
+    let bytes = serde_json::to_vec(&bounded).map_err(|e| format!("序列化对话历史失败: {e}"))?;
+    if bytes.len() as u64 > MAX_HISTORY_FILE_BYTES {
+        return Err(format!(
+            "恢复后历史会超过 32 MiB 上限（合并后 {} 字节），没有写入；留档仍在，请先清理当前历史或导出留档后手工处理",
+            bytes.len()
+        ));
+    }
     write_history(&app, &doc)?;
     let total = doc.conversations.len();
-    let target = path.with_file_name(format!("{name}.restored.json"));
-    if target.exists() {
-        let _ = fs::remove_file(&target);
+    if malformed == 0 && stats.dropped == 0 {
+        let target = path.with_file_name(format!("{name}.restored.json"));
+        if target.exists() {
+            let _ = fs::remove_file(&target);
+        }
+        // 留档改名失败不影响已恢复的数据（下次列表仍会看到它，可再次恢复——同 id 不会重复）
+        let _ = fs::rename(&path, &target);
     }
-    // 留档改名失败不影响已恢复的数据（下次列表仍会看到它，可再次恢复——同 id 不会重复）
-    let _ = fs::rename(&path, &target);
-    Ok(HistoryRestoreOut { restored, total })
+    Ok(HistoryRestoreOut {
+        restored: stats.restored,
+        existing: stats.existing,
+        dropped: stats.dropped,
+        malformed,
+        total,
+    })
 }
 
 #[cfg(test)]
@@ -867,6 +952,13 @@ mod tests {
         ] {
             assert!(parse_corrupt_at(bad).is_none(), "{bad} 应被拒");
         }
+        // 全坏条目的数组也要能数出原始条数（供「全坏 → 不恢复」判断）
+        assert_eq!(
+            archive_raw_count(r#"{"conversations":[{"id":1}]}"#),
+            Some(1)
+        );
+        assert_eq!(archive_raw_count(r#"{"conversations":[]}"#), Some(0));
+        assert_eq!(archive_raw_count("{oops"), None);
     }
 
     #[test]
@@ -895,8 +987,16 @@ mod tests {
                 },
             ],
         };
-        let n = merge_recovered(&mut current, recovered);
-        assert_eq!(n, 1, "同 id 的 c1 不算新增");
+        let stats = merge_recovered(&mut current, recovered);
+        assert_eq!(
+            stats,
+            MergeStats {
+                restored: 1,
+                existing: 1,
+                dropped: 0
+            },
+            "同 id 的 c1 不算新增，记 existing"
+        );
         assert_eq!(current.conversations.len(), 2);
         assert_eq!(current.conversations[0].title, "当前版本");
         assert_eq!(current.conversations[1].id, "c2");
@@ -919,9 +1019,44 @@ mod tests {
                 messages: vec![],
             }],
         };
-        assert_eq!(merge_recovered(&mut full, recovered2), 1);
+        assert_eq!(
+            merge_recovered(&mut full, recovered2),
+            MergeStats {
+                restored: 1,
+                existing: 0,
+                dropped: 0
+            }
+        );
         assert_eq!(full.conversations.len(), MAX_CONVERSATIONS);
         assert!(full.conversations.iter().any(|c| c.id == "newest"));
         assert!(!full.conversations.iter().any(|c| c.id == "old0"));
+
+        // 新增的比当前 200 条都旧 ⇒ 被 trim 立刻丢掉：restored 必须是 0、dropped 记 1
+        let mut full2 = HistoryDoc::default();
+        for i in 0..MAX_CONVERSATIONS {
+            full2.conversations.push(Conversation {
+                id: format!("cur{i}"),
+                title: "cur".into(),
+                updated_at: 100 + i as u64,
+                messages: vec![],
+            });
+        }
+        let old = HistoryDoc {
+            conversations: vec![Conversation {
+                id: "ancient".into(),
+                title: "old".into(),
+                updated_at: 1,
+                messages: vec![],
+            }],
+        };
+        assert_eq!(
+            merge_recovered(&mut full2, old),
+            MergeStats {
+                restored: 0,
+                existing: 0,
+                dropped: 1
+            }
+        );
+        assert!(!full2.conversations.iter().any(|c| c.id == "ancient"));
     }
 }

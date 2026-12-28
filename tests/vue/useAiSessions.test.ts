@@ -69,6 +69,7 @@ describe('useAiSessions：refresh 与防双击', () => {
     const first = s.refresh()
     expect(s.loading.value).toBe(true)
     const second = s.refresh()
+    expect(second, '在途刷新返回同一笔 promise（restore 后 await 不会被提前丢回）').toBe(first)
     expect(invoke).toHaveBeenCalledTimes(1)
     resolveList([item()])
     await Promise.all([first, second])
@@ -308,7 +309,7 @@ describe('F-47：历史坏档留档的列表 / 恢复 / 导出', () => {
 
   it('restoreCorrupt 调 ai_history_corrupt_restore {name}，成功后刷列表与坏档并写成功提示', async () => {
     invoke
-      .mockResolvedValueOnce({ restored: 2, total: 3 })
+      .mockResolvedValueOnce({ restored: 2, existing: 0, dropped: 0, malformed: 0, total: 3 })
       .mockResolvedValueOnce([item({ id: 'c1' }), item({ id: 'c2' }), item({ id: 'c3' })])
       .mockResolvedValueOnce([])
     const s = createAiSessions()
@@ -329,13 +330,37 @@ describe('F-47：历史坏档留档的列表 / 恢复 / 导出', () => {
   })
 
   it('restoreCorrupt 恢复 0 条也有如实提示；失败写提示且不动当前列表 / 坏档', async () => {
-    invoke
-      .mockResolvedValueOnce({ restored: 0, total: 1 })
-      .mockResolvedValueOnce([item()])
-      .mockResolvedValueOnce([])
     const s = createAiSessions()
-    await s.restoreCorrupt('history.corrupt-1.json')
-    expect(s.historyNotice.value).toBe('留档里的对话都已存在（当前共 1 条）')
+    const cases: Array<{ out: Record<string, number>; want: string }> = [
+      {
+        out: { restored: 0, existing: 1, dropped: 0, malformed: 0, total: 1 },
+        want: '留档里的对话都已存在（当前共 1 条）',
+      },
+      {
+        out: { restored: 1, existing: 1, dropped: 2, malformed: 1, total: 5 },
+        want: '已从留档恢复 1 条对话（当前共 5 条），另有 1 条已存在，1 条解析失败，2 条因 200 条上限被丢弃；留档仍保留，可导出原文',
+      },
+      {
+        out: { restored: 0, existing: 0, dropped: 0, malformed: 0, total: 0 },
+        want: '没有并入新对话（当前共 0 条）',
+      },
+      {
+        out: { restored: 0, existing: 1, dropped: 0, malformed: 1, total: 2 },
+        want: '没有并入新对话（当前共 2 条），其中 1 条已存在，1 条解析失败；留档仍保留，可导出原文',
+      },
+      {
+        out: { restored: 0, existing: 1, dropped: 1, malformed: 0, total: 3 },
+        want: '没有并入新对话（当前共 3 条），其中 1 条已存在，1 条因 200 条上限被丢弃；留档仍保留，可导出原文',
+      },
+    ]
+    for (const [i, c] of cases.entries()) {
+      invoke
+        .mockResolvedValueOnce(c.out)
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+      await s.restoreCorrupt(`history.corrupt-${i}.json`)
+      expect(s.historyNotice.value, `case ${i}`).toBe(c.want)
+    }
 
     invoke.mockReset()
     invoke.mockRejectedValueOnce('这份留档不是能解析的对话历史')

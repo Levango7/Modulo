@@ -34,9 +34,12 @@ export interface CorruptHistory {
   size: number
 }
 
-/** F-47：`ai_history_corrupt_restore` 返回（Rust serde camelCase） */
+/** F-47：`ai_history_corrupt_restore` 返回（Rust serde camelCase；restored 已扣掉 trim 丢掉的新增） */
 export interface HistoryRestoreResult {
   restored: number
+  existing: number
+  dropped: number
+  malformed: number
   total: number
 }
 
@@ -102,17 +105,23 @@ export function createAiSessions(): AiSessionsApi {
   /** 最近一次 load 的序号：并发 load 时只有最后发起的那次能写 activeId / lastLoaded */
   let loadSeq = 0
 
-  async function refresh(): Promise<void> {
-    if (loading.value) return
+  let refreshing: Promise<void> | null = null
+  function refresh(): Promise<void> {
+    // 在途时重复调用等同一笔（restore 之后 await refresh 不能因 loading 被提前丢回）
+    if (refreshing) return refreshing
     loading.value = true
-    try {
-      items.value = await invoke<HistoryItem[]>('ai_history_list')
-      error.value = null
-    } catch (err) {
-      error.value = String(err)
-    } finally {
-      loading.value = false
-    }
+    refreshing = (async () => {
+      try {
+        items.value = await invoke<HistoryItem[]>('ai_history_list')
+        error.value = null
+      } catch (err) {
+        error.value = String(err)
+      } finally {
+        loading.value = false
+        refreshing = null
+      }
+    })()
+    return refreshing
   }
 
   async function refreshCorrupt(): Promise<void> {
@@ -128,10 +137,18 @@ export function createAiSessions(): AiSessionsApi {
     historyBusy.value = true
     try {
       const out = await invoke<HistoryRestoreResult>('ai_history_corrupt_restore', { name })
-      historyNotice.value =
-        out.restored > 0
-          ? `已从留档恢复 ${out.restored} 条对话（当前共 ${out.total} 条）`
-          : `留档里的对话都已存在（当前共 ${out.total} 条）`
+      let notice: string
+      if (out.restored > 0) notice = `已从留档恢复 ${out.restored} 条对话`
+      else if (out.existing > 0 && out.malformed === 0 && out.dropped === 0) notice = '留档里的对话都已存在'
+      else notice = '没有并入新对话'
+      notice += `（当前共 ${out.total} 条）`
+      if (out.existing > 0 && (out.restored > 0 || out.malformed > 0 || out.dropped > 0)) {
+        notice += out.restored > 0 ? `，另有 ${out.existing} 条已存在` : `，其中 ${out.existing} 条已存在`
+      }
+      if (out.malformed > 0) notice += `，${out.malformed} 条解析失败`
+      if (out.dropped > 0) notice += `，${out.dropped} 条因 200 条上限被丢弃`
+      if (out.malformed > 0 || out.dropped > 0) notice += '；留档仍保留，可导出原文'
+      historyNotice.value = notice
       error.value = null
       await refresh()
       await refreshCorrupt()

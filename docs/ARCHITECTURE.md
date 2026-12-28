@@ -80,7 +80,7 @@ F:\Nexus\Modulo\
 └─ docs\ARCHITECTURE.md
 ```
 
-上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-28 F-47 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **180 个文件**、单测 **3433 条**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.62%）、JS **860.63 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **316 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-28 F-47 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **180 个文件**、单测 **3433 条**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.63%）、JS **861.05 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **316 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 > **2026-10-12 说明（为什么数字从这里搬走了）**：上面那棵树原先在注释里带着三个规模数字> （`engine` 47 个文件 / `property` 5 条断言 / `e2e` 22 条），而**代码块里的数字挂不了门禁** ——
 > `docs-check` 认的是行尾的 `<!-- facts -->`，而这个标记放进代码块会**原样渲染成可见文本**。
 > 代价已经付过两次：批次 5 把单测推到 1091 条、文件推到 75 个、E2E 推到 26 条时，
@@ -434,7 +434,7 @@ MVP 先做 A1，A2 留一个 `projection.a2.test.ts` 做对照实验。不在没
 
 另外去掉了一处观感缺陷：编辑器标签条与卡片自身表头重复显示同一个名字（"便签 / 便签"），改为卡片在编辑态走 `chromeless`，每格只保留一层头部。
 
-当前状态（2026-12-28 F-47 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3433 条 / 180 个文件**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.62%）、JS **860.63 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **316 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+当前状态（2026-12-28 F-47 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3433 条 / 180 个文件**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.63%）、JS **861.05 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **316 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 
 上面那些交互断言原来只是我手动跑的脚本，等于没有防线。现在：
 
@@ -9381,26 +9381,35 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
 - **Rust 命令**（`ai/history.rs`，`lib.rs` 注册）：
   - `ai_history_corrupt_list` → `[{name, at, size}]`（只扫 `ai/` 下严格匹配
     `history.corrupt-<数字>.json` 的文件，新 → 旧；不合法文件名忽略）。
-  - `ai_history_corrupt_read(name)` → 原文（文件名先过 `parse_corrupt_at` 白名单校验，挡路径穿越）。
-  - `ai_history_corrupt_restore(name)` → 校验名 → `parse_history` 最佳努力解析（坏 JSON / 非历史
-    格式回人话错误，不动盘）→ 按 id 合并进当前历史（**当前已有同 id 以当前为准**，缺的追加，
-    `merge_recovered` 后 `trim_doc`）→ `write_history` 原子写 → 留档改名
-    `history.corrupt-<ts>.json.restored.json`（不再出现在列表；改名失败不影响已写数据）→
-    `{restored, total}`。
+  - `ai_history_corrupt_read(name)` → 原文（文件名先过 `parse_corrupt_at` 白名单校验，挡路径穿越；
+    超过 32 MiB 上限的留档**不读进内存**，直接回人话让用户去数据目录手工处理）。
+  - `ai_history_corrupt_restore(name)` → 校验名 + 32 MiB 上限 → 数 `conversations` 原始条数与
+    `parse_history` 最佳努力解析条数（原始数组非空但全解析不出 → 报错不动盘；非法 JSON 同理）→
+    按 id 合并进当前历史（**当前已有同 id 以当前为准**，缺的追加，`merge_recovered` 后 `trim_doc`）
+    → 忠实统计 `{restored, existing, dropped, malformed, total}`（`restored` 只算 trim 后仍留在历史
+    的新增；新增全被 200 条上限丢弃 → 报错不动盘）→ 序列化后若会超 32 MiB 则报错不写 →
+    `write_history` 原子写 → 仅在 `malformed == 0 && dropped == 0` 时把留档改名
+    `history.corrupt-<ts>.json.restored.json`（不再出现在列表；部分解析失败 / 部分被上限丢弃时
+    写盘但**保留留档**，仍可导出 / 再试）。
 - **前端**：`useAiSessions` 增 `corrupt / historyBusy / historyNotice / refreshCorrupt /
   restoreCorrupt / exportCorrupt`（`ai_history_corrupt_list / _read / _restore` 字面 invoke；
-  导出用 `downloadText(name, raw, 'text/plain;charset=utf-8')`）；`SessionRail` 启动
-  `await refresh()` 后再 `refreshCorrupt()`（列表读取会先触发坏档隔离）；`NoticeStrip` 增黄色
-  坏档条（每份留档一行：文件名 / 时间 / 字节 + 尝试恢复 + 导出原文）和回执条；`App.vue` 透传
-  props/events；`tauri-stub.js` 同形实现三命令（`modulo.__stubai.corrupt.<at>` 存原文）。
-- **判据**：Rust `ai::history` +2（坏档文件名白名单 / 恢复合并同 id 与 trim）→ **314 → 316 条**；
-  TS `useAiSessions.test.ts` 15 → 19（+4：refreshCorrupt / restore 成功 / restore 失败与 0 条 /
-  export 成功与失败）→ 单测 **3429 → 3433 条 / 180 文件**（3432 passed + 1 skipped）；E2E
-  **256 → 258 条**（新 `history-corrupt.spec.ts` 2 条：坏 JSON 恢复失败 + 可解析恢复 / 刷新仍在；
-  导出原文与命令断言）。
-- **数字**：E2E **258 条**、受测层分支覆盖 **95.62%** 不变、JS **858.16 → 860.63 kB**、
+  导出用 `downloadText(name, raw, 'text/plain;charset=utf-8')`；`refresh` 在途时返回同一笔
+  promise，restore 后的 `await refresh()` 不会被提前丢回）；`SessionRail` 启动 `await refresh()`
+  后**仅桌面壳**（`isDesktop`）再 `refreshCorrupt()`（web 没有历史文件，不能常驻错误条）；
+  `NoticeStrip` 增黄色坏档条（每份留档一行：文件名 / 时间 / 字节 + 尝试恢复 + 导出原文）和回执条
+  （按 `restored / existing / malformed / dropped` 逐项如实说；部分失败时说明留档仍保留）；
+  `App.vue` 透传 props/events；`tauri-stub.js` 同形实现三命令（`modulo.__stubai.corrupt.<at>`
+  存原文，返回同形五字段，`malformed/dropped` 时也保留留档）。
+- **判据**：Rust `ai::history` +2（坏档文件名白名单与原始条数 / 恢复合并统计（同 id existing、
+  trim 后 restored/dropped））→ **314 → 316 条**；TS `useAiSessions.test.ts` 15 → 19（+4：
+  refreshCorrupt / restore 成功 / restore 0 条与多种部分恢复文案 / export 成功与失败；分支覆盖
+  保持 100%）→ 单测 **3429 → 3433 条 / 180 文件**（3432 passed + 1 skipped）；E2E **256 → 258 条**
+  （新 `history-corrupt.spec.ts` 2 条：三份留档——全坏条目 / 坏 JSON 恢复失败 + 可解析恢复并
+  从留档消失 + reload 仍在；导出原文与命令断言）。
+- **数字**：E2E **258 条**、受测层分支覆盖 **95.62% → 95.63%**、JS **858.16 → 861.05 kB**、
   CSS **214.72 → 216.90 kB**、Rust **316 条**。
-- **边界（不得宣称）**：只认 `ai/history.corrupt-<数字>.json` 留档；完全坏掉的 JSON 不能自动恢复
-  （如实报错，只能导出原文手工抢救）；恢复是「按 id 合并且当前优先」，不是替换；留档恢复后改名
-  保留而非删除；trim 最旧消息无摘要、写后超 32 MiB 无硬拦（仍靠条数上限 + 超限即隔离）未改；
+- **边界（不得宣称）**：只认 `ai/history.corrupt-<数字>.json` 留档；完全坏掉的 JSON / 全坏条目
+  不能自动恢复（如实报错，只能导出原文手工抢救）；非 UTF-8 留档也无法经界面读取 / 导出（同走
+  数据目录）；超过 32 MiB 的留档拒绝在界面读取 / 恢复 / 导出；恢复是「按 id 合并且当前优先」，
+  不是替换；正常恢复的留档改名保留而非删除；trim 最旧消息无摘要、写后超 32 MiB 无硬拦未改；
   正常历史写入 / 合并 / 备份 / 同步语义未变。
