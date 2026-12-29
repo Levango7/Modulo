@@ -1,6 +1,6 @@
 # Modulo 现状（STATUS）
 
-> 更新：2026-12-29（master `c2f1fd1`，F-52 收口后）。**一页；先读这个。**
+> 更新：2026-12-30（master `d14c07e`，F-53 收口后）。**一页；先读这个。**
 > 本文只写「现在真实能做什么 / 不能做什么」，不写历史与愿景。定位正本是 [PRODUCT.md](PRODUCT.md)，
 > 架构是 [ARCHITECTURE.md](ARCHITECTURE.md)，逐刀变更见 [LOOP-V2.md](design/LOOP-V2.md) 与
 > [CHANGELOG.md](../CHANGELOG.md)。文中的判据与旧状态表（PRODUCT §1.2 等）**以本文为准**。
@@ -97,16 +97,16 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   `storage.error` 提示。
 - 任务页的「继续任务」只是把 `resumePrompt` 填进输入框，仍要用户点发送。
 - **Windows 安装包没有 Authenticode 签名**（SmartScreen 会提示未知发布者；更新包另有 minisign）。
-- 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（2026-12-29 master CI 259 条通过）。
-- 文档口径已于 F-51 对齐：PRODUCT §1.2 状态表同步到 2026-12-29、ARCHITECTURE 开头改为引擎层口径并保留历史注；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料（F-52 继续同步写路径说明）。
+- 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（2026-12-30 master CI 260 条通过）。
+- 文档口径已于 F-51 对齐：PRODUCT §1.2 状态表同步到 2026-12-29、ARCHITECTURE 开头改为引擎层口径并保留历史注；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料（F-52 / F-53 继续同步写路径说明）。
 
-## 验证现状（2026-12-29，master `c2f1fd1`）
+## 验证现状（2026-12-30，master `d14c07e`）
 
-- F-52 收口后的 master push run `52486052795` 全绿（verify / 桌面壳 / cargo audit；release / web 按设计 skipped；CodeQL `52486052925` success）。
-- `verify`：typecheck、单测 **3447 条 / 181 文件**（3446 passed + 1 skipped）、E2E **259 条**、受测层分支覆盖 **95.67%**、
-  构建 **JS 865.05 kB**、**CSS 216.90 kB**、docs-check、SBOM、拖拽预算、发布点门禁通过。
+- F-53 收口后的 master push run `52604124467` 全绿（verify / 桌面壳 / cargo audit；release / web 按设计 skipped；CodeQL `52604123826` success）。
+- `verify`：typecheck、单测 **3453 条 / 182 文件**（3452 passed + 1 skipped）、E2E **260 条**、受测层分支覆盖 **95.68%**、
+  构建 **JS 865.83 kB**、**CSS 216.90 kB**、docs-check、SBOM、拖拽预算、发布点门禁通过。
 - `桌面壳`：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`
-  （**325 条**，另有 2 条 `#[ignore]`）、`tauri build --no-bundle`、织布机运行时冒烟通过。
+  （**333 条**，另有 2 条 `#[ignore]`）、`tauri build --no-bundle`、织布机运行时冒烟通过。
 - `cargo audit`（2026-12-28 F-46）：zbus 6.8 → 6.9 修复 6.x 链；残留 `RUSTSEC-2026-0724`
   只在 Linux 专属的 zbus 5.19 链（tauri-plugin-notification / keyring→secret-service，
   Windows NSIS 不编译），已连同既有 3 条 zbus `unmaintained` 一并审阅豁免（见
