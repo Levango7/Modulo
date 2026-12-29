@@ -472,4 +472,32 @@ describe.skipIf(skip)('首启一屏（2026-11-05 PR-C：三步向导收成一屏
     ).toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
+
+  it('F-54 壳偏好改动走 shell_prefs_save 落盘（不再经 write_doc）', async () => {
+    const errs: string[] = []
+    const page = await open({}, errs)
+    await openSettings(page)
+    await clickGroup(page, 'desktop')
+    await page.click('.panel .switch input[type="checkbox"]')
+    await page.waitForFunction(
+      () => (localStorage.getItem('modulo.__stubdoc.modulo.shell.v1') ?? '').includes('"hideOnClose":true'),
+      { timeout: 10000 },
+    )
+    const saved = JSON.parse((await disk(page, 'modulo.shell.v1')) ?? '{}') as Record<string, unknown>
+    expect(saved.hideOnClose).toBe(true)
+    const calls = await page.evaluate(
+      () =>
+        (window as unknown as { __STUB_CALLS__?: { cmd: string; args: Record<string, unknown> }[] })
+          .__STUB_CALLS__ ?? [],
+    )
+    expect(
+      calls.some((c) => c.cmd === 'shell_prefs_save' && c.args.hideOnClose === true),
+      '壳偏好走 shell_prefs_save',
+    ).toBe(true)
+    expect(
+      calls.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.shell.v1'),
+      '壳偏好不应回落 write_doc',
+    ).toBe(false)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
 })

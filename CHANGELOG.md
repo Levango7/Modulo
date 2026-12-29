@@ -11,6 +11,21 @@
 
 ## 未发布
 
+### F-54 壳偏好域写路径下沉 Rust（2026-12-30）
+
+- 壳偏好 `modulo.shell.v1`（`hideOnClose` + `summon` / `ontop` 键位）的整份落盘下沉到 Rust
+  `shell_prefs_save`：保留布尔与可选字符串（缺省不写键、空串原样保留），经 `storage::write_doc_raw`
+  原子落盘并返回权威快照（`ai/shell_prefs.rs` + 3 条 Rust 单测）。
+- 前端 `useShell` 新增 `SHELL_PREFS_KEY` / `ShellSnapshot` / `ShellBridge` / 字面 invoke
+  `tauriShellBridge`、`cleanAuthoritative`、写链串行 + 仅最新权威回填 + `onWriteError` 上报；
+  `App.vue` 按桌面注入；web / 单测保留本地同步 `storage.set`。`tauri-stub.js` 同形桩；
+  `shell.test.ts` +2；`settings-ia.spec.ts` +1 断言壳偏好切换走 `shell_prefs_save` 且不经 `write_doc`。
+- 测试/数字：Rust 333 → **336**；TS 单测 3453 → **3455 条 / 182 文件**（3454 passed + 1 skipped）；
+  E2E 260 → **261**；coverage 95.68% 不变；JS 865.83 → **866.98 kB**、CSS 216.90 kB；
+  `typecheck` / `build` / `docs:check` / `cmd-surface`（90/90/71）通过；ARCHITECTURE §12.200 同步。
+- 边界：Rust 只做偏好文档语义与落盘，快捷键注册 / 失败回滚 / 键位校验仍走 `set_shortcut` /
+  `global_shortcuts`；通用 `write_doc` 仍保留，web 端仍走 localStorage。
+
 ### F-53 任务账本域写路径下沉 Rust（2026-12-30）
 
 - 任务账本 `modulo.tasks.v1` 的整份任务数组落盘下沉到 Rust `tasks_save`：按 `parseTasksDoc` /

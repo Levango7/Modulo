@@ -29,7 +29,7 @@ import type { Reminder } from './vue/reminders'
 import { sendSystemNotifications, shouldSendSystemNotification } from './vue/notify'
 import { useSchemes } from './vue/useSchemes'
 import { useExtensions } from './vue/useExtensions'
-import { isDesktop, useShell } from './vue/useShell'
+import { isDesktop, SHELL_PREFS_KEY, tauriShellBridge, useShell } from './vue/useShell'
 import { useDetached } from './vue/useDetached'
 import CommandPalette from './vue/components/CommandPalette.vue'
 import AppToolbar from './vue/components/AppToolbar.vue'
@@ -191,7 +191,17 @@ provide('sync', sync)
 // 自动同步的节拍挂在应用生命周期上，不跟设置面板走：关掉面板不等于关掉同步
 onMounted(() => sync.startAuto())
 onBeforeUnmount(() => sync.stopAuto())
-provide('shell', useShell(storage))
+provide(
+  'shell',
+  useShell(storage, {
+    // F-54：桌面端壳偏好落盘走 Rust `shell_prefs_save`（规范化 + 原子写）；web 端保持本地 storage.set。
+    bridge: isDesktop ? tauriShellBridge : undefined,
+    onWriteError: (message) => {
+      if (message) storage.error.value = message
+      else if (storage.error.value?.startsWith(`「${SHELL_PREFS_KEY}」`)) storage.error.value = null
+    },
+  }),
+)
 
 /**
  * 提醒（P0-④ 阶段 1）：判定与去重在 `reminders.ts` / `useReminders.ts`，投递就在下面这个回调里 ——
