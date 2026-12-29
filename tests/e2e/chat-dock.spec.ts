@@ -437,6 +437,36 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
+  it('F-53 任务账本落盘走 Rust tasks_save（不再经 write_doc）', async () => {
+    const errs: string[] = []
+    const page = await open({}, errs)
+    await expand(page)
+    await ask(page, '记下这条任务：整理周报')
+    await page.waitForSelector('[data-role="assistant"][data-status="done"]', { timeout: 15000 })
+    await page.waitForFunction(
+      () => {
+        const raw = localStorage.getItem('modulo.__stubdoc.modulo.tasks.v1') ?? ''
+        try {
+          return ((JSON.parse(raw) as { tasks?: unknown[] }).tasks ?? []).length === 1
+        } catch {
+          return false
+        }
+      },
+      { timeout: 10000 },
+    )
+    const ledger = await taskLedger(page)
+    expect(ledger[0]!.status).toBe('done')
+    const all = await calls(page)
+    const saves = all.filter((c) => c.cmd === 'tasks_save')
+    expect(saves.length, '任务写盘应调用 tasks_save').toBeGreaterThan(0)
+    expect((saves.at(-1)!.args.tasks as unknown[]).length).toBe(1)
+    expect(
+      all.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.tasks.v1'),
+      '任务账本不应回落 write_doc',
+    ).toBe(false)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
+
   /**
    * F-15 P1a 契约 §2.5：桩改新形状后仍绿，且**工具时间线可见**。
    * 这条测的是"两条路径并存不打架"：工具行来自 `toolStart`/`toolEnd` 事件，

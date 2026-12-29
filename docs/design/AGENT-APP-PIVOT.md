@@ -253,7 +253,8 @@ schema 预留 `owner` / `revision` / `externalRunId`：一旦节点执行，任�
    `workflow_save`，见 §12.191）；**F-48（2026-12-28）** 续做定时任务域（`modulo.cron.v1`
    tasks + runs + day/fired/missed 整份下沉 Rust `cron_save`，见 §12.194）；**F-52（2026-12-29）**
    续做外观域（`modulo.appearance.v1` skin / mode / accent 下沉 Rust `appearance_save`，见 §12.198）；
-   卡片 / 版面 / 任务账本等其余域仍在 TS，属独立迁移，
+   **F-53（2026-12-30）** 续做任务账本域（`modulo.tasks.v1` 整份任务数组下沉 Rust `tasks_save`，见 §12.199）；
+   卡片 / 版面等其余域仍在 TS，属独立迁移，
    不改变审批语义，也不宣称判据④成立。）
 2. **本机文件 / 命令 / 网页工具**：做不做、由谁执行（MCP server / 新 Rust 网关 / 节点）、
    根目录与白名单怎么授权。（**默认不做**，等 C2 与边界裁决。）

@@ -11,6 +11,23 @@
 
 ## 未发布
 
+### F-53 任务账本域写路径下沉 Rust（2026-12-30）
+
+- 任务账本 `modulo.tasks.v1` 的整份任务数组落盘下沉到 Rust `tasks_save`：按 `parseTasksDoc` /
+  `cleanTask` 同口径清洗任务 / runs / 工具轨迹 / 计划 / 产物 / 更正 / 用量 / 核验 / 验收条件与节点
+  预留字段，坏条目逐条丢弃、坏字段省掉；按 `updatedAt` / `createdAt` 稳定排序并封顶 50；
+  `storage::write_doc_raw` 原子落盘并返回权威数组（`ai/tasks.rs` + 8 条 Rust 单测）。
+- 前端 `tasks.ts` 新增 `cleanAuthoritative`；`useTasks` 新增 `TasksBridge` / 字面 invoke
+  `tauriTasksBridge` / `TasksOptions`，写链串行 + 仅最新权威回填 + `onWriteError` 上报；`App.vue`
+  按桌面注入；web / 单测保留本地同步 `storage.set`。`tauri-stub.js` 同形 `tasks_save`；新增
+  `useTasksBridge.test.ts` +6；`chat-dock.spec.ts` +1 断言任务落盘走 `tasks_save` 且不经 `write_doc`。
+- 测试/数字：Rust 325 → **333**；TS 单测 3447 → **3453 条 / 182 文件**（3452 passed + 1 skipped）；
+  E2E 259 → **260**；coverage 95.67% → **95.68%**（`tasks.ts` / `useTasks.ts` 100%）；JS
+  865.05 → **865.83 kB**、CSS 216.90 kB；`typecheck` / `build` / `docs:check` / `cmd-surface`
+  （88/88/69）通过；本机 `chat-dock` 全量 84 条 E2E 通过；ARCHITECTURE §12.199 同步。
+- 边界：Rust 只做账本文档清洗 / 上限 / 落盘，状态机与业务拒收仍在 TS；通用 `write_doc` 仍保留，
+  web 端仍走 localStorage；不改任务页 / 队列 / 调度 / 审批语义。
+
 ### F-52 外观域写路径下沉 Rust（2026-12-29）
 
 - 外观文档 `modulo.appearance.v1`（`skin` / `mode` / `accent`）的整份落盘下沉到 Rust

@@ -432,6 +432,9 @@ pub fn run() {
             // F-52：外观域写路径下沉 Rust（skin / mode / accent 校验 + 原子落盘）；
             // 调用点全在 `src/vue/useAppearance.ts`（桌面）。
             ai::appearance::appearance_save,
+            // F-53：任务账本域写路径下沉 Rust（整份 tasks 清洗 / 排序 / 封顶 + 原子落盘）；
+            // 调用点全在 `src/vue/useTasks.ts`（桌面）。
+            ai::tasks::tasks_save,
             // F-36：AI 记忆域写路径下沉 Rust（add / edit / remove / replace）；
             // 调用点全在 `src/vue/useMemory.ts`（桌面），Rust 做校验 + 原子落盘。
             ai::memory::memory_add,

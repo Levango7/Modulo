@@ -1,6 +1,6 @@
 # Modulo — 架构与选型
 
-> 状态：长期设计文档（2026-09-30 初稿；**现状只认 [STATUS.md](STATUS.md)**）｜最近口径同步 2026-12-29（F-52）
+> 状态：长期设计文档（2026-09-30 初稿；**现状只认 [STATUS.md](STATUS.md)**）｜最近口径同步 2026-12-30（F-53）
 > 定位：产品定位正本见 [PRODUCT.md](PRODUCT.md)（本地优先、**通向**通用 agent 的工作台）；本文描述
 > **引擎 / 版面层与桌面壳演进**，下文 §0 的「一句话与差异点」是引擎层设计口径，不再充当产品定位声明。
 > 上游调研：`F:\Agent\Qoder CN\workspace\x-hub-吃透报告.md`（含 x-hub 实机取证数据与必避坑清单）
@@ -81,7 +81,7 @@ F:\Nexus\Modulo\
 └─ docs\ARCHITECTURE.md
 ```
 
-上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-29 F-52 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **181 个文件**、单测 **3447 条**、E2E **259 条**、受测层分支覆盖 **≥95%**（实测 95.67%）、JS **865.05 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **325 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-30 F-53 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **182 个文件**、单测 **3453 条**、E2E **260 条**、受测层分支覆盖 **≥95%**（实测 95.68%）、JS **865.83 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **333 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 > **2026-10-12 说明（为什么数字从这里搬走了）**：上面那棵树原先在注释里带着三个规模数字> （`engine` 47 个文件 / `property` 5 条断言 / `e2e` 22 条），而**代码块里的数字挂不了门禁** ——
 > `docs-check` 认的是行尾的 `<!-- facts -->`，而这个标记放进代码块会**原样渲染成可见文本**。
 > 代价已经付过两次：批次 5 把单测推到 1091 条、文件推到 75 个、E2E 推到 26 条时，
@@ -435,7 +435,7 @@ MVP 先做 A1，A2 留一个 `projection.a2.test.ts` 做对照实验。不在没
 
 另外去掉了一处观感缺陷：编辑器标签条与卡片自身表头重复显示同一个名字（"便签 / 便签"），改为卡片在编辑态走 `chromeless`，每格只保留一层头部。
 
-当前状态（2026-12-29 F-52 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3447 条 / 181 个文件**、E2E **259 条**、受测层分支覆盖 **≥95%**（实测 95.67%）、JS **865.05 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **325 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+当前状态（2026-12-30 F-53 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3453 条 / 182 个文件**、E2E **260 条**、受测层分支覆盖 **≥95%**（实测 95.68%）、JS **865.83 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **333 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 
 上面那些交互断言原来只是我手动跑的脚本，等于没有防线。现在：
 
@@ -9541,3 +9541,27 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
 - **边界**：Rust 只做文档语义与落盘，不做 DOM 应用 / 首屏防闪脚本（仍在 `useAppearance.ts` 与
   `index.html`）；通用 `write_doc` 仍保留，web 端仍走 localStorage；不改外观选择器 / 皮肤令牌 /
   备份与同步语义；不宣称「绕过 UI 无效」或判据④完整成立。
+
+### 12.199 F-53 任务账本域写路径下沉 Rust（2026-12-30）
+
+- **判据④ 本地写路径下沉第十刀（任务账本域）**：`modulo.tasks.v1` 的整份任务数组落盘下沉到 Rust
+  `tasks_save`（`src-tauri/src/ai/tasks.rs`）：按 `src/vue/tasks.ts` 的 `parseTasksDoc` / `cleanTask`
+  同口径清洗每条任务（目标 trim 截 200 / 状态四态 / runs ≤10 / 工具轨迹扫描尾 200 留 20 / 结果摘要与
+  本机内置正文 ≤2000 且截断标记 / 计划 run ≤5 重排 + task ≤12 去重 / 产物 ≤30 稳定 id 与同目标修订链 /
+  更正 ≤20 只认保留窗口产物 / 用量安全整数 / 核验 / 验收条件三型 / 节点预留 owner·revision·externalRunId），
+  坏条目逐条丢弃、坏字段省掉；按 `updatedAt` 降序、`createdAt` 降序稳定排序并封顶 50 条；经
+  `storage::write_doc_raw` 原子落盘并返回权威数组。`lib.rs` 注册命令。
+- **前端**：`tasks.ts` 新增 `cleanAuthoritative`（非数组 / 清洗后条数变少 / 坏条目即返回 null）；
+  `useTasks` 新增 `TasksBridge` / 字面 invoke `tauriTasksBridge`、`TasksOptions`（bridge /
+  onWriteError）、写链串行 + `writeRev` 仅最新权威回填（旧回传 / 旧错误忽略）+ 写失败经
+  `storage.error` 上报；`App.vue` 按 `isDesktop` 注入。web / 单测保留本地同步 `storage.set`。
+- **测试**：Rust `tasks.rs` +8（排序封顶 / 富快照全字段清洗 / 产物编号与修订链 / 坏验收·用量·核验 /
+  切片上限 / 计划封顶 / 文本安全归一 / 文档序列化）；新增 `tests/vue/useTasksBridge.test.ts` +6；
+  `tauri-stub.js` 同形 `tasks_save`；`chat-dock.spec.ts` +1 断言任务落盘走 `tasks_save` 且不经
+  `write_doc`（本机全量 chat-dock 84 条通过）。
+- **判据**：Rust **325 → 333 条**；TS 单测 **3447 → 3453 条 / 181 → 182 文件**（3452 passed +
+  1 skipped）；E2E **259 → 260 条**；coverage **95.67% → 95.68%**（`tasks.ts` / `useTasks.ts` 100%）；
+  JS **865.05 → 865.83 kB**、CSS **216.90 kB**；`typecheck`、`build`、`docs:check`、`cmd-surface` 通过。
+- **边界**：Rust 只做账本文档清洗 / 上限 / 落盘，状态机（start / settle / reopen 等）与业务拒收仍在
+  前端 `tasks.ts` / `useTasks.ts`；通用 `write_doc` 仍保留，web 端仍走 localStorage；不改任务页 /
+  队列 / 调度 / 审批语义；不宣称「绕过 UI 无效」或判据④完整成立。
