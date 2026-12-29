@@ -11,6 +11,22 @@
 
 ## 未发布
 
+### F-52 外观域写路径下沉 Rust（2026-12-29）
+
+- 外观文档 `modulo.appearance.v1`（`skin` / `mode` / `accent`）的整份落盘下沉到 Rust
+  `appearance_save`：按 `parseAppearance` 同口径校验（非法字段回退默认、不整份报废），经
+  `storage::write_doc_raw` 原子落盘并返回权威快照（`ai/appearance.rs` + 3 条 Rust 单测）。
+- 前端 `useAppearance` 新增 `AppearanceBridge` / 字面 invoke `tauriAppearanceBridge`、
+  `cleanAuthoritative`（委托 `cleanAppearance` 严格守卫）、串行写链 + 仅最新权威回填 +
+  `onWriteError` 上报；`set` 非法 patch 不生效；`App.vue` 按桌面注入；web / 单测仍保留本地
+  `storage.set`。`tauri-stub.js` 同形桩；新增 `useAppearance.test.ts` +6；`settings-ia.spec.ts`
+  +1 断言外观切换走 `appearance_save` 且不经 `write_doc`。
+- 测试/数字：Rust 322 → **325**；TS 单测 3441 → **3447 条 / 181 文件**（3446 passed + 1 skipped）；
+  E2E 258 → **259**；coverage 95.65% → **95.67%**；JS 864.02 → **865.05 kB**、CSS 216.90 kB；
+  `typecheck` / `build` / `docs:check` 通过；ARCHITECTURE §12.198 同步。
+- 边界：DOM 应用与首屏防闪脚本仍在前端；通用 `write_doc` 仍保留，web 端仍走 localStorage；
+  不改外观选择器 / 皮肤令牌 / 备份与同步语义。
+
 ### F-51 文档口径漂移 + 提醒桥值校验（2026-12-29）
 
 - 文档漂移（审计 P2-3）：`docs/PRODUCT.md` §1.2 状态表去掉「停在 2026-12-03 / 已过期」提示并

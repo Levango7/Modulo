@@ -446,4 +446,30 @@ describe.skipIf(skip)('首启一屏（2026-11-05 PR-C：三步向导收成一屏
     ).toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
+
+  it('外观改动走 appearance_save 落盘（不再经 write_doc）', async () => {
+    const errs: string[] = []
+    const page = await open({}, errs)
+    await openSettings(page)
+    await clickGroup(page, 'appearance')
+    await page.click('.panel .skin[data-skin-option="glass"]')
+    await page.waitForFunction(
+      () => (localStorage.getItem('modulo.__stubdoc.modulo.appearance.v1') ?? '').includes('"skin":"glass"'),
+      { timeout: 10000 },
+    )
+    const saved = JSON.parse((await disk(page, 'modulo.appearance.v1')) ?? '{}') as Record<string, unknown>
+    expect(saved).toMatchObject({ skin: 'glass', mode: 'system', accent: 'auto' })
+    expect(await page.evaluate(() => document.documentElement.dataset.skin)).toBe('glass')
+    const calls = await page.evaluate(
+      () =>
+        (window as unknown as { __STUB_CALLS__?: { cmd: string; args: Record<string, unknown> }[] })
+          .__STUB_CALLS__ ?? [],
+    )
+    expect(calls.some((c) => c.cmd === 'appearance_save' && c.args.skin === 'glass'), '外观走 appearance_save').toBe(true)
+    expect(
+      calls.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.appearance.v1'),
+      '外观不应回落 write_doc',
+    ).toBe(false)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
 })
