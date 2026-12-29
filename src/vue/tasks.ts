@@ -1035,6 +1035,17 @@ export function serializeTasks(tasks: readonly Task[]): string {
   return JSON.stringify({ schemaVersion: 1, tasks: [...tasks].sort(byRecent).slice(0, TASKS_MAX) })
 }
 
+/**
+ * F-53：Rust `tasks_save` 的权威回传守卫。桥是外部输入，不信任 —— 非数组 / 任一条
+ * 被 parseTasksDoc 丢掉（清洗后会少条）都返回 null，不拿坏响应覆盖内存与镜像。
+ */
+export function cleanAuthoritative(next: unknown): Task[] | null {
+  if (!Array.isArray(next)) return null
+  const parsed = parseTasksDoc(JSON.stringify({ schemaVersion: 1, tasks: next }))
+  if (parsed.length !== next.length) return null
+  return parsed
+}
+
 /** 新任务：`running` + 一条还没挂上会话的 run（会话 id 由 `ai_chat` 返回后回填） */
 export function newTask(goal: string, id: string, at: number, accept?: TaskAcceptance): Task {
   const clean = cleanAcceptance(accept)

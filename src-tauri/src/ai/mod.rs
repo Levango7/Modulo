@@ -31,5 +31,6 @@ pub mod skills;
 // SSE 行解析（原 protocol.rs 的一段，F-15 §2.3 因工具调用分片而独立成文件）
 pub mod sse;
 pub mod taskqueue;
+pub mod tasks;
 pub mod tools;
 pub mod workflow;

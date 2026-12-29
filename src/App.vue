@@ -71,7 +71,7 @@ import { createKnowledge, createKnowledgeRemote } from './vue/useKnowledge'
 import { createMemory, createMemoryRemote } from './vue/useMemory'
 import { CRON_DOC_KEY } from './vue/cron'
 import { createCron, tauriCronBridge } from './vue/useCron'
-import { createTasks } from './vue/useTasks'
+import { createTasks, tauriTasksBridge } from './vue/useTasks'
 import {
   createScheduledRunner,
   pendingScheduledApprovals,
@@ -88,7 +88,7 @@ import { excerptWithDocs, type KnowledgeDoc } from './vue/knowledge'
 import { excerptWithSkills, type Skill } from './vue/skills'
 import type { MemoryEntry } from './vue/aiMemory'
 import { toolSpecs } from './vue/aiActions'
-import type { ArtifactTarget, TaskResumeRequest } from './vue/tasks'
+import { TASKS_DOC_KEY, type ArtifactTarget, type TaskResumeRequest } from './vue/tasks'
 import { createSkills, createSkillsRemote } from './vue/useSkills'
 import { WORKFLOW_DOC_KEY } from './vue/workflow'
 import { createWorkflow, tauriWorkflowBridge } from './vue/useWorkflow'
@@ -672,7 +672,14 @@ provide('knowledge', knowledge)
  * 「任务账本」的共享状态（C3）：对话坞建任务 / 结算，任务页读它 —— 两处同一份。
  * 与资料 / 记忆同一形状（构造时读档、变更落盘）；落盘键已登记 DATA_KEYS。
  */
-const tasks = createTasks(storage)
+const tasks = createTasks(storage, undefined, {
+  // F-53：桌面端任务账本落盘走 Rust `tasks_save`（清洗/排序/封顶 + 原子写）；web 端保持本地 storage.set。
+  bridge: isDesktop ? tauriTasksBridge : undefined,
+  onWriteError: (message) => {
+    if (message) storage.error.value = message
+    else if (storage.error.value?.startsWith(`「${TASKS_DOC_KEY}」`)) storage.error.value = null
+  },
+})
 provide('tasks', tasks)
 /** v3：本地月用量台账（App 级一份；agentTurn 的 usage 事件写、设置页 / 任务页读）。 */
 /** C10：串行任务队列（App 级一份；ChatDock 负责执行，App 只持有数据）。 */

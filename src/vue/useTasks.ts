@@ -5,6 +5,7 @@
  * App 级一份（`provide('tasks')`）：任务页与对话坞读的必须是**同一条**账本 ——
  * 各 new 一份 ref 的症状是「聊天里建了任务、任务页看不见」。
  */
+import { invoke } from '@tauri-apps/api/core'
 import { ref, type Ref } from 'vue'
 import type { StorageAdapter } from './store'
 import {
@@ -12,6 +13,7 @@ import {
   appendToolTraceToTask,
   adoptPlan,
   attachConversation,
+  cleanAuthoritative,
   findTaskByConversation,
   newTask,
   normalizeTasks,
@@ -120,7 +122,28 @@ export interface TasksApi {
   remove(id: string): void
 }
 
-export function createTasks(storage: StorageAdapter, now: () => number = () => Date.now()): TasksApi {
+/** 落盘/回传的整份任务数组（与 Rust `tasks_save` 的返回同形） */
+export interface TasksBridge {
+  save(tasks: Task[]): Promise<Task[]>
+}
+
+/** 桌面端 Rust 命令桥（字面 invoke —— `scripts/cmd-surface.mjs` 只认字面）。 */
+export const tauriTasksBridge: TasksBridge = {
+  save: (tasks) => invoke<Task[]>('tasks_save', { tasks }),
+}
+
+export interface TasksOptions {
+  /** 桌面端 Rust 写路径桥；不给 = 本地 storage.set（web / 单测） */
+  bridge?: TasksBridge
+  /** 远端写失败 / 恢复通知（App 写进 storage.error；不给 = 静默，与本地写失败由适配器报错同语义） */
+  onWriteError?: (message: string | null) => void
+}
+
+export function createTasks(
+  storage: StorageAdapter,
+  now: () => number = () => Date.now(),
+  opts: TasksOptions = {},
+): TasksApi {
   const stamp = (): number => Math.floor(now() / 1000)
   // 盘上的文档不可信：解析与逐条清洗都在 parseTasksDoc 里（坏条目丢弃，不整份报废）
   let list = parseTasksDoc(storage.get(TASKS_DOC_KEY))
@@ -137,7 +160,37 @@ export function createTasks(storage: StorageAdapter, now: () => number = () => D
     stale = true
   }
   const tasks = ref<Task[]>(normalizeTasks(list))
-  const save = (): void => storage.set(TASKS_DOC_KEY, serializeTasks(tasks.value))
+  const onWriteError = opts.onWriteError ?? (() => {})
+  let writeRev = 0
+  let writeChain: Promise<void> = Promise.resolve()
+  /**
+   * F-53：本地（web）保持同步 `storage.set`；桌面端经桥串行写（同一键的写按发起顺序落盘），
+   * 只有最新一次写的权威回传才回填镜像，旧回传 / 旧错误丢弃；写失败经 onWriteError 上报。
+   */
+  function save(): void {
+    const bridge = opts.bridge
+    if (!bridge) {
+      storage.set(TASKS_DOC_KEY, serializeTasks(tasks.value))
+      return
+    }
+    const snap = JSON.parse(JSON.stringify(tasks.value)) as Task[]
+    const rev = ++writeRev
+    writeChain = writeChain
+      .then(async () => {
+        try {
+          const authoritative = await bridge.save(snap)
+          if (rev !== writeRev) return
+          const clean = cleanAuthoritative(authoritative)
+          if (!clean) return
+          if (JSON.stringify(clean) !== JSON.stringify(tasks.value)) tasks.value = clean
+          onWriteError(null)
+        } catch (e) {
+          if (rev !== writeRev) return
+          onWriteError(`「${TASKS_DOC_KEY}」没能写入磁盘：${String(e)}。当前改动只在内存里，重启会丢。`)
+        }
+      })
+      .catch(() => undefined)
+  }
   /** 每次变更后都过一遍「排序 + 封顶」—— 页面读的内存这一份必须与盘上同口径（reviewer M-10） */
   const commit = (next: Task[]): void => {
     tasks.value = normalizeTasks(next)

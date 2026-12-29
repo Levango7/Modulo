@@ -486,6 +486,21 @@
     return { providers: outProviders, autoCorrect, budget }
   }
 
+  /** F-53：任务账本 Rust 写命令的桩（与 ai::tasks::tasks_save 同形） */
+  const TASKS_STUB_KEY = 'modulo.__stubdoc.modulo.tasks.v1'
+  const tkNum = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+  const tkSave = (args) => {
+    const arr = Array.isArray(args?.tasks)
+      ? args.tasks.filter((t) => t && typeof t === 'object' && !Array.isArray(t))
+      : []
+    const out = arr
+      .slice()
+      .sort((a, b) => tkNum(b.updatedAt) - tkNum(a.updatedAt) || tkNum(b.createdAt) - tkNum(a.createdAt))
+      .slice(0, 50)
+    localStorage.setItem(TASKS_STUB_KEY, JSON.stringify({ schemaVersion: 1, tasks: out }))
+    return JSON.parse(JSON.stringify(out))
+  }
+
   /** F-42：任务队列 Rust 写命令的桩（与 ai::taskqueue 同形） */
   const TASKQUEUE_STUB_KEY = 'modulo.__stubdoc.modulo.taskqueue.v1'
   const tqCut = (s) => {
@@ -932,6 +947,9 @@
         tqSave(rest)
         return Promise.resolve({ item, items: rest })
       }
+      // —— F-53 任务账本写命令（与 ai::tasks::tasks_save 同形）——
+      case 'tasks_save':
+        return Promise.resolve(tkSave(args))
       // —— F-52 外观域写命令（与 ai::appearance::appearance_save 同形）——
       case 'appearance_save':
         return Promise.resolve(apSave(args))
