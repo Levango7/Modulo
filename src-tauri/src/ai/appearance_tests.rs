@@ -8,7 +8,7 @@ fn 合法外观快照规范化并序列化成落盘形状() {
     assert_eq!(out.accent, "#5b5bf5");
     assert_eq!(
         serialize_appearance(&out),
-        r#"{"skin":"glass","mode":"dark","accent":"#5b5bf5"}"#
+        r##"{"skin":"glass","mode":"dark","accent":"#5b5bf5"}"##
     );
     // auto 与大小写 hex 原样保留（与 parseAppearance / isAccent 同口径）。
     let auto = normalize_appearance("ink", "light", "auto");
