@@ -1,6 +1,6 @@
 # Modulo 现状（STATUS）
 
-> 更新：2026-12-29（master `ce55600`，F-49 收口后）。**一页；先读这个。**
+> 更新：2026-12-29（master `b0af174`，F-50 收口后）。**一页；先读这个。**
 > 本文只写「现在真实能做什么 / 不能做什么」，不写历史与愿景。定位正本是 [PRODUCT.md](PRODUCT.md)，
 > 架构是 [ARCHITECTURE.md](ARCHITECTURE.md)，逐刀变更见 [LOOP-V2.md](design/LOOP-V2.md) 与
 > [CHANGELOG.md](../CHANGELOG.md)。文中的判据与旧状态表（PRODUCT §1.2 等）**以本文为准**。
@@ -90,13 +90,13 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
 - 文档漂移未尽：PRODUCT §1.2 的判据状态表停在 2026-12-03，ARCHITECTURE 开头仍是 layout-first
   旧定位（已加指针，正文未重写）；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料。
 
-## 验证现状（2026-12-29，master `ce55600`）
+## 验证现状（2026-12-29，master `b0af174`）
 
-- F-49 收口后的 master push run `52341047248` 全绿（verify / 桌面壳 / cargo audit；release / web 按设计 skipped；CodeQL `52341047424` success）。
+- F-50 收口后的 master push run `52403927233` 全绿（verify / 桌面壳 / cargo audit；release / web 按设计 skipped；CodeQL `52403927232` success）。
 - `verify`：typecheck、单测 **3441 条 / 180 文件**（3440 passed + 1 skipped）、E2E **258 条**、受测层分支覆盖 **95.64%**、
   构建 **JS 863.95 kB**、**CSS 216.90 kB**、docs-check、SBOM、拖拽预算、发布点门禁通过。
 - `桌面壳`：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`
-  （**320 条**，另有 2 条 `#[ignore]`）、`tauri build --no-bundle`、织布机运行时冒烟通过。
+  （**322 条**，另有 2 条 `#[ignore]`）、`tauri build --no-bundle`、织布机运行时冒烟通过。
 - `cargo audit`（2026-12-28 F-46）：zbus 6.8 → 6.9 修复 6.x 链；残留 `RUSTSEC-2026-0724`
   只在 Linux 专属的 zbus 5.19 链（tauri-plugin-notification / keyring→secret-service，
   Windows NSIS 不编译），已连同既有 3 条 zbus `unmaintained` 一并审阅豁免（见
