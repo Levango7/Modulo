@@ -87,8 +87,7 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
 - 任务页的「继续任务」只是把 `resumePrompt` 填进输入框，仍要用户点发送。
 - **Windows 安装包没有 Authenticode 签名**（SmartScreen 会提示未知发布者；更新包另有 minisign）。
 - 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（2026-12-28 master CI 258 条通过）。
-- 文档漂移未尽：PRODUCT §1.2 的判据状态表停在 2026-12-03，ARCHITECTURE 开头仍是 layout-first
-  旧定位（已加指针，正文未重写）；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料。
+- 文档口径已于 F-51 对齐：PRODUCT §1.2 状态表同步到 2026-12-29、ARCHITECTURE 开头改为引擎层口径并保留历史注；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料。
 
 ## 验证现状（2026-12-29，master `b0af174`）
 

@@ -435,6 +435,7 @@ describe('F-44：桌面端经 Rust 命令落盘', () => {
     }
     expect(cleanAuthoritative(ok)).toEqual(ok)
     expect(cleanAuthoritative({ ...ok, fired: [] })).toEqual({ ...ok, fired: [] })
+    expect(cleanAuthoritative({ ...ok, day: '' })).toEqual({ ...ok, day: '' })
 
     const bads: unknown[] = [
       null,
@@ -443,10 +444,14 @@ describe('F-44：桌面端经 Rust 命令落盘', () => {
       { ...ok, settings: 'x' },
       { ...ok, settings: { ...ok.settings, enabled: 'no' } },
       { ...ok, settings: { ...ok.settings, quietStart: 2130 } },
+      { ...ok, settings: { ...ok.settings, quietStart: '99:99' } },
       { ...ok, settings: { ...ok.settings, quietEnd: null } },
+      { ...ok, settings: { ...ok.settings, quietEnd: '9:5' } },
       { ...ok, settings: { ...ok.settings, habitAfter: [] } },
+      { ...ok, settings: { ...ok.settings, habitAfter: '24:00' } },
       { ...ok, settings: { ...ok.settings, systemNotifications: 1 } },
       { ...ok, day: 20261021 },
+      { ...ok, day: '2026-1-1' },
       { ...ok, fired: 'countdown:x' },
       { ...ok, fired: ['countdown:x', 42] },
     ]
