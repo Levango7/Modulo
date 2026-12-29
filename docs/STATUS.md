@@ -26,12 +26,14 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   技能等，登记表 `src/vue/toolRegistry.ts`）+ MCP 动态工具（`mcp_list_tools` / `mcp_call`）。
   写操作逐次确认；MCP 另有系统原生确认框。
 - 本地写路径：记忆、资料、技能、MCP 配置、AI 设置、任务队列的 `enqueue` / `remove` / `takeNext`，
-  提醒文档 `modulo.reminders.v1`、工作流文档 `modulo.workflow.v1`，以及定时任务文档
-  `modulo.cron.v1`（tasks + runs + day/fired/missed）已下沉 Rust 命令
-  （F-36..F-45、F-48；F-43 修复 #515 的 `contextWindow` / `maxOutputTokens` 在 AI 设置保存时被丢弃；
+  提醒文档 `modulo.reminders.v1`、工作流文档 `modulo.workflow.v1`、定时任务文档
+  `modulo.cron.v1`（tasks + runs + day/fired/missed）以及外观文档 `modulo.appearance.v1`
+  （skin / mode / accent）已下沉 Rust 命令
+  （F-36..F-45、F-48、F-52；F-43 修复 #515 的 `contextWindow` / `maxOutputTokens` 在 AI 设置保存时被丢弃；
   F-44 顺手修设置面板时间输入 `@change` 未传事件而从未写入设置的缺陷；F-45 工作流写走
   `workflow_save`；F-48 定时任务写走 `cron_save`，业务拒收 / id 生成 / `clipRunError` 隐私收窄 /
-  `clipRunText` 截断仍在 TS，NFKC 去重归一化未在 Rust 复刻）；web 端保留同形本地实现，
+  `clipRunText` 截断仍在 TS，NFKC 去重归一化未在 Rust 复刻；F-52 外观写走 `appearance_save`，
+  非法字段回退默认；DOM 应用与首屏防闪脚本仍在前端）；web 端保留同形本地实现，
   队列的 `paused` 状态仍不落盘。
 - 成本控制：全局 / 月度 / 任务级 token 预算与费用估算（F-34）；用量随历史落盘。
 - 不支持工具的 provider 走 `@@act` 文本动作协议（不注入两套协议）。
@@ -84,6 +86,10 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   业务拒收文案与 id 生成仍在 TS `cron.ts`；错误文本的 URL / 路径隐私收窄仍在 TS `clipRunError`
   （Rust 只做 300 码点截断与占位兜底）；`slotPrompt` 的 NFKC 归一化未在 Rust 复刻（只剥离零宽
   字符）；运行结果 `clipRunText` 截断仍在 TS；通用 `write_doc` 仍保留，web 端不走 Rust。
+- **外观写路径已下沉 Rust，但不是完整迁移**（F-52）：`modulo.appearance.v1` 的整份落盘走
+  `appearance_save`（skin / mode / accent 同口径校验 + 非法字段回退默认 + 原子写），但 DOM 应用、
+  首屏防闪脚本与外观选择器仍在 TS / `index.html`；通用 `write_doc` 仍保留，web 端仍走 localStorage，
+  写入失败经 `storage.error` 提示。
 - 任务页的「继续任务」只是把 `resumePrompt` 填进输入框，仍要用户点发送。
 - **Windows 安装包没有 Authenticode 签名**（SmartScreen 会提示未知发布者；更新包另有 minisign）。
 - 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（2026-12-28 master CI 258 条通过）。

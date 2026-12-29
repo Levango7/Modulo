@@ -72,6 +72,16 @@ export function parseAppearance(raw: string | null): Appearance {
   }
 }
 
+/** 桥 / 调用方给的外观快照 → 合法 Appearance；任何字段非法返回 null（坏响应不当成功） */
+export function cleanAppearance(v: unknown): Appearance | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const o = v as Record<string, unknown>
+  if (typeof o.skin !== 'string' || !isSkin(o.skin)) return null
+  if (typeof o.mode !== 'string' || !isMode(o.mode)) return null
+  if (typeof o.accent !== 'string' || !isAccent(o.accent)) return null
+  return { skin: o.skin, mode: o.mode, accent: o.accent }
+}
+
 export function resolveTheme(mode: ThemeMode, systemIsDark: boolean): 'light' | 'dark' {
   if (mode === 'system') return systemIsDark ? 'dark' : 'light'
   return mode

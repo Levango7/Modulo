@@ -18,7 +18,7 @@ import type { PersistentStorage } from './vue/fileStorage'
 import type { CardDataApi } from './vue/cardData'
 import type { ContentHistoryApi } from './vue/contentHistory'
 import { CARD_COMPONENTS } from './vue/cardComponents'
-import { useAppearance } from './vue/useAppearance'
+import { APPEARANCE_KEY, tauriAppearanceBridge, useAppearance } from './vue/useAppearance'
 import { useBackup, applyParsedSections, APP_VERSION } from './vue/useBackup'
 import { parseBackup, BACKUP_VERSION } from './vue/backup'
 import { useSync, desktopTransport } from './vue/useSync'
@@ -127,7 +127,14 @@ provide('welcome', {
   },
 })
 const contentHistory = inject<ContentHistoryApi>('contentHistory')!
-const appearance = useAppearance(storage)
+const appearance = useAppearance(storage, {
+  // F-52：桌面端外观落盘走 Rust `appearance_save`（校验/回退 + 原子写）；web 端保持本地 storage.set。
+  bridge: isDesktop ? tauriAppearanceBridge : undefined,
+  onWriteError: (message) => {
+    if (message) storage.error.value = message
+    else if (storage.error.value?.startsWith(`「${APPEARANCE_KEY}」`)) storage.error.value = null
+  },
+})
 provide('appearance', appearance)
 const schemes = useSchemes(store, storage)
 provide('schemes', schemes)

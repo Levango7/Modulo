@@ -1,6 +1,6 @@
 # Modulo — 架构与选型
 
-> 状态：长期设计文档（2026-09-30 初稿；**现状只认 [STATUS.md](STATUS.md)**）｜最近口径同步 2026-12-29（F-51）
+> 状态：长期设计文档（2026-09-30 初稿；**现状只认 [STATUS.md](STATUS.md)**）｜最近口径同步 2026-12-29（F-52）
 > 定位：产品定位正本见 [PRODUCT.md](PRODUCT.md)（本地优先、**通向**通用 agent 的工作台）；本文描述
 > **引擎 / 版面层与桌面壳演进**，下文 §0 的「一句话与差异点」是引擎层设计口径，不再充当产品定位声明。
 > 上游调研：`F:\Agent\Qoder CN\workspace\x-hub-吃透报告.md`（含 x-hub 实机取证数据与必避坑清单）
@@ -81,7 +81,7 @@ F:\Nexus\Modulo\
 └─ docs\ARCHITECTURE.md
 ```
 
-上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-29 F-51 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **180 个文件**、单测 **3441 条**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.65%）、JS **864.02 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **322 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-29 F-52 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **181 个文件**、单测 **3447 条**、E2E **259 条**、受测层分支覆盖 **≥95%**（实测 95.67%）、JS **865.05 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **325 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 > **2026-10-12 说明（为什么数字从这里搬走了）**：上面那棵树原先在注释里带着三个规模数字> （`engine` 47 个文件 / `property` 5 条断言 / `e2e` 22 条），而**代码块里的数字挂不了门禁** ——
 > `docs-check` 认的是行尾的 `<!-- facts -->`，而这个标记放进代码块会**原样渲染成可见文本**。
 > 代价已经付过两次：批次 5 把单测推到 1091 条、文件推到 75 个、E2E 推到 26 条时，
@@ -435,7 +435,7 @@ MVP 先做 A1，A2 留一个 `projection.a2.test.ts` 做对照实验。不在没
 
 另外去掉了一处观感缺陷：编辑器标签条与卡片自身表头重复显示同一个名字（"便签 / 便签"），改为卡片在编辑态走 `chromeless`，每格只保留一层头部。
 
-当前状态（2026-12-29 F-51 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3441 条 / 180 个文件**、E2E **258 条**、受测层分支覆盖 **≥95%**（实测 95.65%）、JS **864.02 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **322 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+当前状态（2026-12-29 F-52 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3447 条 / 181 个文件**、E2E **259 条**、受测层分支覆盖 **≥95%**（实测 95.67%）、JS **865.05 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **325 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 
 上面那些交互断言原来只是我手动跑的脚本，等于没有防线。现在：
 
@@ -9518,3 +9518,26 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
   `typecheck`、`build`、`docs:check` 通过（全量 E2E 以 CI 为准）。
 - **边界**：只收紧桥返回的权威快照校验（Rust 仍做同口径规范化）+ 文档口径同步；不改变提醒判定 /
   投递 / 调度语义，不改变 F-44 其它 Minor（坏响应仍清 error 等未动）；不改后端与版本号。
+
+### 12.198 F-52 外观域写路径下沉 Rust（2026-12-29）
+
+- **判据④ 本地写路径下沉第九刀（外观域）**：`modulo.appearance.v1` 的整份落盘下沉到 Rust
+  `appearance_save`（`src-tauri/src/ai/appearance.rs`）：与 `src/vue/appearance.ts` 的
+  `parseAppearance` 同口径校验三个字段（`skin` 只认 `ink / aurora / candy / glass`，`mode` 只认
+  `light / dark / system`，`accent` 只认 `auto` 或 6 位 hex），非法字段回退默认、不整份报废；
+  返回规范化的 `{skin, mode, accent}` 并经 `storage::write_doc_raw` 原子落盘。`lib.rs` 注册命令。
+- **前端**：`useAppearance` 新增 `AppearanceBridge` / 字面 invoke `tauriAppearanceBridge`、
+  `cleanAuthoritative`（委托 `cleanAppearance` 严格守卫，坏响应返回 null 不回填）、写链串行 +
+  `writeRev` 仅最新权威回填（旧回传/旧错误忽略）、写失败经 `onWriteError` 上报（App 写进
+  `storage.error`，前缀 `「modulo.appearance.v1」`）；`set` 先过 `cleanAppearance` 合并，非法 patch
+  不生效；web / 单测仍保留本地同步 `storage.set`。`App.vue` 按 `isDesktop` 注入桥与错误回调。
+- **测试**：新增 `tests/vue/useAppearance.test.ts` +6（`cleanAppearance` / 本地路径 / 串行写链与
+  旧回传丢弃 / 坏权威响应忽略 / 写失败上报与恢复）；`tests/e2e/tauri-stub.js` 同形
+  `appearance_save` 桩；`tests/e2e/settings-ia.spec.ts` +1 断言外观切换走 `appearance_save`
+  且不经 `write_doc` 落 `modulo.appearance.v1`。
+- **判据**：Rust `appearance` +3 → **325 条**；TS 单测 **3447 条 / 181 文件**（3446 passed +
+  1 skipped）；E2E **259 条**；coverage **95.65% → 95.67%**（`appearance.ts` 100%）；JS
+  **864.02 → 865.05 kB**、CSS **216.90 kB**；`typecheck`、`build`、`docs:check` 通过。
+- **边界**：Rust 只做文档语义与落盘，不做 DOM 应用 / 首屏防闪脚本（仍在 `useAppearance.ts` 与
+  `index.html`）；通用 `write_doc` 仍保留，web 端仍走 localStorage；不改外观选择器 / 皮肤令牌 /
+  备份与同步语义；不宣称「绕过 UI 无效」或判据④完整成立。

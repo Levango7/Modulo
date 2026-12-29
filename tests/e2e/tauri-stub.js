@@ -547,6 +547,23 @@
     return id
   }
 
+  /** F-52：外观域写命令的桩（与 ai::appearance::appearance_save 同形） */
+  const APPEARANCE_STUB_KEY = 'modulo.__stubdoc.modulo.appearance.v1'
+  const apSkins = ['ink', 'aurora', 'candy', 'glass']
+  const apModes = ['light', 'dark', 'system']
+  const apSave = (args) => {
+    const accent = args?.accent
+    const okAccent =
+      accent === 'auto' || (typeof accent === 'string' && /^#[0-9a-fA-F]{6}$/.test(accent))
+    const out = {
+      skin: apSkins.includes(args?.skin) ? args.skin : 'aurora',
+      mode: apModes.includes(args?.mode) ? args.mode : 'system',
+      accent: okAccent ? accent : 'auto',
+    }
+    localStorage.setItem(APPEARANCE_STUB_KEY, JSON.stringify(out))
+    return out
+  }
+
   /** F-44：提醒域写命令的桩（与 ai::reminders::reminders_save 同形） */
   const REMINDERS_STUB_KEY = 'modulo.__stubdoc.modulo.reminders.v1'
   const rmHm = (s) => typeof s === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(s.trim())
@@ -915,6 +932,9 @@
         tqSave(rest)
         return Promise.resolve({ item, items: rest })
       }
+      // —— F-52 外观域写命令（与 ai::appearance::appearance_save 同形）——
+      case 'appearance_save':
+        return Promise.resolve(apSave(args))
       // —— F-44 提醒域写命令（与 ai::reminders::reminders_save 同形）——
       case 'reminders_save':
         return Promise.resolve(rmSave(args))

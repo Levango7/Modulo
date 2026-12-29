@@ -429,6 +429,9 @@ pub fn run() {
             // F-48：定时任务域写路径下沉 Rust（tasks + runs + sched 清洗 + 原子落盘）；
             // 调用点全在 `src/vue/useCron.ts`（桌面）。
             ai::cron::cron_save,
+            // F-52：外观域写路径下沉 Rust（skin / mode / accent 校验 + 原子落盘）；
+            // 调用点全在 `src/vue/useAppearance.ts`（桌面）。
+            ai::appearance::appearance_save,
             // F-36：AI 记忆域写路径下沉 Rust（add / edit / remove / replace）；
             // 调用点全在 `src/vue/useMemory.ts`（桌面），Rust 做校验 + 原子落盘。
             ai::memory::memory_add,
