@@ -106,11 +106,14 @@ export function cleanAuthoritative(next: unknown): RemindersSnapshot | null {
   if (!s || typeof s !== 'object') return null
   const st = s as Record<string, unknown>
   if (typeof st.enabled !== 'boolean') return null
-  if (typeof st.quietStart !== 'string') return null
-  if (typeof st.quietEnd !== 'string') return null
-  if (typeof st.habitAfter !== 'string') return null
+  const quietStart = st.quietStart
+  const quietEnd = st.quietEnd
+  const habitAfter = st.habitAfter
+  if (typeof quietStart !== 'string' || !HM_RE.test(quietStart)) return null
+  if (typeof quietEnd !== 'string' || !HM_RE.test(quietEnd)) return null
+  if (typeof habitAfter !== 'string' || !HM_RE.test(habitAfter)) return null
   if (typeof st.systemNotifications !== 'boolean') return null
-  if (typeof o.day !== 'string') return null
+  if (typeof o.day !== 'string' || (o.day !== '' && !DAY_RE.test(o.day))) return null
   const rawFired = o.fired
   if (!Array.isArray(rawFired)) return null
   const fired: string[] = []
@@ -121,9 +124,9 @@ export function cleanAuthoritative(next: unknown): RemindersSnapshot | null {
   return {
     settings: {
       enabled: st.enabled,
-      quietStart: st.quietStart,
-      quietEnd: st.quietEnd,
-      habitAfter: st.habitAfter,
+      quietStart,
+      quietEnd,
+      habitAfter,
       systemNotifications: st.systemNotifications,
     },
     day: o.day,

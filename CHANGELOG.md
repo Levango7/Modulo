@@ -11,6 +11,19 @@
 
 ## 未发布
 
+### F-51 文档口径漂移 + 提醒桥值校验（2026-12-29）
+
+- 文档漂移（审计 P2-3）：`docs/PRODUCT.md` §1.2 状态表去掉「停在 2026-12-03 / 已过期」提示并
+  同步到 2026-12-29 口径（工具 14→15、证据列注明以 STATUS 为准）；`docs/ARCHITECTURE.md` 开头
+  明确为引擎 / 版面层口径并补历史注；`STATUS.md` 文档漂移条目改为已对齐。
+- F-44 审查遗留 Minor：`useReminders.cleanAuthoritative` 补值校验（三个 `HH:MM` 匹配 `HM_RE`、
+  `day` 只收空串或 `YYYY-MM-DD`），坏回传返回 null；测试补 6 个坏值 + 空 day 正例，
+  `useReminders.ts` 分支覆盖保持 100%。
+- 测试/数字：单测 3441 条 / 180 文件不变（3440 passed + 1 skipped）、E2E 258、Rust 322 不变；
+  coverage 95.64% → 95.65%、JS 863.95 → 864.02 kB、CSS 216.90 kB；typecheck / build /
+  docs:check 通过。ARCHITECTURE §12.197 同步。
+- 边界：仅收紧桥响应校验与文档口径；提醒判定 / 投递 / 调度语义不变，F-44 其余 Minor 未动。
+
 ### F-50 历史写入 32 MiB 硬闸（2026-12-29）
 
 - 补 STATUS 明列缺口：`ai/history.rs` 的 `write_history` 此前只 `trim_doc` 不量字节数，
