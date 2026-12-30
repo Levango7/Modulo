@@ -9581,6 +9581,11 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
   +2（cleanAuthoritative + 字面 invoke / 串行写链·旧回传丢弃·权威回填·失败上报·坏权威忽略·回调抛错
   不卡链）；`tauri-stub.js` 同形 `shell_prefs_save`；`settings-ia.spec.ts` +1 断言壳偏好切换走
   `shell_prefs_save` 且不经 `write_doc`。
+- **附带安全修复**：2026-12-29 新 RustSec 通告 `RUSTSEC-2026-0740`（zbus 5.19.0 / 6.9.0）与
+  `RUSTSEC-2026-0741`（zvariant 5.15.1）使 cargo audit 转红：`Cargo.lock` 升 zbus 6.9 → **6.10.0**、
+  zbus 5.19.0 → **5.19.2**、zvariant 5.15.1 → **5.15.2**（zbus_macros / zbus_utils / zvariant_utils /
+  zocket / zruntime 随锁升级）；`sbom/modulo.cdx.json` 重生成（762 组件）；既有
+  `RUSTSEC-2026-0724` Linux-only 豁免不动。
 - **判据**：Rust **333 → 336 条**；TS 单测 **3453 → 3455 条 / 182 文件**（3454 passed + 1 skipped）；
   E2E **260 → 261 条**；coverage **95.68%** 不变（`useShell.ts` 未在受测层门禁表内）；
   JS **865.83 → 866.98 kB**、CSS **216.90 kB**；`typecheck`、`build`、`docs:check`、`cmd-surface`

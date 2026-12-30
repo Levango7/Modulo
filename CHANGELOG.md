@@ -23,6 +23,9 @@
 - 测试/数字：Rust 333 → **336**；TS 单测 3453 → **3455 条 / 182 文件**（3454 passed + 1 skipped）；
   E2E 260 → **261**；coverage 95.68% 不变；JS 865.83 → **866.98 kB**、CSS 216.90 kB；
   `typecheck` / `build` / `docs:check` / `cmd-surface`（90/90/71）通过；ARCHITECTURE §12.200 同步。
+- 附带安全修复：2026-12-29 新 RustSec 通告 `RUSTSEC-2026-0740`（zbus 5.19.0 / 6.9.0）与
+  `RUSTSEC-2026-0741`（zvariant 5.15.1）→ `Cargo.lock` 升 zbus 6.9→6.10.0、zbus 5.19.0→5.19.2、
+  zvariant 5.15.1→5.15.2（macros/utils/zocket/zruntime 随锁升级）；SBOM 重生成 762 组件。
 - 边界：Rust 只做偏好文档语义与落盘，快捷键注册 / 失败回滚 / 键位校验仍走 `set_shortcut` /
   `global_shortcuts`；通用 `write_doc` 仍保留，web 端仍走 localStorage。
 

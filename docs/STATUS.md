@@ -112,10 +112,13 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   构建 **JS 865.83 kB**、**CSS 216.90 kB**、docs-check、SBOM、拖拽预算、发布点门禁通过。
 - `桌面壳`：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`
   （**333 条**，另有 2 条 `#[ignore]`）、`tauri build --no-bundle`、织布机运行时冒烟通过。
-- `cargo audit`（2026-12-28 F-46）：zbus 6.8 → 6.9 修复 6.x 链；残留 `RUSTSEC-2026-0724`
-  只在 Linux 专属的 zbus 5.19 链（tauri-plugin-notification / keyring→secret-service，
-  Windows NSIS 不编译），已连同既有 3 条 zbus `unmaintained` 一并审阅豁免（见
-  `src-tauri/.cargo/audit.toml`，含移除条件）。
+- `cargo audit`（2026-12-28 F-46 + 2026-12-30 F-54）：zbus 6.8 → 6.9 修复 6.x 链；F-54 再修
+  2026-12-29 新通告 `RUSTSEC-2026-0740`（zbus 5.19.0 / 6.9.0）与 `RUSTSEC-2026-0741`
+  （zvariant 5.15.1）：zbus 6.9 → **6.10.0**、zbus 5.19.0 → **5.19.2**、zvariant 5.15.1 →
+  **5.15.2**（连同 zbus_macros / zbus_utils / zvariant_utils / zocket / zruntime 随锁升级）。
+  残留 `RUSTSEC-2026-0724` 只在 Linux 专属的 zbus 5.19 链（tauri-plugin-notification /
+  keyring→secret-service，Windows NSIS 不编译），已连同既有 3 条 zbus `unmaintained` 一并
+  审阅豁免（见 `src-tauri/.cargo/audit.toml`，含移除条件）。
 - 本机没有可直接编译 Tauri 的 Rust 工具链，Rust 编译 / clippy / 打包以 CI Windows desktop job
   为准；数字以本节的当前快照与 `docs/ARCHITECTURE.md` 的 facts 行为准。
 
