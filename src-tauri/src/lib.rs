@@ -438,6 +438,9 @@ pub fn run() {
             // F-54：壳偏好域写路径下沉 Rust（hideOnClose + summon / ontop 键位 + 原子落盘）；
             // 调用点全在 `src/vue/useShell.ts`（桌面）。
             ai::shell_prefs::shell_prefs_save,
+            // F-56：方案册域写路径下沉 Rust（信封清洗 / 上限 24 + 原子落盘）；
+            // 调用点全在 `src/vue/useSchemes.ts`（桌面）。
+            ai::schemes::schemes_save,
             // F-36：AI 记忆域写路径下沉 Rust（add / edit / remove / replace）；
             // 调用点全在 `src/vue/useMemory.ts`（桌面），Rust 做校验 + 原子落盘。
             ai::memory::memory_add,

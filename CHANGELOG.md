@@ -11,6 +11,26 @@
 
 ## 未发布
 
+### F-56 方案册域写路径下沉 Rust（2026-12-31）
+
+- 方案册 `modulo.schemes.v1` 的整份落盘下沉到 Rust `schemes_save`（`src-tauri/src/ai/schemes.rs` +
+  4 条 Rust 单测）：按 `engine/schemes.ts` 的 `parseBook` 同口径清洗信封并按 `MAX_SCHEMES=24` 封顶
+  （id 非空且去重、name trim 后按 UTF-16 截 32、activeId 失效归 null、updatedAt 非数值回 0、
+  doc 只认含 items 数组的对象并重建 `{schemaVersion:1,cols:12,items}`），经
+  `storage::write_doc_raw` 原子落盘并返回权威册；items 的模块级深清洗仍由 TS `parseBook`
+  在读取 / 权威回填时负责。
+- 前端 `useSchemes` 新增 `SCHEMES_KEY` / `SchemesBridge` / 字面 invoke `tauriSchemesBridge`、
+  `cleanAuthoritative`（严格形状守卫 + `parseBook` 深清洗校验）、串行写链 + 仅最新权威回填 +
+  `onWriteError` 上报；`App.vue` 按 `isDesktop` 注入；web / 单测保留本地同步 `storage.set`。
+  `tauri-stub.js` 同形 `schemes_save`；新增 `useSchemesBridge.test.ts` +4；
+  `settings-ia.spec.ts` +1 断言方案册另存走 `schemes_save` 且不经 `write_doc`。
+- 测试/数字：Rust 337 → **341**；TS 单测 3457 → **3461 条 / 183 文件**（3460 passed + 1 skipped）；
+  E2E 262 → **263**；coverage 95.68% 不变；构建 **JS 867.6 kB**（本机 866.98 / CI 868.39，±1 kB 容差）、CSS 216.90 kB；
+  `typecheck` / `build` / `docs:check` / `cmd-surface`（91/91/72）通过；ARCHITECTURE §12.202 同步。
+- 边界：Rust 只做方案册信封清洗 / 上限 / 落盘，items 的模块级深清洗与方案新建 / 改名 / 排序 /
+  合并等操作语义仍在 TS `engine/schemes.ts` 与 `useSchemes.ts`；通用 `write_doc` 仍保留，web 端
+  仍走 localStorage；写入失败经 `storage.error` 提示；不宣称「绕过 UI 无效」或判据④完整成立。
+
 ### F-55 历史写入失败界面提示（2026-12-31）
 
 - 补 F-50 边界：新增非终止事件 `AiEvent::Warning { message }`（`t:"warning"`），不改变 `DoneReason`

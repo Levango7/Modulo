@@ -572,6 +572,37 @@
     return out
   }
 
+  /** F-56：方案册域写命令的桩（与 ai::schemes::schemes_save 同形） */
+  const SCHEMES_STUB_KEY = 'modulo.__stubdoc.modulo.schemes.v1'
+  const scCleanName = (v) => {
+    const s = typeof v === 'string' ? v.trim().slice(0, 32) : ''
+    return s || '未命名版面'
+  }
+  const scSave = (args) => {
+    const raw = args?.book && typeof args.book === 'object' && !Array.isArray(args.book) ? args.book : {}
+    const list = Array.isArray(raw.schemes) ? raw.schemes : []
+    const schemes = []
+    const seen = new Set()
+    for (const entry of list) {
+      if (schemes.length >= 24) break
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+      if (typeof entry.id !== 'string' || !entry.id || seen.has(entry.id)) continue
+      const doc = entry.doc
+      if (!doc || typeof doc !== 'object' || Array.isArray(doc) || !Array.isArray(doc.items)) continue
+      seen.add(entry.id)
+      schemes.push({
+        id: entry.id,
+        name: scCleanName(entry.name),
+        doc: { schemaVersion: 1, cols: 12, items: doc.items },
+        updatedAt: typeof entry.updatedAt === 'number' && Number.isFinite(entry.updatedAt) ? entry.updatedAt : 0,
+      })
+    }
+    const activeId = typeof raw.activeId === 'string' && seen.has(raw.activeId) ? raw.activeId : null
+    const out = { schemaVersion: 1, activeId, schemes }
+    localStorage.setItem(SCHEMES_STUB_KEY, JSON.stringify(out))
+    return out
+  }
+
   /** F-52：外观域写命令的桩（与 ai::appearance::appearance_save 同形） */
   const APPEARANCE_STUB_KEY = 'modulo.__stubdoc.modulo.appearance.v1'
   const apSkins = ['ink', 'aurora', 'candy', 'glass']
@@ -963,6 +994,9 @@
       // —— F-54 壳偏好域写命令（与 ai::shell_prefs::shell_prefs_save 同形）——
       case 'shell_prefs_save':
         return Promise.resolve(shSave(args))
+      // —— F-56 方案册域写命令（与 ai::schemes::schemes_save 同形）——
+      case 'schemes_save':
+        return Promise.resolve(scSave(args))
       // —— F-52 外观域写命令（与 ai::appearance::appearance_save 同形）——
       case 'appearance_save':
         return Promise.resolve(apSave(args))
