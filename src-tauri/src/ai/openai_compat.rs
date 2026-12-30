@@ -194,15 +194,6 @@ pub async fn ai_chat(
         .await
         {
             Ok(out) => {
-                // 每条流都以且只以一条 Done 收尾（错误路径也是）—— 界面只盯这一个终止信号
-                let _ = sink.send(AiEvent::Done {
-                    reason: if out.used_tools {
-                        DoneReason::Tool
-                    } else {
-                        DoneReason::Stop
-                    },
-                    usage: out.usage.clone(),
-                });
                 let reply_pushed = !out.reply.trim().is_empty();
                 if reply_pushed {
                     full.push(("assistant".to_string(), out.reply));
@@ -216,13 +207,26 @@ pub async fn ai_chat(
                 } else {
                     None
                 };
+                // F-55：历史写失败仍不把已成功的回复变成错误收尾，但不再只留 stderr ——
+                // 先发一条非终止 Warning 事件（在 Done 之前，前端只认 done 收尾；Done 之后再发
+                // 会被 agentStream 的 closed 标志丢掉），再发 Done；旧档保持原样不被覆盖。
                 if let Err(error) =
                     super::history::upsert_conversation(&app2, &task_conv, &full, usage_for_history)
                 {
-                    // F-50：历史写失败（如超过 32 MiB 硬闸）不把已成功的回复变成错误收尾，
-                    // 但不能再静默吞掉——至少留一行可排查日志，旧档保持原样不被覆盖。
                     eprintln!("[history] 写入对话历史失败：{error}");
+                    let _ = sink.send(AiEvent::Warning {
+                        message: format!("这一轮回复已经显示，但没能写入对话历史：{error}"),
+                    });
                 }
+                // 每条流都以且只以一条 Done 收尾（错误路径也是）—— 界面只盯这一个终止信号
+                let _ = sink.send(AiEvent::Done {
+                    reason: if out.used_tools {
+                        DoneReason::Tool
+                    } else {
+                        DoneReason::Stop
+                    },
+                    usage: out.usage.clone(),
+                });
             }
             Err(msg) => {
                 // 先说明"哪里破了"，再给终止信号。两者分开是契约要求：Error 是通道级错误，
