@@ -288,6 +288,11 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     const onStreamEvents = (events: AiEvent[]): void => {
       for (const ev of events) {
         const cur = turns.value[idx]
+        // F-55：warning 只落提示条（例如历史写盘失败）——不中止流、不把这一轮标错
+        if (ev.t === 'warning') {
+          notice.value = ev.message
+          continue
+        }
         if (ev.t === 'toolStart' || ev.t === 'toolEnd' || ev.t === 'round') {
           turns.value[idx] = { ...cur, tools: applyToolEvent(cur.tools, ev, deps.toolSource) }
           continue

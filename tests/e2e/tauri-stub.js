@@ -1200,6 +1200,9 @@
           push({ t: 'round', n: Number(args?.round ?? 1) })
           push({ t: 'text', delta: reply.slice(0, 2) })
           push({ t: 'text', delta: reply.slice(2) })
+          // F-55：模拟历史写盘失败的非终止提示（在 done 之前，与真实 Rust 同步）
+          const warning = window.__STUB_AI_WARNING__
+          if (typeof warning === 'string' && warning) push({ t: 'warning', message: warning })
           finish()
         }
         if (window.__STUB_AI_DONE_BEFORE_RESOLVE__ === true) {

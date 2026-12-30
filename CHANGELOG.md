@@ -11,6 +11,20 @@
 
 ## 未发布
 
+### F-55 历史写入失败界面提示（2026-12-31）
+
+- 补 F-50 边界：新增非终止事件 `AiEvent::Warning { message }`（`t:"warning"`），不改变 `DoneReason`
+  也不把已成功的回复标错；`ai_chat` 将历史 upsert 移到 `Done` 之前，写失败时先发 warning 再发
+  `Done`（避免 `Done` 后 `agentStream` 置 closed 丢帧），旧档仍不被覆盖，stderr 日志保留。
+- 前端：`aiChat.ts` 的 `AiEvent` / `normalizeEvent` 支持 warning（空/缺/非字符串 message 兜底），
+  `applyEvent` 忽略 warning；`agentTurn` 把 warning 写进 `notice`（对话坞提示条）；cron / workflow /
+  只读 lane 通道忽略 warning 不影响既有行为；`tauri-stub.js` 支持 `__STUB_AI_WARNING__`。
+- 测试/数字：Rust 336 → **337**；TS 单测 3455 → **3457 条 / 182 文件**（3456 passed + 1 skipped）；
+  E2E 261 → **262**；coverage 95.68% 不变；JS 866.98 → **867.17 kB**、CSS 216.90 kB；
+  `typecheck` / `build` / `docs:check` 通过；ARCHITECTURE §12.201 同步。
+- 边界：warning 只提示，不重试写盘 / 不修复磁盘 / 不自动裁剪历史；当前只接前台对话坞 `notice`，
+  后台调度 / 只读 lane 未接提示条；不改历史写入语义与 32 MiB 硬闸。
+
 ### F-54 壳偏好域写路径下沉 Rust（2026-12-30）
 
 - 壳偏好 `modulo.shell.v1`（`hideOnClose` + `summon` / `ontop` 键位）的整份落盘下沉到 Rust

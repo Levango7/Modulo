@@ -1,6 +1,6 @@
 # Modulo 现状（STATUS）
 
-> 更新：2026-12-30（master `7f9d09e`，F-54 收口后）。**一页；先读这个。**
+> 更新：2026-12-31（master `c5290f0`，F-55 收口后）。**一页；先读这个。**
 > 本文只写「现在真实能做什么 / 不能做什么」，不写历史与愿景。定位正本是 [PRODUCT.md](PRODUCT.md)，
 > 架构是 [ARCHITECTURE.md](ARCHITECTURE.md)，逐刀变更见 [LOOP-V2.md](design/LOOP-V2.md) 与
 > [CHANGELOG.md](../CHANGELOG.md)。文中的判据与旧状态表（PRODUCT §1.2 等）**以本文为准**。
@@ -80,8 +80,9 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   外部 MCP 工具的结果只在本会话内可用。
 - **历史坏档已有提示 / 恢复入口，但不是万能恢复**（F-47）：顶部提示条列出留档，可「尝试恢复」
   （能解析则按 id 合并，当前优先）或「导出原文」；完全坏掉的 JSON 只能导出后手工抢救；trim
-  丢掉的最旧消息没有摘要；写前已有 32 MiB 硬闸（F-50：超限拒绝写入并保留旧档，`ai_chat`
-  仅 stderr 日志、界面暂无提示）。
+  丢掉的最旧消息没有摘要；写前已有 32 MiB 硬闸（F-50：超限拒绝写入并保留旧档）；**F-55**：写盘
+  失败先发非终止 `warning` 事件再发 `done`，前台对话坞提示条显示原因（回复仍照常完成）；后台
+  cron / workflow / 只读 lane 通道尚未接提示条，仍只在 stderr 留日志。
 - **定时任务写路径已下沉 Rust，但不是完整迁移**（F-48）：`modulo.cron.v1` 的整份落盘走
   `cron_save`（结构清洗 / 上限 / 原子写），但 `addTask` / `removeTask` / `setTaskEnabled` 的
   业务拒收文案与 id 生成仍在 TS `cron.ts`；错误文本的 URL / 路径隐私收窄仍在 TS `clipRunError`
@@ -102,16 +103,16 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   仍保留，web 端仍走 localStorage，写入失败经 `storage.error` 提示。
 - 任务页的「继续任务」只是把 `resumePrompt` 填进输入框，仍要用户点发送。
 - **Windows 安装包没有 Authenticode 签名**（SmartScreen 会提示未知发布者；更新包另有 minisign）。
-- 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（2026-12-30 master CI 261 条通过）。
-- 文档口径已于 F-51 对齐：PRODUCT §1.2 状态表同步到 2026-12-29、ARCHITECTURE 开头改为引擎层口径并保留历史注；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料（F-52 / F-53 / F-54 继续同步写路径说明）。
+- 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（2026-12-31 master CI 262 条通过）。
+- 文档口径已于 F-51 对齐：PRODUCT §1.2 状态表同步到 2026-12-29、ARCHITECTURE 开头改为引擎层口径并保留历史注；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料（F-52 / F-53 / F-54 / F-55 继续同步说明）。
 
-## 验证现状（2026-12-30，master `7f9d09e`）
+## 验证现状（2026-12-31，master `c5290f0`）
 
-- F-54 收口后的 master push run `52645778900` 全绿（verify / 桌面壳 / cargo audit；release / web 按设计 skipped；CodeQL `52645778878` success）。
-- `verify`：typecheck、单测 **3455 条 / 182 文件**（3454 passed + 1 skipped）、E2E **261 条**、受测层分支覆盖 **95.68%**、
-  构建 **JS 866.98 kB**、**CSS 216.90 kB**、docs-check、SBOM、拖拽预算、发布点门禁通过。
+- F-55 收口后的 master push run `52843839572` 全绿（verify / 桌面壳 / cargo audit；release / web 按设计 skipped；CodeQL `52843839522` success）。
+- `verify`：typecheck、单测 **3457 条 / 182 文件**（3456 passed + 1 skipped）、E2E **262 条**、受测层分支覆盖 **95.68%**、
+  构建 **JS 867.17 kB**、**CSS 216.90 kB**、docs-check、SBOM、拖拽预算、发布点门禁通过。
 - `桌面壳`：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`
-  （**336 条**，另有 2 条 `#[ignore]`）、`tauri build --no-bundle`、织布机运行时冒烟通过。
+  （**337 条**，另有 2 条 `#[ignore]`）、`tauri build --no-bundle`、织布机运行时冒烟通过。
 - `cargo audit`（2026-12-28 F-46 + 2026-12-30 F-54）：zbus 6.8 → 6.9 修复 6.x 链；F-54 再修
   2026-12-29 新通告 `RUSTSEC-2026-0740`（zbus 5.19.0 / 6.9.0）与 `RUSTSEC-2026-0741`
   （zvariant 5.15.1）：zbus 6.9 → **6.10.0**、zbus 5.19.0 → **5.19.2**、zvariant 5.15.1 →

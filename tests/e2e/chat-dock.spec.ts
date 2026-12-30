@@ -437,6 +437,21 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
+  it('F-55 ai_chat warning：回复照常完成，提示条显示历史写盘失败', async () => {
+    const errs: string[] = []
+    const page = await open({}, errs)
+    await page.evaluate(() => {
+      ;(window as unknown as { __STUB_AI_WARNING__?: string }).__STUB_AI_WARNING__ = '这一轮回复已经显示，但没能写入对话历史：模拟磁盘满'
+    })
+    await expand(page)
+    await ask(page, '你好')
+    await page.waitForSelector('[data-role="assistant"][data-status="done"]', { timeout: 15000 })
+    expect(await text(page, '[data-role="assistant"]')).toBe('桩回复：收到。')
+    expect(await text(page, '[data-chat-notice]')).toContain('没能写入对话历史')
+    expect(await page.$eval('[data-role="assistant"]', (el) => el.getAttribute('data-status'))).toBe('done')
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
+
   it('F-53 任务账本落盘走 Rust tasks_save（不再经 write_doc）', async () => {
     const errs: string[] = []
     const page = await open({}, errs)
