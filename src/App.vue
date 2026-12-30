@@ -27,7 +27,7 @@ import { createOnboarding } from './vue/onboarding'
 import { REMINDERS_KEY, tauriRemindersBridge, useReminders } from './vue/useReminders'
 import type { Reminder } from './vue/reminders'
 import { sendSystemNotifications, shouldSendSystemNotification } from './vue/notify'
-import { useSchemes } from './vue/useSchemes'
+import { SCHEMES_KEY, tauriSchemesBridge, useSchemes } from './vue/useSchemes'
 import { useExtensions } from './vue/useExtensions'
 import { isDesktop, SHELL_PREFS_KEY, tauriShellBridge, useShell } from './vue/useShell'
 import { useDetached } from './vue/useDetached'
@@ -136,7 +136,14 @@ const appearance = useAppearance(storage, {
   },
 })
 provide('appearance', appearance)
-const schemes = useSchemes(store, storage)
+const schemes = useSchemes(store, storage, {
+  // F-56：桌面端方案册落盘走 Rust `schemes_save`（信封清洗 + 原子写）；web 端保持本地 storage.set。
+  bridge: isDesktop ? tauriSchemesBridge : undefined,
+  onWriteError: (message) => {
+    if (message) storage.error.value = message
+    else if (storage.error.value?.startsWith(`「${SCHEMES_KEY}」`)) storage.error.value = null
+  },
+})
 provide('schemes', schemes)
 /** 完整备份（含卡片内容）：拼包在 backup.ts，这里只挂上胶水 */
 /** 备份与同步共用的「设置段」读写：两份功能都只认外观 + 上次选的模板这一口径 */

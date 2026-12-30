@@ -1,16 +1,94 @@
 import { computed, ref } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
 import * as E from '@levango7/engine'
 import { browserStorage, type LayoutStore } from './store'
 import { downloadText, pickTextFile, stamp } from './fileIo'
 
-const KEY = 'modulo.schemes.v1'
+export const SCHEMES_KEY = 'modulo.schemes.v1'
+const KEY = SCHEMES_KEY
 
-export function useSchemes(store: LayoutStore, storage = browserStorage()) {
+/** 落盘 / 回传的整份方案册（与 Rust `schemes_save` 返回同形） */
+export interface SchemesBridge {
+  save(book: E.SchemeBook): Promise<E.SchemeBook>
+}
+
+/** 桌面端 Rust 命令桥（字面 invoke —— `scripts/cmd-surface.mjs` 只认字面）。 */
+export const tauriSchemesBridge: SchemesBridge = {
+  save: (book) => invoke<E.SchemeBook>('schemes_save', { book }),
+}
+
+export interface SchemesOptions {
+  /** 桌面端 Rust 写路径桥；不给 = 本地 storage.set（web / 单测） */
+  bridge?: SchemesBridge
+  /** 远端写失败 / 恢复通知（App 写进 storage.error；不给 = 静默，与本地写失败由适配器报错同语义） */
+  onWriteError?: (message: string | null) => void
+}
+
+/**
+ * Rust 权威方案册守卫：桥是外部输入，不信任。先验形状（去重 id / 非空 doc.items /
+ * 有限 updatedAt），再交给引擎 `parseBook` 做模块级深清洗；有任何 warning、丢条或
+ * activeId 被改写就拒绝，不拿坏回传覆盖内存。
+ */
+export function cleanAuthoritative(next: unknown, reg: E.ModuleRegistry): E.SchemeBook | null {
+  if (!next || typeof next !== 'object' || Array.isArray(next)) return null
+  const o = next as Record<string, unknown>
+  if (!Array.isArray(o.schemes)) return null
+  if (o.activeId !== null && typeof o.activeId !== 'string') return null
+  const seen = new Set<string>()
+  for (const entry of o.schemes) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null
+    const e = entry as Record<string, unknown>
+    if (typeof e.id !== 'string' || !e.id || seen.has(e.id)) return null
+    seen.add(e.id)
+    if (typeof e.name !== 'string') return null
+    if (typeof e.updatedAt !== 'number' || !Number.isFinite(e.updatedAt)) return null
+    const doc = e.doc
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null
+    if (!Array.isArray((doc as Record<string, unknown>).items)) return null
+  }
+  const parsed = E.parseBook(JSON.stringify(next), reg)
+  if (parsed.warnings.length || parsed.book.schemes.length !== o.schemes.length) return null
+  if (parsed.book.activeId !== o.activeId) return null
+  return parsed.book
+}
+
+export function useSchemes(store: LayoutStore, storage = browserStorage(), opts: SchemesOptions = {}) {
   const parsed = E.parseBook(storage.get(KEY) ?? '', store.reg)
   const book = ref<E.SchemeBook>(parsed.book)
   const notices = ref<string[]>([...parsed.warnings])
 
-  const persist = () => storage.set(KEY, E.bookToJson(book.value))
+  const onWriteError = opts.onWriteError ?? (() => {})
+  let writeRev = 0
+  let writeChain: Promise<void> = Promise.resolve()
+
+  /**
+   * F-56：本地（web）保持同步 `storage.set`；桌面端经桥串行写（同一键的写按发起顺序落盘），
+   * 只有最新一次写的权威回传才回填镜像，旧回传 / 旧错误丢弃；写失败经 onWriteError 上报。
+   */
+  function persist(): void {
+    const bridge = opts.bridge
+    if (!bridge) {
+      storage.set(KEY, E.bookToJson(book.value))
+      return
+    }
+    const snap = JSON.parse(E.bookToJson(book.value)) as E.SchemeBook
+    const rev = ++writeRev
+    writeChain = writeChain
+      .then(async () => {
+        try {
+          const authoritative = await bridge.save(snap)
+          if (rev !== writeRev) return
+          const clean = cleanAuthoritative(authoritative, store.reg)
+          if (!clean) return
+          if (E.bookToJson(clean) !== E.bookToJson(book.value)) book.value = clean
+          onWriteError(null)
+        } catch (e) {
+          if (rev !== writeRev) return
+          onWriteError(`「${KEY}」没能写入磁盘：${String(e)}。当前改动只在内存里，重启会丢。`)
+        }
+      })
+      .catch(() => undefined)
+  }
   const newId = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
   const active = computed(() => book.value.schemes.find((s) => s.id === book.value.activeId) ?? null)
 

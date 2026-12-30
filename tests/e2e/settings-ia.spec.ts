@@ -500,4 +500,46 @@ describe.skipIf(skip)('首启一屏（2026-11-05 PR-C：三步向导收成一屏
     ).toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
+
+  it('F-56 方案册另存走 schemes_save 落盘（不再经 write_doc）', async () => {
+    const errs: string[] = []
+    const page = await open({}, errs)
+    await openSettings(page)
+    await clickGroup(page, 'layout')
+    await page.type('input[placeholder="方案名称"]', '方案甲')
+    await page.evaluate(() => {
+      const el = [...document.querySelectorAll<HTMLElement>('button')].find(
+        (b) => (b.textContent || '').trim() === '另存为',
+      )
+      el?.click()
+    })
+    await page.waitForFunction(
+      () => (localStorage.getItem('modulo.__stubdoc.modulo.schemes.v1') ?? '').includes('"name":"方案甲"'),
+      { timeout: 10000 },
+    )
+    const saved = JSON.parse((await disk(page, 'modulo.schemes.v1')) ?? '{}') as Record<string, unknown>
+    expect(saved.schemaVersion).toBe(1)
+    expect(typeof saved.activeId).toBe('string')
+    const schemes = saved.schemes as Record<string, unknown>[]
+    expect(schemes).toHaveLength(1)
+    expect(schemes[0]).toMatchObject({ name: '方案甲', updatedAt: expect.any(Number) })
+    expect((schemes[0]!.doc as Record<string, unknown>).cols).toBe(12)
+    const calls = await page.evaluate(
+      () =>
+        (window as unknown as { __STUB_CALLS__?: { cmd: string; args: Record<string, unknown> }[] })
+          .__STUB_CALLS__ ?? [],
+    )
+    expect(
+      calls.some((c) => {
+        const book = c.args.book as { schemes?: { name?: string }[] } | undefined
+        return c.cmd === 'schemes_save' && (book?.schemes ?? []).some((s) => s.name === '方案甲')
+      }),
+      '方案册走 schemes_save',
+    ).toBe(true)
+    expect(
+      calls.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.schemes.v1'),
+      '方案册不应回落 write_doc',
+    ).toBe(false)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
 })
