@@ -200,6 +200,24 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(users.at(-1)?.sources, '自动续轮不重复记来源回执').toBeUndefined()
   })
 
+  it('F-55 warning 只落 notice：回复仍 done、不标 error、不中止流', async () => {
+    const h = make({
+      script: () => [
+        { t: 'round', n: 1 },
+        { t: 'text', delta: '回复正文' },
+        { t: 'warning', message: '这一轮回复已经显示，但没能写入对话历史：磁盘满' },
+        { t: 'done', reason: 'stop' },
+      ],
+    })
+    await h.api.runTurn('写点什么', [], [])
+    const last = h.turns.value.at(-1)!
+    expect(last.content).toBe('回复正文')
+    expect(last.status).toBe('done')
+    expect(last.error).toBeNull()
+    expect(h.run.notice.value).toBe('这一轮回复已经显示，但没能写入对话历史：磁盘满')
+    expect(h.settle).toHaveBeenCalledWith('done')
+  })
+
   it('正常收尾：建任务、done 结算、清 busy、交回队列', async () => {
     const h = make()
     await h.api.runTurn('你好', [], [])

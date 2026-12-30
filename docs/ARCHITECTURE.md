@@ -1,6 +1,6 @@
 # Modulo — 架构与选型
 
-> 状态：长期设计文档（2026-09-30 初稿；**现状只认 [STATUS.md](STATUS.md)**）｜最近口径同步 2026-12-30（F-54）
+> 状态：长期设计文档（2026-09-30 初稿；**现状只认 [STATUS.md](STATUS.md)**）｜最近口径同步 2026-12-31（F-55）
 > 定位：产品定位正本见 [PRODUCT.md](PRODUCT.md)（本地优先、**通向**通用 agent 的工作台）；本文描述
 > **引擎 / 版面层与桌面壳演进**，下文 §0 的「一句话与差异点」是引擎层设计口径，不再充当产品定位声明。
 > 上游调研：`F:\Agent\Qoder CN\workspace\x-hub-吃透报告.md`（含 x-hub 实机取证数据与必避坑清单）
@@ -81,7 +81,7 @@ F:\Nexus\Modulo\
 └─ docs\ARCHITECTURE.md
 ```
 
-上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-30 F-54 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **182 个文件**、单测 **3455 条**、E2E **261 条**、受测层分支覆盖 **≥95%**（实测 95.68%）、JS **866.98 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **336 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-31 F-55 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **182 个文件**、单测 **3457 条**、E2E **262 条**、受测层分支覆盖 **≥95%**（实测 95.68%）、JS **867.17 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **337 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 > **2026-10-12 说明（为什么数字从这里搬走了）**：上面那棵树原先在注释里带着三个规模数字> （`engine` 47 个文件 / `property` 5 条断言 / `e2e` 22 条），而**代码块里的数字挂不了门禁** ——
 > `docs-check` 认的是行尾的 `<!-- facts -->`，而这个标记放进代码块会**原样渲染成可见文本**。
 > 代价已经付过两次：批次 5 把单测推到 1091 条、文件推到 75 个、E2E 推到 26 条时，
@@ -435,7 +435,7 @@ MVP 先做 A1，A2 留一个 `projection.a2.test.ts` 做对照实验。不在没
 
 另外去掉了一处观感缺陷：编辑器标签条与卡片自身表头重复显示同一个名字（"便签 / 便签"），改为卡片在编辑态走 `chromeless`，每格只保留一层头部。
 
-当前状态（2026-12-30 F-54 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3455 条 / 182 个文件**、E2E **261 条**、受测层分支覆盖 **≥95%**（实测 95.68%）、JS **866.98 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **336 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+当前状态（2026-12-31 F-55 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3457 条 / 182 个文件**、E2E **262 条**、受测层分支覆盖 **≥95%**（实测 95.68%）、JS **867.17 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **337 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 
 上面那些交互断言原来只是我手动跑的脚本，等于没有防线。现在：
 
@@ -9593,3 +9593,25 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
 - **边界**：Rust 只负责偏好文档语义与落盘，快捷键注册 / 失败回滚 / 键位校验仍走桌面壳既有
   `set_shortcut` / `global_shortcuts`；通用 `write_doc` 仍保留，web 端仍走 localStorage；不改托盘 /
   快捷键 / 设置面板语义；不宣称「绕过 UI 无效」或判据④完整成立。
+
+### 12.201 F-55 历史写入失败界面提示（2026-12-31）
+
+- **补 F-50 边界**：`ai_chat` 历史写盘失败此前只在 stderr 留一行（`界面暂无提示`）；本笔新增
+  **非终止** `AiEvent::Warning { message }`（`t:"warning"`）——不改变 `DoneReason`、不把已成功的回复
+  变成错误收尾；`openai_compat` 在历史 upsert 失败时先发 warning、再发 Done（`Done` 之后前端
+  `agentStream` 已置 `closed`，再发会被丢弃），并把历史 upsert 移到 Done 之前；旧档仍保持原样
+  不被覆盖，stderr 日志继续保留。
+- **前端**：`aiChat.ts` 的 `AiEvent` 联合类型 / `normalizeEvent` 支持 `warning`（空/缺/非字符串
+  message 给兜底说明），`applyEvent` 对 warning 原样返回（不把气泡标错）；`agentTurn.onStreamEvents`
+  把 warning 写进 `notice`（对话坞提示条 `data-chat-notice`），不中止流、不结算失败；其它通道
+  （cron / workflow / 只读 lane）忽略 warning，不影响既有行为。`tauri-stub.js` 支持
+  `__STUB_AI_WARNING__` 在 done 前发 warning。
+- **测试**：Rust `events` +1（warning 形状 / 不进入 DoneReason）；TS `aiChat.test.ts` +1
+  （warning 解析与兜底）、`agentTurn.test.ts` +1（warning 只落 notice，回复仍 done、不标 error）；
+  E2E `chat-dock.spec.ts` +1（模拟历史写盘失败：回复完成 + 提示条显示）。
+- **判据**：Rust **336 → 337 条**；TS 单测 **3455 → 3457 条 / 182 文件**（3456 passed + 1 skipped）；
+  E2E **261 → 262 条**；coverage **95.68%** 不变；JS **866.98 → 867.17 kB**、CSS **216.90 kB**；
+  `typecheck`、`build`、`docs:check` 通过。
+- **边界**：warning 只是提示通道，不重试写盘 / 不修复磁盘 / 不自动裁剪历史；当前只有前台对话坞的
+  `agentTurn.notice` 显示（后台 cron / workflow / 只读 lane 通道未接提示条）；不改历史写入语义、
+  32 MiB 硬闸与 trim 上限。

@@ -7,7 +7,7 @@
  *
  * 三条纪律：
  * 1. **流式状态只有一个写入口**（`applyEvent`）：Rust 侧推的是 tagged union
- *    `AiEvent`（`text` / `toolStart` / `toolEnd` / `round` / `done` / `error`，见
+ *    `AiEvent`（`text` / `toolStart` / `toolEnd` / `round` / `warning` / `done` / `error`，见
  *    `ai/events.rs` 与本文件的 `AiEvent` —— 两端唯一真相），优先级与终止条件必须一处定死：
  *    错误压过一切、**只认 `done` 收尾**。分散在组件里就会出现"错误被下一秒的 delta 盖掉"
  *    这类只在慢网络下复现的毛病。
@@ -126,6 +126,8 @@ export type AiEvent =
   | { t: 'toolStart'; id: string; name: string; args: unknown }
   | { t: 'toolEnd'; id: string; ok: boolean; result: string | null; error: string | null }
   | { t: 'round'; n: number }
+  /** F-55：不影响本轮结果的提示（如历史写盘失败）——不中止流、不把回复标错 */
+  | { t: 'warning'; message: string }
   | { t: 'done'; reason: DoneReason; usage?: TokenUsage }
   | { t: 'error'; message: string }
 
@@ -189,6 +191,14 @@ export function normalizeEvent(raw: unknown): AiEvent[] {
         },
       ]
     }
+    case 'warning':
+      return [
+        {
+          t: 'warning',
+          message:
+            typeof raw.message === 'string' && raw.message.trim() ? raw.message : '收到一条提示，但后端没有给出说明',
+        },
+      ]
     case 'error':
       return [
         {

@@ -187,6 +187,7 @@ describe('事件流归并（applyEvent）', () => {
       { t: 'round', n: 2 },
       { t: 'toolStart', id: 'c1', name: 'todo_add', args: { text: '交周报' } },
       { t: 'toolEnd', id: 'c1', ok: true, result: '已加', error: null },
+      { t: 'warning', message: '历史没有写进磁盘' },
     ]
     for (const ev of idle) expect(applyEvent(t, ev)).toBe(t)
   })
@@ -233,6 +234,17 @@ describe('normalizeEvent：一帧 → 事件数组（唯一的解析入口）', 
     expect(normalizeEvent({ t: 'done', reason: 'stop' })).toEqual([{ t: 'done', reason: 'stop' }])
     expect(normalizeEvent({ t: 'done', reason: 'canceled' })).toEqual([{ t: 'done', reason: 'stop' }])
     expect(normalizeEvent({ t: 'done' })).toEqual([{ t: 'done', reason: 'stop' }])
+  })
+
+  it('F-55 warning：message 原样带过；空 / 缺 / 非字符串给兜底说明（不丢事件，也不当错误）', () => {
+    expect(normalizeEvent({ t: 'warning', message: '历史写盘失败' })).toEqual([
+      { t: 'warning', message: '历史写盘失败' },
+    ])
+    for (const bad of [{ t: 'warning', message: '   ' }, { t: 'warning' }, { t: 'warning', message: 1 }]) {
+      expect(normalizeEvent(bad)).toEqual([
+        { t: 'warning', message: '收到一条提示，但后端没有给出说明' },
+      ])
+    }
   })
 
   it('error：空原因给一句人话，但这一帧不能吞（吞掉就成了"半句 + 一直转圈"）', () => {

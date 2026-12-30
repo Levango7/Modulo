@@ -86,6 +86,9 @@ pub enum AiEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         usage: Option<Usage>,
     },
+    /// F-55：不影响本轮结果的提示（例如对话历史写盘失败）——不中止流、不把回复变错误
+    #[serde(rename_all = "camelCase")]
+    Warning { message: String },
     /// 通道级错误（≠ 工具失败，见文件头）
     #[serde(rename_all = "camelCase")]
     Error { message: String },
@@ -96,7 +99,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// 契约 §2.2 的六个变体逐字对拍：字段名、标签值、字段顺序、None 落成 `null`。
+    /// 契约 §2.2 的七个变体逐字对拍：字段名、标签值、字段顺序、None 落成 `null`。
     /// 这条测试是给前端 TS 类型的锚点 —— 它红了就说明两端已经对不上，
     /// 不许改断言去迁就实现。
     #[test]
@@ -154,6 +157,12 @@ mod tests {
                 r#"{"t":"done","reason":"stop","usage":{"promptTokens":12,"completionTokens":5,"totalTokens":17}}"#,
             ),
             (
+                AiEvent::Warning {
+                    message: "历史没有写进磁盘".into(),
+                },
+                r#"{"t":"warning","message":"历史没有写进磁盘"}"#,
+            ),
+            (
                 AiEvent::Error {
                     message: "已中止".into(),
                 },
@@ -162,6 +171,25 @@ mod tests {
         ];
         for (ev, want) in cases {
             assert_eq!(serde_json::to_string(&ev).unwrap(), want);
+        }
+    }
+
+    #[test]
+    fn warning_只是提示_不改变终止原因枚举() {
+        // warning 不参与 DoneReason：前端收到后只落 notice，不把本轮标错
+        let ev = AiEvent::Warning {
+            message: "历史写盘失败".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&ev).unwrap(),
+            r#"{"t":"warning","message":"历史写盘失败"}"#
+        );
+        for reason in [DoneReason::Stop, DoneReason::Tool, DoneReason::Error] {
+            let done = AiEvent::Done {
+                reason,
+                usage: None,
+            };
+            assert!(!serde_json::to_string(&done).unwrap().contains("warning"));
         }
     }
 
