@@ -10,6 +10,7 @@ pub mod history;
 pub mod keys;
 pub mod knowledge;
 pub mod memory;
+pub mod shell_prefs;
 // F-15 §2.2：「两端唯一真相」的事件契约（AiEvent / DoneReason / ToolSpec）。
 // 单独成文件是为了让「形状」有一处可指认的家：前端 `src/vue/aiChat.ts` 那份 TS
 // 类型与它逐字对应，改这里必须同时改那边。

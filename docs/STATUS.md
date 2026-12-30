@@ -28,13 +28,14 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
 - 本地写路径：记忆、资料、技能、MCP 配置、AI 设置、任务队列的 `enqueue` / `remove` / `takeNext`，
   提醒文档 `modulo.reminders.v1`、工作流文档 `modulo.workflow.v1`、定时任务文档
   `modulo.cron.v1`（tasks + runs + day/fired/missed）、外观文档 `modulo.appearance.v1`
-  （skin / mode / accent）以及任务账本 `modulo.tasks.v1`（整份任务数组）已下沉 Rust 命令
-  （F-36..F-45、F-48、F-52、F-53；F-43 修复 #515 的 `contextWindow` / `maxOutputTokens` 在 AI 设置保存时被丢弃；
+  （skin / mode / accent）、任务账本 `modulo.tasks.v1`（整份任务数组）以及壳偏好
+  `modulo.shell.v1`（hideOnClose + summon / ontop 键位）已下沉 Rust 命令
+  （F-36..F-45、F-48、F-52、F-53、F-54；F-43 修复 #515 的 `contextWindow` / `maxOutputTokens` 在 AI 设置保存时被丢弃；
   F-44 顺手修设置面板时间输入 `@change` 未传事件而从未写入设置的缺陷；F-45 工作流写走
   `workflow_save`；F-48 定时任务写走 `cron_save`，业务拒收 / id 生成 / `clipRunError` 隐私收窄 /
   `clipRunText` 截断仍在 TS，NFKC 去重归一化未在 Rust 复刻；F-52 外观写走 `appearance_save`，
   非法字段回退默认，DOM 应用与首屏防闪脚本仍在前端；F-53 任务账本写走 `tasks_save`，状态机 /
-  业务拒收仍在 TS）；web 端保留同形本地实现，队列的 `paused` 状态仍不落盘。
+  业务拒收仍在 TS；F-54 壳偏好写走 `shell_prefs_save`，快捷键注册 / 校验仍走 `set_shortcut`）；web 端保留同形本地实现，队列的 `paused` 状态仍不落盘。
 - 成本控制：全局 / 月度 / 任务级 token 预算与费用估算（F-34）；用量随历史落盘。
 - 不支持工具的 provider 走 `@@act` 文本动作协议（不注入两套协议）。
 - 工具轮上限 **12**；到上限会再发一次不带工具的收尾总结请求，任务记 `failed` 并提示「继续任务」。
@@ -95,6 +96,10 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   排序封顶 + 原子写），但状态机（start / settle / reopen / record*）与业务拒收仍在 TS
   `tasks.ts` / `useTasks.ts`；通用 `write_doc` 仍保留，web 端仍走 localStorage，写入失败经
   `storage.error` 提示。
+- **壳偏好写路径已下沉 Rust，但不是完整迁移**（F-54）：`modulo.shell.v1` 的整份偏好落盘走
+  `shell_prefs_save`（hideOnClose + summon / ontop 键位，缺省不写键、空串保留、原子写），但快捷键
+  注册 / 失败回滚 / 键位校验仍走桌面壳既有 `set_shortcut` / `global_shortcuts`；通用 `write_doc`
+  仍保留，web 端仍走 localStorage，写入失败经 `storage.error` 提示。
 - 任务页的「继续任务」只是把 `resumePrompt` 填进输入框，仍要用户点发送。
 - **Windows 安装包没有 Authenticode 签名**（SmartScreen 会提示未知发布者；更新包另有 minisign）。
 - 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（2026-12-30 master CI 260 条通过）。
@@ -107,10 +112,13 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   构建 **JS 865.83 kB**、**CSS 216.90 kB**、docs-check、SBOM、拖拽预算、发布点门禁通过。
 - `桌面壳`：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`
   （**333 条**，另有 2 条 `#[ignore]`）、`tauri build --no-bundle`、织布机运行时冒烟通过。
-- `cargo audit`（2026-12-28 F-46）：zbus 6.8 → 6.9 修复 6.x 链；残留 `RUSTSEC-2026-0724`
-  只在 Linux 专属的 zbus 5.19 链（tauri-plugin-notification / keyring→secret-service，
-  Windows NSIS 不编译），已连同既有 3 条 zbus `unmaintained` 一并审阅豁免（见
-  `src-tauri/.cargo/audit.toml`，含移除条件）。
+- `cargo audit`（2026-12-28 F-46 + 2026-12-30 F-54）：zbus 6.8 → 6.9 修复 6.x 链；F-54 再修
+  2026-12-29 新通告 `RUSTSEC-2026-0740`（zbus 5.19.0 / 6.9.0）与 `RUSTSEC-2026-0741`
+  （zvariant 5.15.1）：zbus 6.9 → **6.10.0**、zbus 5.19.0 → **5.19.2**、zvariant 5.15.1 →
+  **5.15.2**（连同 zbus_macros / zbus_utils / zvariant_utils / zocket / zruntime 随锁升级）。
+  残留 `RUSTSEC-2026-0724` 只在 Linux 专属的 zbus 5.19 链（tauri-plugin-notification /
+  keyring→secret-service，Windows NSIS 不编译），已连同既有 3 条 zbus `unmaintained` 一并
+  审阅豁免（见 `src-tauri/.cargo/audit.toml`，含移除条件）。
 - 本机没有可直接编译 Tauri 的 Rust 工具链，Rust 编译 / clippy / 打包以 CI Windows desktop job
   为准；数字以本节的当前快照与 `docs/ARCHITECTURE.md` 的 facts 行为准。
 

@@ -562,6 +562,16 @@
     return id
   }
 
+  /** F-54：壳偏好域写命令的桩（与 ai::shell_prefs::shell_prefs_save 同形） */
+  const SHELL_PREFS_STUB_KEY = 'modulo.__stubdoc.modulo.shell.v1'
+  const shSave = (args) => {
+    const out = { hideOnClose: args?.hideOnClose === true }
+    if (typeof args?.summon === 'string') out.summon = args.summon
+    if (typeof args?.ontop === 'string') out.ontop = args.ontop
+    localStorage.setItem(SHELL_PREFS_STUB_KEY, JSON.stringify(out))
+    return out
+  }
+
   /** F-52：外观域写命令的桩（与 ai::appearance::appearance_save 同形） */
   const APPEARANCE_STUB_KEY = 'modulo.__stubdoc.modulo.appearance.v1'
   const apSkins = ['ink', 'aurora', 'candy', 'glass']
@@ -950,6 +960,9 @@
       // —— F-53 任务账本写命令（与 ai::tasks::tasks_save 同形）——
       case 'tasks_save':
         return Promise.resolve(tkSave(args))
+      // —— F-54 壳偏好域写命令（与 ai::shell_prefs::shell_prefs_save 同形）——
+      case 'shell_prefs_save':
+        return Promise.resolve(shSave(args))
       // —— F-52 外观域写命令（与 ai::appearance::appearance_save 同形）——
       case 'appearance_save':
         return Promise.resolve(apSave(args))
