@@ -13,7 +13,10 @@ fn 方案册信封清洗_去重排序上限与活动项回退() {
             })
         })
         .collect();
-    raw.insert(1, json!({ "id": "s0", "name": "重复", "doc": { "items": [] } }));
+    raw.insert(
+        1,
+        json!({ "id": "s0", "name": "重复", "doc": { "items": [] } }),
+    );
     raw.insert(2, json!({ "id": "", "doc": { "items": [] } }));
     raw.insert(3, json!({ "id": "bad-doc", "doc": [] }));
     raw.insert(4, json!({ "id": "bad-items", "doc": { "items": {} } }));
@@ -37,7 +40,7 @@ fn 方案册信封清洗_去重排序上限与活动项回退() {
 }
 
 #[test]
-fn 单条方案清洗_默认名_截断_updatedAt_与文档重建() {
+fn 单条方案清洗_默认名_截断_updated_at_与文档重建() {
     let items = vec![json!({ "id": "clock", "variant": "v", "x": 0, "y": 0, "w": 4, "h": 3 })];
     let out = normalize_schemes(&json!({
         "activeId": "s1",
@@ -94,7 +97,10 @@ fn 名称清洗按_js_空白与_utf16_截断() {
 #[test]
 fn 坏册回退空册_文档序列化形状固定() {
     assert_eq!(normalize_schemes(&json!(null)), empty_book());
-    assert_eq!(normalize_schemes(&json!({ "schemes": "bad" })), empty_book());
+    assert_eq!(
+        normalize_schemes(&json!({ "schemes": "bad" })),
+        empty_book()
+    );
     assert_eq!(normalize_schemes(&json!({ "schemes": [] })), empty_book());
 
     let out = normalize_schemes(&json!({

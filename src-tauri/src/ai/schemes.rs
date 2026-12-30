@@ -94,7 +94,10 @@ fn empty_book() -> SchemesOut {
 /// 单条方案清洗：id 非空字符串、doc 是含 items 数组的对象；不深清洗 items。
 fn clean_scheme(raw: &Value) -> Option<SchemeOut> {
     let o = raw.as_object()?;
-    let id = o.get("id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
+    let id = o
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())?;
     let doc = o.get("doc").and_then(Value::as_object)?;
     let items = doc.get("items").and_then(Value::as_array)?;
     let updated_at = match o.get("updatedAt") {
