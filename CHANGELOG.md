@@ -25,7 +25,7 @@
   `tauri-stub.js` 同形 `schemes_save`；新增 `useSchemesBridge.test.ts` +4；
   `settings-ia.spec.ts` +1 断言方案册另存走 `schemes_save` 且不经 `write_doc`。
 - 测试/数字：Rust 337 → **341**；TS 单测 3457 → **3461 条 / 183 文件**（3460 passed + 1 skipped）；
-  E2E 262 → **263**；coverage 95.68% 不变；本机构建 **JS 866.98 kB**、CSS 216.90 kB；
+  E2E 262 → **263**；coverage 95.68% 不变；构建 **JS 867.6 kB**（本机 866.98 / CI 868.39，±1 kB 容差）、CSS 216.90 kB；
   `typecheck` / `build` / `docs:check` / `cmd-surface`（91/91/72）通过；ARCHITECTURE §12.202 同步。
 - 边界：Rust 只做方案册信封清洗 / 上限 / 落盘，items 的模块级深清洗与方案新建 / 改名 / 排序 /
   合并等操作语义仍在 TS `engine/schemes.ts` 与 `useSchemes.ts`；通用 `write_doc` 仍保留，web 端
