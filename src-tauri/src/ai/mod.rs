@@ -9,6 +9,7 @@ pub mod cron;
 pub mod history;
 pub mod keys;
 pub mod knowledge;
+pub mod layout;
 pub mod memory;
 pub mod schemes;
 pub mod shell_prefs;
