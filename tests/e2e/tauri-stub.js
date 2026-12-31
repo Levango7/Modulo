@@ -603,6 +603,21 @@
     return out
   }
 
+  /** F-57：版面域写命令的桩（与 ai::layout::layout_save 同形） */
+  const LAYOUT_STUB_KEY = 'modulo.__stubdoc.modulo.layout.v1'
+  const lySave = (args) => {
+    const raw = args?.doc && typeof args.doc === 'object' && !Array.isArray(args.doc) ? args.doc : null
+    if (!raw || !Array.isArray(raw.items)) throw new Error('版面文档不是对象或 items 不是数组，拒绝写入')
+    const cols = typeof raw.cols === 'number' && raw.cols > 0 ? Math.min(raw.cols, 12) : 12
+    const out = { schemaVersion: 1, cols, items: raw.items }
+    if (raw.rows !== undefined && raw.rows !== null) {
+      if (!Array.isArray(raw.rows)) throw new Error('版面 rows 不是数组，拒绝写入')
+      if (raw.rows.length) out.rows = raw.rows
+    }
+    localStorage.setItem(LAYOUT_STUB_KEY, JSON.stringify(out))
+    return out
+  }
+
   /** F-52：外观域写命令的桩（与 ai::appearance::appearance_save 同形） */
   const APPEARANCE_STUB_KEY = 'modulo.__stubdoc.modulo.appearance.v1'
   const apSkins = ['ink', 'aurora', 'candy', 'glass']
@@ -997,6 +1012,9 @@
       // —— F-56 方案册域写命令（与 ai::schemes::schemes_save 同形）——
       case 'schemes_save':
         return Promise.resolve(scSave(args))
+      // —— F-57 版面域写命令（与 ai::layout::layout_save 同形）——
+      case 'layout_save':
+        return Promise.resolve(lySave(args))
       // —— F-52 外观域写命令（与 ai::appearance::appearance_save 同形）——
       case 'appearance_save':
         return Promise.resolve(apSave(args))

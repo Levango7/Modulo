@@ -542,4 +542,50 @@ describe.skipIf(skip)('首启一屏（2026-11-05 PR-C：三步向导收成一屏
     ).toBe(false)
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
+
+  it('F-57 版面切模板走 layout_save 落盘（不再经 write_doc）', async () => {
+    const errs: string[] = []
+    const page = await open({}, errs)
+    await openSettings(page)
+    await clickGroup(page, 'layout')
+    const base = await page.evaluate(
+      () => (window as unknown as { __STUB_CALLS__?: unknown[] }).__STUB_CALLS__?.length ?? 0,
+    )
+    await page.click('.panel [data-open-templates]')
+    await page.waitForSelector('.picker .card', { timeout: 10000 })
+    await page.evaluate(() => {
+      document.querySelectorAll<HTMLElement>('.picker .card')[0]?.click()
+    })
+    await page.waitForFunction(
+      (n: number) =>
+        ((window as unknown as { __STUB_CALLS__?: { cmd: string }[] }).__STUB_CALLS__ ?? [])
+          .slice(n)
+          .some((c) => c.cmd === 'layout_save'),
+      { timeout: 10000 },
+      base,
+    )
+    const saved = JSON.parse((await disk(page, 'modulo.layout.v1')) ?? '{}') as Record<string, unknown>
+    expect(saved.schemaVersion).toBe(1)
+    expect(saved.cols).toBe(12)
+    expect(Array.isArray(saved.items)).toBe(true)
+    expect((saved.items as unknown[]).length).toBeGreaterThan(0)
+    const calls = await page.evaluate(
+      () =>
+        (window as unknown as { __STUB_CALLS__?: { cmd: string; args: Record<string, unknown> }[] })
+          .__STUB_CALLS__ ?? [],
+    )
+    const after = calls.slice(base)
+    expect(
+      after.some((c) => {
+        const doc = c.args.doc as { items?: unknown[] } | undefined
+        return c.cmd === 'layout_save' && Array.isArray(doc?.items) && doc.items.length > 0
+      }),
+      '版面走 layout_save',
+    ).toBe(true)
+    expect(
+      after.some((c) => c.cmd === 'write_doc' && c.args.name === 'modulo.layout.v1'),
+      '版面不应回落 write_doc',
+    ).toBe(false)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
 })

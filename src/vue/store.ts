@@ -1,5 +1,27 @@
 import { computed, reactive, shallowRef } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
 import * as E from '@levango7/engine'
+
+export const LAYOUT_KEY = 'modulo.layout.v1'
+
+/** 落盘 / 回传的整份版面（与 Rust `layout_save` 返回同形） */
+export interface LayoutBridge {
+  save(doc: E.LayoutDoc): Promise<E.LayoutDoc>
+}
+
+/** 桌面端 Rust 命令桥（字面 invoke —— `scripts/cmd-surface.mjs` 只认字面）。 */
+export const tauriLayoutBridge: LayoutBridge = {
+  save: (doc) => invoke<E.LayoutDoc>('layout_save', { doc }),
+}
+
+export interface LayoutStoreOptions {
+  /** 桌面端 Rust 写路径桥；不给 = 本地 storage.set（web / 单测） */
+  bridge?: LayoutBridge
+  /** 远端写失败 / 恢复通知（main 写进 storage.error；不给 = 静默） */
+  onWriteError?: (message: string | null) => void
+  /** 桥写发起时同步记一笔（main 写进 syncStore.recordWrite；与 storage.set 包装器的乐观记戳一致） */
+  onWritten?: (value: string) => void
+}
 
 export interface StorageAdapter {
   get(key: string): string | null
@@ -63,6 +85,25 @@ function starterDoc(reg: E.ModuleRegistry): E.LayoutDoc {
   return E.buildTemplate(reg, E.templateById(E.DEFAULT_TEMPLATE_ID)!)
 }
 
+/**
+ * Rust 权威版面守卫：桥是外部输入，不信任。先验信封形状（items 必须是数组、rows 只允许
+ * 数组 / null / 缺省），再交给引擎 `parseLayout` 做模块级深清洗；有 warning、丢条目或丢行
+ * 就拒绝，不拿坏回传覆盖内存。
+ */
+export function cleanAuthoritativeLayout(next: unknown, reg: E.ModuleRegistry): E.LayoutDoc | null {
+  if (!next || typeof next !== 'object' || Array.isArray(next)) return null
+  const o = next as Record<string, unknown>
+  if (!Array.isArray(o.items)) return null
+  if (o.rows !== undefined && o.rows !== null && !Array.isArray(o.rows)) return null
+  const parsed = E.parseLayout(JSON.stringify(next), reg)
+  if (parsed.warnings.length) return null
+  if (parsed.doc.items.length !== o.items.length) return null
+  const rowsIn = Array.isArray(o.rows) ? o.rows.length : 0
+  const rowsOut = parsed.doc.rows?.length ?? 0
+  if (rowsIn !== rowsOut) return null
+  return parsed.doc
+}
+
 export function createLayoutStore(opts: {
   registry: E.ModuleRegistry
   storage?: StorageAdapter
@@ -73,7 +114,7 @@ export function createLayoutStore(opts: {
    * 缺了它，旧版面里的 `ext:<id>` 条目会在静态表上解析、被当未知模块清洗掉。
    */
   extensions?: readonly E.ExtCard[]
-}) {
+} & LayoutStoreOptions) {
   /**
    * 注册表 = 内置表 + 已装扩展卡。**reactive 数组**：扩展是运行时装进来的（用户导入卡包），
    * 而加卡 / 钳制 / 降档这些引擎调用都从这里查模块定义 —— 静态值会让"导入后加卡"查无此模块。
@@ -84,15 +125,13 @@ export function createLayoutStore(opts: {
   /** 内置表长度：ext 段永远排在它后面（引擎 `extModuleDefs` 的约定），splice 只动这一段 */
   const baseLen = opts.registry.length
   const storage = opts.storage ?? browserStorage()
-  const key = opts.key ?? 'modulo.layout.v1'
+  const key = opts.key ?? LAYOUT_KEY
   /** 只是"上次选了哪张模板"的记录，用于高亮；用户手动拖过之后它就不再代表版面了。 */
   const templateKey = opts.templateKey ?? 'modulo.template.v1'
 
   const parsed = E.parseLayout(storage.get(key) ?? '', reg)
   const usedStarter = parsed.doc.items.length === 0
   const initial = usedStarter ? starterDoc(reg) : parsed.doc
-  /** 出厂默认也要立刻落盘：否则用户不动版面就永远没有存档，导出/迁移会拿到空布局 */
-  if (usedStarter) storage.set(key, E.docToJson(initial))
 
   const doc = shallowRef<E.LayoutDoc>(initial)
   const hist = shallowRef<E.HistoryState>(E.createHistory(initial))
@@ -100,6 +139,45 @@ export function createLayoutStore(opts: {
   const templateId = shallowRef<string | null>(storage.get(templateKey))
   /** 首启且用户还没挑过模板 —— App 用它决定要不要自动弹一次模板选择器（只弹一次，不能变成 nag） */
   const firstRun = usedStarter && !templateId.value
+
+  const onWriteError = opts.onWriteError ?? (() => {})
+  let writeRev = 0
+  let writeChain: Promise<void> = Promise.resolve()
+
+  /**
+   * F-57：本地（web）保持同步 `storage.set`；桌面端经桥串行写（同一键的写按发起顺序落盘），
+   * 只有最新一次写的权威回传才回填镜像，旧回传 / 旧错误丢弃；写失败经 onWriteError 上报。
+   * `onWritten` 在桥写发起时同步记一笔（与 storage.set 由包装器记同步戳的时机一致），供 main.ts
+   * 把 `modulo.sync.v1` 的版面段写戳接住 —— 否则绕过 storage.set 会让同步看不到本机改动。
+   */
+  function persist(): void {
+    const bridge = opts.bridge
+    const json = E.docToJson(doc.value)
+    if (!bridge) {
+      storage.set(key, json)
+      return
+    }
+    const snap = JSON.parse(json) as E.LayoutDoc
+    const rev = ++writeRev
+    opts.onWritten?.(json)
+    writeChain = writeChain
+      .then(async () => {
+        try {
+          const authoritative = await bridge.save(snap)
+          if (rev !== writeRev) return
+          const clean = cleanAuthoritativeLayout(authoritative, reg)
+          if (!clean) return
+          if (E.docToJson(clean) !== E.docToJson(doc.value)) doc.value = clean
+          onWriteError(null)
+        } catch (e) {
+          if (rev !== writeRev) return
+          onWriteError(`「${key}」没能写入磁盘：${String(e)}。当前改动只在内存里，重启会丢。`)
+        }
+      })
+      .catch(() => undefined)
+  }
+  /** 出厂默认也要立刻落盘：否则用户不动版面就永远没有存档，导出/迁移会拿到空布局 */
+  if (usedStarter) persist()
 
   /**
    * mergeKey 给「一段连续输入」用：同一个键在合并窗口（300ms）内的连续提交折叠成一步。
@@ -110,7 +188,7 @@ export function createLayoutStore(opts: {
     if (!next || next === doc.value) return
     hist.value = E.commit(hist.value, next, { at: Date.now(), mergeKey })
     doc.value = E.currentDoc(hist.value)
-    storage.set(key, E.docToJson(doc.value))
+    persist()
   }
 
   /** 只记"选过了哪张模板"，不动版面 —— 选择器被直接关掉时用它，避免下次再问 */
@@ -245,12 +323,12 @@ export function createLayoutStore(opts: {
     undo: () => {
       hist.value = E.undo(hist.value)
       doc.value = E.currentDoc(hist.value)
-      storage.set(key, E.docToJson(doc.value))
+      persist()
     },
     redo: () => {
       hist.value = E.redo(hist.value)
       doc.value = E.currentDoc(hist.value)
-      storage.set(key, E.docToJson(doc.value))
+      persist()
     },
     exportJson: () => E.docToJson(doc.value),
     importJson: (raw: string) => {

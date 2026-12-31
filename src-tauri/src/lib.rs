@@ -441,6 +441,9 @@ pub fn run() {
             // F-56：方案册域写路径下沉 Rust（信封清洗 / 上限 24 + 原子落盘）；
             // 调用点全在 `src/vue/useSchemes.ts`（桌面）。
             ai::schemes::schemes_save,
+            // F-57：版面域写路径下沉 Rust（信封清洗 + 原子落盘）；
+            // 调用点在 `src/vue/store.ts`（桌面，由 `src/main.ts` 注入）。
+            ai::layout::layout_save,
             // F-36：AI 记忆域写路径下沉 Rust（add / edit / remove / replace）；
             // 调用点全在 `src/vue/useMemory.ts`（桌面），Rust 做校验 + 原子落盘。
             ai::memory::memory_add,
