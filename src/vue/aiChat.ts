@@ -43,7 +43,7 @@ import { KNOWLEDGE_EXCERPT_MAX } from './knowledge'
 // 都定义在 `skills.ts`，别挪进来 —— 挪进来就是 `aiChat ↔ skills` 成环。
 import { SKILL_TEXT_MAX } from './skills'
 import { HISTORY_CHARS_DEFAULT, HISTORY_TURNS_BASE, historyCharsOf, historyMaxFor } from './historyPolicy'
-import { isActionResult } from './actionResult'
+import { ACTION_RESULT_MARK, isActionResult, toolResultText } from './actionResult'
 import { normalizeUsage, type TokenUsage } from './tokenBudget'
 
 export type ChatRole = 'user' | 'assistant'
@@ -63,6 +63,8 @@ export interface OutgoingMsg {
   tool_calls?: OutgoingToolCall[]
   /** 只在标准工具消息里出现：role:'tool' 对应的 call id */
   tool_call_id?: string
+  /** F-58：assistant 工具步骤快照（只给 Rust 历史落盘；`Msg::tool_steps` 不序列化进请求体） */
+  tool_steps?: ToolStep[]
 }
 
 /** 界面上的一个气泡。`status` 只在这里有 —— 后端不关心流式到哪了 */
@@ -239,6 +241,12 @@ export interface HistoryMsg {
   ts: number
   /** F-33：该条 assistant 回复的 token 用量（旧档缺省；坏值由 turnsFromHistory 丢掉） */
   usage?: unknown
+  /** F-58：assistant 工具调用的 OpenAI 线形状（旧档缺省） */
+  toolCalls?: unknown
+  /** F-58：投影工具结果消息保留的 call id（旧档缺省） */
+  toolCallId?: string
+  /** F-58：assistant 工具步骤快照（旧档缺省；坏条目由 turnsFromHistory 丢弃/收敛） */
+  toolSteps?: unknown
 }
 
 /** 「@卡片」的候选：label 是给人看的（同模块多实例带序号），id 是引用键 */
@@ -1290,6 +1298,7 @@ export function applyNativeToolProtocol(
             type: 'function' as const,
             function: { name: s.name, arguments: JSON.stringify(s.args ?? {}) || '{}' },
           })),
+          tool_steps: steps,
         })
         for (const s of steps) {
           out.push({
@@ -1316,25 +1325,104 @@ export function applyNativeToolProtocol(
   return changed ? out : (messages as OutgoingMsg[])
 }
 
-/** 历史详情 → 气泡。只认 user/assistant：system 是拼给模型的，不该出现在界面里 */
-export function turnsFromHistory(messages: readonly HistoryMsg[]): ChatTurn[] {
-  const out: ChatTurn[] = []
-  for (const m of messages) {
-    if (m.role !== 'user' && m.role !== 'assistant') continue
-    if (!m.content.trim()) continue
-    // 助手那半把动作行剥掉（第十二笔）：Rust 单点落盘的是**原文**（含 @@act 行），
-    // 回填只给人看人话 —— 提议状态不落盘，历史里也不该露出裸 JSON。
-    const content = m.role === 'assistant' ? stripActionLines(m.content) : m.content
-    if (!content.trim()) continue
-    // F-33：历史回填把 assistant 的 usage 还原回来（坏值/旧档缺省 → 不挂，预算按未知轮算）
-    const usage = m.role === 'assistant' ? normalizeUsage(m.usage) : null
+/** F-58：从历史里还原工具步骤（盘上是不可信输入；坏条目丢弃，pending/running 收敛成失败，不摆审批按钮） */
+function historyToolSteps(raw: unknown): ToolStep[] {
+  const HISTORY_TOOL_STEPS_MAX = 64
+  if (!Array.isArray(raw)) return []
+  const out: ToolStep[] = []
+  const seen = new Set<string>()
+  for (const v of raw) {
+    if (!isRec(v)) continue
+    const id = typeof v.id === 'string' ? v.id.trim() : ''
+    const name = typeof v.name === 'string' ? v.name.trim() : ''
+    if (!id || !name || id.length > 128 || name.length > 128 || seen.has(id)) continue
+    const rawStep = v.step
+    const step: ActStep = rawStep === 'ok' || rawStep === 'skipped' ? rawStep : 'fail'
+    const result = step === 'ok' && typeof v.result === 'string' ? v.result.slice(0, 20_000) : null
+    let error: string | null = null
+    if (step === 'fail') {
+      const rawError = typeof v.error === 'string' ? v.error.trim() : ''
+      error = rawError ? rawError.slice(0, 20_000) : rawStep === 'fail' ? null : '历史记录里这一步没有结果'
+    }
+    const round =
+      typeof v.round === 'number' && Number.isFinite(v.round) && v.round >= 1 ? Math.floor(v.round) : 1
+    const source = v.source === 'builtin' || v.source === 'mcp' ? v.source : undefined
+    seen.add(id)
     out.push({
-      role: m.role,
-      content,
-      status: 'done',
-      error: null,
-      ...(usage ? { usage } : {}),
+      id,
+      name,
+      label: toolLabel(name),
+      round,
+      step,
+      result,
+      error,
+      args: isRec(v.args) ? v.args : {},
+      ...(source ? { source } : {}),
     })
+    if (out.length >= HISTORY_TOOL_STEPS_MAX) break
+  }
+  return out
+}
+
+/**
+ * 历史详情 → 气泡（F-58 起支持工具轮回放）。
+ *
+ * - assistant 带有效 `toolSteps`：恢复成一个带 tools 的助手轮（content 可为空），并把紧随
+ *   其后的投影工具结果 user 消息（`（工具结果）...` / 带 `toolCallId`）合并成**一条**合成
+ *   user 回灌消息 —— 下次发消息时 `applyNativeToolProtocol` 能把它重建成标准
+ *   `assistant.tool_calls` + `role:"tool"`，刷新后工具上下文不丢；
+ * - 旧档没有 `toolSteps`：保持原行为（只认 user/assistant、投影文本当普通 user 气泡）。
+ */
+export function turnsFromHistory(
+  messages: readonly HistoryMsg[],
+): (ChatTurn & { tools?: ToolState })[] {
+  const out: (ChatTurn & { tools?: ToolState })[] = []
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]!
+    if (m.role === 'assistant') {
+      const steps = historyToolSteps(m.toolSteps)
+      const content = stripActionLines(m.content)
+      if (steps.length) {
+        const round = Math.max(...steps.map((s) => s.round))
+        out.push({
+          role: 'assistant',
+          content,
+          status: 'done',
+          error: null,
+          tools: { round, steps },
+        })
+        const lines: string[] = []
+        let j = i + 1
+        while (j < messages.length) {
+          const n = messages[j]!
+          if (n.role !== 'user') break
+          const trimmed = n.content.trimStart()
+          if (n.toolCallId === undefined && !trimmed.startsWith(ACTION_RESULT_MARK)) break
+          const line = trimmed.startsWith(ACTION_RESULT_MARK) ? trimmed.slice(ACTION_RESULT_MARK.length) : trimmed
+          if (line.trim()) lines.push(line)
+          j += 1
+        }
+        if (lines.length) {
+          out.push({ role: 'user', content: toolResultText(lines), status: 'done', error: null })
+          i = j - 1
+        }
+        continue
+      }
+      if (!content.trim()) continue
+      // F-33：历史回填把 assistant 的 usage 还原回来（坏值/旧档缺省 → 不挂，预算按未知轮算）
+      const usage = normalizeUsage(m.usage)
+      out.push({
+        role: 'assistant',
+        content,
+        status: 'done',
+        error: null,
+        ...(usage ? { usage } : {}),
+      })
+      continue
+    }
+    if (m.role !== 'user') continue
+    if (!m.content.trim()) continue
+    out.push({ role: 'user', content: m.content, status: 'done', error: null })
   }
   return out
 }
