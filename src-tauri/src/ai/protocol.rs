@@ -133,6 +133,9 @@ pub struct Msg {
     /// 2026-12-21 标准工具消息：`role: "tool"` 时对应的 call id。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
+    /// F-58：工具步骤快照（只走 IPC → Rust 历史落盘；**不序列化进 provider 请求体**）。
+    #[serde(default, skip_serializing)]
+    pub tool_steps: Option<Value>,
 }
 
 /// composer「添加文件」带上来的一份附件：文件名 + 正文。
@@ -257,6 +260,7 @@ pub(crate) fn compose_messages(
             content: head,
             tool_calls: None,
             tool_call_id: None,
+            tool_steps: None,
         },
     );
     messages
@@ -524,6 +528,7 @@ mod tests {
             content: "看这张".into(),
             tool_calls: None,
             tool_call_id: None,
+            tool_steps: None,
         };
         // 原本没有 system：插一条，原有消息顺序不动
         let plain = compose_messages(vec![user()], Some("high"), &[]);
@@ -538,6 +543,7 @@ mod tests {
                     content: "卡片内容".into(),
                     tool_calls: None,
                     tool_call_id: None,
+                    tool_steps: None,
                 },
                 user(),
             ],
@@ -556,6 +562,23 @@ mod tests {
         let untouched = compose_messages(vec![user()], None, &[]);
         assert_eq!(untouched.len(), 1);
         assert_eq!(untouched[0].role, "user");
+    }
+
+    #[test]
+    fn f58_tool_steps只进历史不进provider请求体() {
+        let raw = r#"{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"context_read","arguments":"{}"}}],"tool_steps":[{"id":"c1","name":"context_read","round":1,"step":"ok","result":"x","error":null,"args":{}}]}"#;
+        let m: Msg = serde_json::from_str(raw).unwrap();
+        assert!(m.tool_calls.is_some());
+        assert!(m.tool_steps.is_some());
+        let out = serde_json::to_value(&m).unwrap();
+        assert!(
+            out.get("tool_steps").is_none(),
+            "tool_steps 只随 IPC 进历史，不能序列化进 provider 请求体"
+        );
+        assert!(out.get("tool_calls").is_some());
+        // 旧消息不带 tool_steps 仍可读（default）
+        let old: Msg = serde_json::from_str(r#"{"role":"user","content":"hi"}"#).unwrap();
+        assert!(old.tool_steps.is_none());
     }
 
     #[test]

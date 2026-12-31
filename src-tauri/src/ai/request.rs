@@ -74,6 +74,7 @@ mod tests {
             content: "看看我的版面".into(),
             tool_calls: None,
             tool_call_id: None,
+            tool_steps: None,
         }
     }
 

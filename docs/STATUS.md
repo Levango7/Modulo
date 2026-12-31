@@ -44,7 +44,10 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
 - 不支持工具的 provider 走 `@@act` 文本动作协议（不注入两套协议）。
 - 工具轮上限 **12**；到上限会再发一次不带工具的收尾总结请求，任务记 `failed` 并提示「继续任务」。
 - 工具结果回灌：内存里的 turns 带工具状态的轮次 → 标准 `assistant.tool_calls` + `role:"tool"`
-  （`applyNativeToolProtocol`，kept ↔ done turns 对齐）。
+  （`applyNativeToolProtocol`，kept ↔ done turns 对齐）；**F-58** 起工具调用 / 步骤 / 结果随
+  `history.json` 落盘（`tool_steps` 只走 IPC→历史，**不发进 provider 请求体**），刷新 / 点开
+  会话后 `turnsFromHistory` 恢复工具时间线与 `tools` 状态，再发消息仍能重建标准工具协议；
+  旧档没有工具字段照旧当普通 user/assistant 文本气泡。
 - 工具幂等：同 `(round, call id)` + 恢复继承来的同名同参数签名键（`sig:`）命中就跳过执行；
   同一 run 内同名同参数的重复调用**照常执行**（评估集的连续 `context_read{}` 依赖这一点）。
 - 任务账本：目标 / 运行 / 工具轨迹 / 计划 / 用量 / 验收 / 运行标签；任务页可回看。
@@ -116,10 +119,14 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   在读取 / 权威回填时负责；增删移缩 / 撤销 / 模板 / 方案切换语义仍在引擎与 `store` / `useSchemes`；
   启动迁移 / legacy 迁移写回仍走通用 storage；通用 `write_doc` 仍保留，web 端仍走 localStorage，
   写入失败经 `storage.error` 提示；桥写发起时经 `onWritten` 记 `modulo.sync.v1` 版面段写戳。
+- **工具历史回放不是审批恢复**（F-58）：`history.json` 保留 assistant 的 `tool_calls` / `tool_steps`
+  与投影的 `（工具结果）` user 消息（带 `tool_call_id`），刷新后可重放为标准工具协议，但 pending/running
+  的历史步骤统一收敛成失败（不恢复审批按钮 / 不自动重跑）；MCP 外部结果正文仍不落历史（只有摘要）；
+  旧档没有 `toolSteps` 的会话仍按普通文本气泡显示，无法还原工具时间线。
 - 任务页的「继续任务」只是把 `resumePrompt` 填进输入框，仍要用户点发送。
 - **Windows 安装包没有 Authenticode 签名**（SmartScreen 会提示未知发布者；更新包另有 minisign）。
 - 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（2026-12-31 master CI 263 条通过）。
-- 文档口径已于 F-51 对齐：PRODUCT §1.2 状态表同步到 2026-12-29、ARCHITECTURE 开头改为引擎层口径并保留历史注；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料（F-52 / F-53 / F-54 / F-55 / F-56 / F-57 继续同步说明）。
+- 文档口径已于 F-51 对齐：PRODUCT §1.2 状态表同步到 2026-12-29、ARCHITECTURE 开头改为引擎层口径并保留历史注；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料（F-52 / F-53 / F-54 / F-55 / F-56 / F-57 / F-58 继续同步说明）。
 
 ## 验证现状（2026-12-31，master `bb6988e`）
 

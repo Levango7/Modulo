@@ -40,6 +40,16 @@ pub struct HistoryMsg {
     /// F-33：该轮 assistant 回复的 token 用量（可选；旧档缺省不写键；只挂在 assistant 上）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<Usage>,
+    /// F-58：assistant 发起工具调用时的 OpenAI 线形状（可选；旧档缺省不写键）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_calls: Option<serde_json::Value>,
+    /// F-58：工具消息投影成 user 时保留的 call id（可选；旧档缺省不写键）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    /// F-58：assistant 这一轮的工具步骤快照（id/name/args/step/result/error/source 等；
+    /// 前端 `applyNativeToolProtocol` 随请求带来、Rust 仅用于历史回放，不发给模型）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_steps: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -330,11 +340,11 @@ fn write_history(app: &AppHandle, doc: &HistoryDoc) -> Result<(), String> {
 }
 
 /// title 从消息列表派生：首条 user 消息前 24 字；没有 user 消息（异常输入）给中性兜底
-fn title_from(messages: &[(String, String)]) -> String {
+fn title_from(messages: &[HistoryMsg]) -> String {
     let first_user = messages
         .iter()
-        .find(|(role, _)| role == "user")
-        .map(|(_, content)| content.trim())
+        .find(|m| m.role == "user")
+        .map(|m| m.content.trim())
         .filter(|c| !c.is_empty());
     match first_user {
         Some(text) => {
@@ -348,29 +358,72 @@ fn title_from(messages: &[(String, String)]) -> String {
     }
 }
 
-/// 把本次请求的消息并入已有 transcript：**只追加本次请求最后一个 user 起的尾部**。
+/// F-58：是不是「真人输入」的 user —— 工具结果在历史里被投影成 user + 固定前缀，
+/// 它们不是本轮新问题，不能当 merge 的起点。
+fn is_real_user(m: &HistoryMsg) -> bool {
+    m.role == "user" && m.tool_call_id.is_none() && !m.content.starts_with("（工具结果）")
+}
+
+/// 工具续轮的 incoming 尾部是否带工具协议消息（assistant.tool_calls / 投影工具结果）。
+/// 用来和「用户新问一句」区分：后者即使回复文字与上一条相同，也不能拿旧 assistant 当锚点。
+fn has_tool_protocol(msgs: &[HistoryMsg]) -> bool {
+    msgs.iter().any(|m| {
+        m.tool_calls.is_some()
+            || m.tool_call_id.is_some()
+            || (m.role == "user" && m.content.starts_with("（工具结果）"))
+    })
+}
+
+/// 把本次请求的消息并入已有 transcript：只追加本次请求尚未落盘的那段尾部。
 ///
 /// C12 前这里直接 `existing.messages = msgs`；而 `ai_chat` 收到的是前端压缩后的窗口
 /// （system 摘要 + 最近若干轮 + 本轮 user）——于是每压缩一次，磁盘上的更早原文就被
-/// 静默覆盖。现在改为：
+/// 静默覆盖。现有规则：
 /// 1. 新会话原样落盘本次请求（含首条 system）；
-/// 2. 已有历史只追加 `incoming` 从**最后一个 user** 起的内容（本轮 user / tool 结果 +
-///    assistant 回复），system 摘要和更早窗口一律忽略；
-/// 3. **不做内容幂等**：同一句话 + 同一个回复可能是用户合法的重复轮；宁可极端重放时
-///    多一条，也不静默吞掉新交换。幂等要等显式 requestId，不靠字符串相等。
-///
-/// 为什么用最后一个 user 作边界：`ai_chat` 每轮成功都会 upsert（空 assistant 也落
-/// user），所以“上一轮已经落过”的最后一条一定在 existing 里；下一轮从本轮新 user
-/// 开始追加即可。不按 assistant 内容匹配：Rust 存模型原文，前端下一次请求带的是
-/// 剥掉 `@@act` 动作行后的正文，两者本来就可能不同。
+/// 2. 已有历史最后一条不是 assistant（user / 投影工具 user / system）且能在 incoming 里
+///    按 `(role, content, tool_call_id)` 精确找到 → 从它之后接（典型：工具首轮空 assistant
+///    只落了 user，下一轮续跑从该 user 之后接 assistant 工具调用 + 工具结果 + 最终回复）；
+/// 3. 已有历史最后一条是 assistant、且 incoming 最后一个真 user 起的尾部**带工具协议**时：
+///    从尾部里找与上一条 assistant 对应的那条（`tool_calls` 一致，或上一条还没有
+///    `tool_calls` 而这一条补齐了）：用 incoming 里带工具步骤/调用的版本替换已有末尾，
+///    再接上它之后的工具结果与最终回复。避免「首轮有开场白 + 工具调用」被落成两条
+///    assistant / 重复一条 user；
+/// 4. 否则从 incoming 最后一个「真 user」（非投影工具结果）起接 —— 工具续轮里投影的
+///    `（工具结果）` user 不再抢走边界，assistant + 全部工具结果都能落盘；
+/// 5. **不做内容幂等**：重复内容可能是合法的新一轮，不靠字符串相等去重；assistant 原文与
+///    前端剥 `@@act` 后的正文可能不同，所以不拿 assistant 内容当锚点。
 fn merge_messages(existing: &[HistoryMsg], incoming: &[HistoryMsg]) -> Vec<HistoryMsg> {
     if existing.is_empty() {
         return incoming.to_vec();
     }
-    let Some(start) = incoming.iter().rposition(|m| m.role == "user") else {
-        // 没有 user 的请求没有可追加的对话内容；保持已有历史不变
+    let last = existing.last().expect("existing non-empty");
+    if last.role != "assistant" {
+        if let Some(i) = incoming.iter().rposition(|m| {
+            m.role == last.role && m.content == last.content && m.tool_call_id == last.tool_call_id
+        }) {
+            let mut out = existing.to_vec();
+            out.extend(incoming[i + 1..].iter().cloned());
+            return out;
+        }
+    }
+    let Some(start) = incoming.iter().rposition(is_real_user) else {
         return existing.to_vec();
     };
+    if last.role == "assistant" && has_tool_protocol(&incoming[start..]) {
+        // incoming 里最后一条真 user 起的尾部若有工具协议，上一条 assistant（开场白）
+        // 会被前端重整成带 tool_calls / tool_steps 的同一个气泡；对齐到它后只接尾巴。
+        if let Some(i) = incoming[start..].iter().rposition(|m| {
+            m.role == "assistant"
+                && m.content.trim() == last.content.trim()
+                && (m.tool_calls == last.tool_calls
+                    || (last.tool_calls.is_none() && m.tool_calls.is_some()))
+        }) {
+            let at = start + i;
+            let mut out = existing[..existing.len() - 1].to_vec();
+            out.extend(incoming[at..].iter().cloned());
+            return out;
+        }
+    }
     let mut out = existing.to_vec();
     out.extend(incoming[start..].iter().cloned());
     out
@@ -394,7 +447,7 @@ fn attach_usage(messages: &mut [HistoryMsg], usage: Option<&Usage>) {
 pub(crate) fn upsert_conversation(
     app: &AppHandle,
     id: &str,
-    messages: &[(String, String)],
+    messages: &[HistoryMsg],
     usage: Option<&Usage>,
 ) -> Result<(), String> {
     let _guard = HISTORY_LOCK.lock().unwrap();
@@ -405,11 +458,10 @@ pub(crate) fn upsert_conversation(
         .unwrap_or(0);
     let mut msgs: Vec<HistoryMsg> = messages
         .iter()
-        .map(|(role, content)| HistoryMsg {
-            role: role.clone(),
-            content: content.clone(),
+        .map(|m| HistoryMsg {
             ts: now,
             usage: None,
+            ..m.clone()
         })
         .collect();
     attach_usage(&mut msgs, usage);
@@ -636,7 +688,170 @@ mod tests {
             content: content.to_string(),
             ts: 0,
             usage: None,
+            tool_calls: None,
+            tool_call_id: None,
+            tool_steps: None,
         }
+    }
+
+    #[test]
+    fn f58_工具轮落盘保留工具调用步骤与全部工具结果() {
+        let tool_calls = serde_json::json!([
+            {"id":"c1","type":"function","function":{"name":"context_read","arguments":"{}"}},
+            {"id":"c2","type":"function","function":{"name":"context_read","arguments":"{\"q\":\"x\"}"}}
+        ]);
+        let tool_steps = serde_json::json!([
+            {"id":"c1","name":"context_read","round":1,"step":"ok","result":"一","error":null,"args":{}},
+            {"id":"c2","name":"context_read","round":1,"step":"fail","result":null,"error":"没读成","args":{"q":"x"}}
+        ]);
+        let existing = vec![
+            msg("system", "旧 system"),
+            msg("user", "u1"),
+            msg("assistant", "a1"),
+            msg("user", "u2"),
+        ];
+        let mut assistant = msg("assistant", "");
+        assistant.tool_calls = Some(tool_calls.clone());
+        assistant.tool_steps = Some(tool_steps.clone());
+        let mut r1 = msg("user", "（工具结果）调用「读」：一");
+        r1.tool_call_id = Some("c1".into());
+        let mut r2 = msg("user", "（工具结果）调用「读」：失败（没读成）");
+        r2.tool_call_id = Some("c2".into());
+        let incoming = vec![
+            msg("system", "摘要"),
+            msg("user", "u1"),
+            msg("assistant", "a1"),
+            msg("user", "u2"),
+            assistant,
+            r1,
+            r2,
+            msg("assistant", "a2"),
+        ];
+        let out = merge_messages(&existing, &incoming);
+        assert_eq!(out.len(), existing.len() + 4);
+        assert_eq!(out.iter().filter(|m| m.content == "u2").count(), 1);
+        let got_tool = out
+            .iter()
+            .find(|m| m.tool_calls.is_some())
+            .expect("assistant 工具调用落盘");
+        assert_eq!(got_tool.tool_calls.as_ref(), Some(&tool_calls));
+        assert_eq!(got_tool.tool_steps.as_ref(), Some(&tool_steps));
+        let ids: Vec<_> = out
+            .iter()
+            .filter_map(|m| m.tool_call_id.as_deref())
+            .collect();
+        assert_eq!(ids, vec!["c1", "c2"]);
+        assert_eq!(out.last().unwrap().content, "a2");
+    }
+
+    #[test]
+    fn f58_新用户工具轮从最后真user起接且不把投影工具结果当边界() {
+        let existing = vec![
+            msg("system", "旧 system"),
+            msg("user", "u1"),
+            msg("assistant", "a1"),
+        ];
+        let mut assistant = msg("assistant", "");
+        assistant.tool_calls = Some(serde_json::json!([]));
+        let mut r1 = msg("user", "（工具结果）r1");
+        r1.tool_call_id = Some("c1".into());
+        let incoming = vec![
+            msg("system", "摘要"),
+            msg("user", "u1"),
+            msg("assistant", "a1"),
+            msg("user", "u2"),
+            assistant,
+            r1,
+            msg("assistant", "a2"),
+        ];
+        let out = merge_messages(&existing, &incoming);
+        let tail: Vec<_> = out[existing.len()..]
+            .iter()
+            .map(|m| (m.role.as_str(), m.content.as_str()))
+            .collect();
+        assert_eq!(
+            tail,
+            vec![
+                ("user", "u2"),
+                ("assistant", ""),
+                ("user", "（工具结果）r1"),
+                ("assistant", "a2"),
+            ]
+        );
+    }
+
+    #[test]
+    fn f58_开场白加工具调用不重复user且补齐工具步骤() {
+        let existing = vec![
+            msg("system", "旧 system"),
+            msg("user", "帮我查"),
+            msg("assistant", "我先读一下资料。"),
+        ];
+        let mut assistant = msg("assistant", "我先读一下资料。");
+        assistant.tool_calls = Some(serde_json::json!([
+            {"id":"c1","type":"function","function":{"name":"context_read","arguments":"{}"}}
+        ]));
+        assistant.tool_steps = Some(serde_json::json!([
+            {"id":"c1","name":"context_read","round":1,"step":"ok","result":"一","error":null,"args":{}}
+        ]));
+        let mut r1 = msg("user", "（工具结果）调用「读」：一");
+        r1.tool_call_id = Some("c1".into());
+        let incoming = vec![
+            msg("system", "摘要"),
+            msg("user", "帮我查"),
+            assistant,
+            r1,
+            msg("assistant", "查到了。"),
+        ];
+        let out = merge_messages(&existing, &incoming);
+        let tail: Vec<_> = out[2..]
+            .iter()
+            .map(|m| (m.role.as_str(), m.content.as_str()))
+            .collect();
+        assert_eq!(
+            tail,
+            vec![
+                ("assistant", "我先读一下资料。"),
+                ("user", "（工具结果）调用「读」：一"),
+                ("assistant", "查到了。"),
+            ]
+        );
+        let enriched = &out[2];
+        assert!(enriched.tool_calls.is_some());
+        assert!(enriched.tool_steps.is_some());
+        assert_eq!(out.iter().filter(|m| m.content == "帮我查").count(), 1);
+    }
+
+    #[test]
+    fn f58_普通新提问的相同回复不会被旧assistant锚点吞掉() {
+        let existing = vec![
+            msg("system", "旧 system"),
+            msg("user", "u1"),
+            msg("assistant", "好的。"),
+        ];
+        let incoming = vec![
+            msg("system", "摘要"),
+            msg("user", "u1"),
+            msg("assistant", "好的。"),
+            msg("user", "u2"),
+            msg("assistant", "好的。"),
+        ];
+        let out = merge_messages(&existing, &incoming);
+        assert_eq!(out.len(), 5);
+        assert_eq!(out[3].content, "u2");
+        assert_eq!(out[4].content, "好的。");
+    }
+
+    #[test]
+    fn f58_旧档缺工具字段可读且序列化不写空键() {
+        let old = r#"{"role":"user","content":"旧消息","ts":1}"#;
+        let m: HistoryMsg = serde_json::from_str(old).unwrap();
+        assert!(m.tool_calls.is_none());
+        assert!(m.tool_call_id.is_none());
+        assert!(m.tool_steps.is_none());
+        let s = serde_json::to_string(&m).unwrap();
+        assert!(!s.contains("tool"));
+        assert_eq!(s, r#"{"role":"user","content":"旧消息","ts":1}"#);
     }
 
     #[test]
@@ -802,11 +1017,8 @@ mod tests {
     #[test]
     fn title_取首条user消息并截断() {
         let msgs = vec![
-            ("system".to_string(), "你是助手".to_string()),
-            (
-                "user".to_string(),
-                "帮我把这份会议纪要整理成三条要点，控制在两百字以内".to_string(),
-            ),
+            msg("system", "你是助手"),
+            msg("user", "帮我把这份会议纪要整理成三条要点，控制在两百字以内"),
         ];
         let title = title_from(&msgs);
         assert_eq!(title.chars().count(), TITLE_MAX_CHARS + 1); // 24 字 + 省略号
@@ -816,17 +1028,17 @@ mod tests {
 
     #[test]
     fn title_短消息不截断() {
-        let msgs = vec![("user".to_string(), "你好".to_string())];
+        let msgs = vec![msg("user", "你好")];
         assert_eq!(title_from(&msgs), "你好");
     }
 
     #[test]
     fn title_没有user消息给中性兜底() {
         assert_eq!(title_from(&[]), "新对话");
-        let only_system = vec![("system".to_string(), "x".to_string())];
+        let only_system = vec![msg("system", "x")];
         assert_eq!(title_from(&only_system), "新对话");
         // 空 user 内容也走兜底，不出空 title
-        let empty_user = vec![("user".to_string(), "   ".to_string())];
+        let empty_user = vec![msg("user", "   ")];
         assert_eq!(title_from(&empty_user), "新对话");
     }
 
@@ -1087,6 +1299,9 @@ mod tests {
                     content: "字".repeat(200),
                     ts: 0,
                     usage: None,
+                    tool_calls: None,
+                    tool_call_id: None,
+                    tool_steps: None,
                 }],
             }],
         };
@@ -1114,6 +1329,9 @@ mod tests {
                     content: "x".into(),
                     ts: 0,
                     usage: None,
+                    tool_calls: None,
+                    tool_call_id: None,
+                    tool_steps: None,
                 }],
             });
         }

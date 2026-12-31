@@ -196,7 +196,15 @@ pub async fn ai_chat(
             Ok(out) => {
                 let reply_pushed = !out.reply.trim().is_empty();
                 if reply_pushed {
-                    full.push(("assistant".to_string(), out.reply));
+                    full.push(super::history::HistoryMsg {
+                        role: "assistant".to_string(),
+                        content: out.reply,
+                        ts: 0,
+                        usage: None,
+                        tool_calls: None,
+                        tool_call_id: None,
+                        tool_steps: None,
+                    });
                 }
                 // C12：**每轮成功都落盘**，空回复也不例外 —— 工具首轮 assistant 可能
                 // content=null，若这里跳过，下一轮按「最后一个 user」合并时会把原始
@@ -254,19 +262,35 @@ pub fn ai_chat_cancel(conversation_id: String) -> Result<(), String> {
     Ok(())
 }
 
-/// 标准工具消息（2026-12-21）落历史时的展示形投影：
-/// - `role:"tool"` → `user` + 「（工具结果）」前缀 —— `turnsFromHistory` 只认 user/assistant，
-///   且 `merge_messages` 用「最后一个 user」当追加边界；不折的话工具续轮的边界会错位到最初提问，
-///   把整段对话再追加一遍；
-/// - `assistant.tool_calls` 只留 content 原文（历史气泡没有工具调用块）。
-fn history_view(messages: &[Msg]) -> Vec<(String, String)> {
+/// 标准工具消息（2026-12-21）落历史：
+/// - `role:"tool"` → `user` + 「（工具结果）」前缀（界面还要把工具结果渲染成「已回喂」小条），
+///   同时保留 `tool_call_id` 供 F-58 回放时把同轮多个工具结果并回一段；
+/// - assistant 的 `tool_calls` / `tool_steps` 原样落盘（`tool_steps` 仅供历史回放，
+///   不序列化进 provider 请求体 —— 见 `Msg::tool_steps` 的 `skip_serializing`）。
+fn history_view(messages: &[Msg]) -> Vec<super::history::HistoryMsg> {
     messages
         .iter()
         .map(|m| {
             if m.role == "tool" {
-                ("user".to_string(), format!("（工具结果）{}", m.content))
+                super::history::HistoryMsg {
+                    role: "user".to_string(),
+                    content: format!("（工具结果）{}", m.content),
+                    ts: 0,
+                    usage: None,
+                    tool_calls: None,
+                    tool_call_id: m.tool_call_id.clone(),
+                    tool_steps: None,
+                }
             } else {
-                (m.role.clone(), m.content.clone())
+                super::history::HistoryMsg {
+                    role: m.role.clone(),
+                    content: m.content.clone(),
+                    ts: 0,
+                    usage: None,
+                    tool_calls: m.tool_calls.clone(),
+                    tool_call_id: m.tool_call_id.clone(),
+                    tool_steps: m.tool_steps.clone(),
+                }
             }
         })
         .collect()
@@ -442,12 +466,14 @@ pub async fn ai_summarize(
             content: system.into(),
             tool_calls: None,
             tool_call_id: None,
+            tool_steps: None,
         },
         Msg {
             role: "user".into(),
             content: text,
             tool_calls: None,
             tool_call_id: None,
+            tool_steps: None,
         },
     ];
     let client = reqwest::Client::builder()

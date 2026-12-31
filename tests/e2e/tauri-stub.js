@@ -1093,14 +1093,34 @@
           : null
         window.__STUB_AI_LAST_ROLES__ = msgs.map((m) => String(m?.role ?? ''))
         window.__STUB_AI_LAST_MSGS__ = msgs.map((m) => ({ role: String(m?.role ?? ''), content: String(m?.content ?? '') }))
+        // F-58：完整原始消息（含 tool_calls/tool_call_id/tool_steps），断言刷新后回放形状用
+        window.__STUB_AI_LAST_MSGS_RAW__ = JSON.parse(JSON.stringify(msgs))
         let idx = 0
         const push = (msg) => {
           const entry = callbacks.get(ch?.id)
           if (entry) entry.cb({ index: idx++, message: msg })
         }
         const finish = (reason = 'stop') => {
+          // F-58：与 Rust `history_view` 同形 —— role:tool 投影成带前缀的 user（保留 call id），
+          // assistant 保留 tool_calls / tool_steps（tool_steps 只随历史走，不进请求体）。
           const all = msgs
-            .map((m) => ({ role: String(m?.role ?? ''), content: String(m?.content ?? '') }))
+            .map((m) => {
+              const role = String(m?.role ?? '')
+              const content = String(m?.content ?? '')
+              if (role === 'tool') {
+                return {
+                  role: 'user',
+                  content: `（工具结果）${content}`,
+                  ...(typeof m?.tool_call_id === 'string' ? { toolCallId: m.tool_call_id } : {}),
+                }
+              }
+              return {
+                role,
+                content,
+                ...(m?.tool_calls !== undefined ? { toolCalls: m.tool_calls } : {}),
+                ...(m?.tool_steps !== undefined ? { toolSteps: m.tool_steps } : {}),
+              }
+            })
             .filter((m) => m.role === 'user' || m.role === 'assistant')
           if (reply.trim()) all.push({ role: 'assistant', content: reply })
           const list = aiHist().filter((c) => c.id !== convId)
@@ -1834,6 +1854,7 @@
   window.__STUB_AI_LAST_ROLES__ = null
   /** 最近一次 `ai_chat` 收到的完整 messages（断言回灌正文用 —— 小条渲染的是固定标签） */
   window.__STUB_AI_LAST_MSGS__ = null
+  window.__STUB_AI_LAST_MSGS_RAW__ = null
   /** 一次性摘要的返回正文（三期）：它与对话回复分开，测试才能区分"走的是哪条命令" */
   window.__STUB_AI_SUMMARY__ = '桩摘要：这三句是要点。'
   window.__STUB_AI_SUMMARY_HANG__ = false

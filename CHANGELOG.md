@@ -27,11 +27,32 @@
   `write_doc`。
 - 测试/数字：Rust 341 → **345**；TS 单测 3461 → **3465 条 / 184 文件**（3464 passed + 1 skipped）；
   E2E 263 → **264**；coverage 95.68% 不变；构建 **JS 868.7 kB**、CSS 216.90 kB；
-  `typecheck` / `build` / `docs:check` / `cmd-surface`（92/92/73）通过；ARCHITECTURE §12.203 同步。
+  `typecheck` / `build` / `docs:check` / `cmd-surface`（92/92/73）通过；ARCHITECTURE §12.204 同步。
 - 边界：Rust 只做版面信封清洗 / 原子落盘，items / rows 的模块级深清洗与增删移缩 / 撤销 / 模板 /
   方案切换语义仍在 TS `parseLayout` / 引擎 / `store` / `useSchemes`；启动迁移写回仍走通用
   storage；通用 `write_doc` 仍保留，web 端仍走 localStorage；不改同步合并语义，不宣称
   「绕过 UI 无效」或判据④完整成立。
+### F-58 历史工具调用与结果持久化 + 刷新回放（2026-12-31）
+
+- 历史 `history.json` 增量保留标准工具协议：`HistoryMsg` 新增可选 `tool_calls` / `tool_call_id` /
+  `tool_steps`（`skip_serializing_if`，旧档兼容）；`history_view` 把 `role:"tool"` 投影成
+  `user` +「（工具结果）」前缀并保留 call id，assistant 保留 `tool_calls` / `tool_steps`。
+  `Msg.tool_steps` 采用 `#[serde(default, skip_serializing)]` —— 只走 IPC → 历史落盘，
+  **不序列化进 provider 请求体**（Rust 序列化单测钉住）。
+- `merge_messages` 重写：工具续轮从最后一条真 user 起接、不把投影工具结果当边界；已有末尾
+  assistant 遇工具续轮时对齐并替换为带 `tool_calls` / `tool_steps` 的同一 assistant
+  （覆盖「首轮有开场白 + 工具调用」），不重复 user / assistant、保留全部工具结果与后续回复。
+- 前端 `aiChat.ts`：`applyNativeToolProtocol` 带 `tool_steps`；新增 `historyToolSteps` 清洗
+  （最多 64 步 / id 去重 / 坏值丢弃 / pending·running 收敛失败 / source 只认 builtin·mcp）与
+  `turnsFromHistory` 工具回放（恢复 `tools` 状态，合并连续投影工具结果为一条合成
+  `toolResultText` user 轮；旧档无 `toolSteps` 走原逻辑）。
+- `tauri-stub.js` 同形投影并暴露 `__STUB_AI_LAST_MSGS_RAW__`；测试：Rust +6（history +5 /
+  protocol +1）、TS `aiChat.test.ts` +3、E2E `chat-dock.spec.ts` +1。
+- 测试/数字：Rust 341 → **347**；TS 单测 3461 → **3464 条 / 183 文件**（3463 passed + 1 skipped）；
+  E2E 263 → **264**；分支覆盖 **95.71%**；构建 **JS 869.7 kB**、CSS 216.90 kB；
+  `typecheck` / `build` / `docs:check` 通过；ARCHITECTURE §12.203 同步。
+- 边界：审批状态不跨重启保留（pending/running 收敛为失败、不摆审批按钮）；工具执行仍由前端
+  `runToolPhase` 负责；MCP 外部结果正文仍不落历史（仅摘要）；不改 provider 请求协议。
 
 ### F-56 方案册域写路径下沉 Rust（2026-12-31）
 

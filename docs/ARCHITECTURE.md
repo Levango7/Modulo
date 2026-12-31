@@ -81,7 +81,7 @@ F:\Nexus\Modulo\
 └─ docs\ARCHITECTURE.md
 ```
 
-上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-31 F-57 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **184 个文件**、单测 **3465 条**、E2E **264 条**、受测层分支覆盖 **≥95%**（实测 95.68%）、JS **868.7 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **345 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-31 F-57 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **184 个文件**、单测 **3468 条**、E2E **265 条**、受测层分支覆盖 **≥95%**（实测 95.71%）、JS **870.0 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **351 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 > **2026-10-12 说明（为什么数字从这里搬走了）**：上面那棵树原先在注释里带着三个规模数字> （`engine` 47 个文件 / `property` 5 条断言 / `e2e` 22 条），而**代码块里的数字挂不了门禁** ——
 > `docs-check` 认的是行尾的 `<!-- facts -->`，而这个标记放进代码块会**原样渲染成可见文本**。
 > 代价已经付过两次：批次 5 把单测推到 1091 条、文件推到 75 个、E2E 推到 26 条时，
@@ -435,7 +435,7 @@ MVP 先做 A1，A2 留一个 `projection.a2.test.ts` 做对照实验。不在没
 
 另外去掉了一处观感缺陷：编辑器标签条与卡片自身表头重复显示同一个名字（"便签 / 便签"），改为卡片在编辑态走 `chromeless`，每格只保留一层头部。
 
-当前状态（2026-12-31 F-57 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3465 条 / 184 个文件**、E2E **264 条**、受测层分支覆盖 **≥95%**（实测 95.68%）、JS **868.7 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **345 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+当前状态（2026-12-31 F-57 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3468 条 / 184 个文件**、E2E **265 条**、受测层分支覆盖 **≥95%**（实测 95.71%）、JS **870.0 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **351 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 
 上面那些交互断言原来只是我手动跑的脚本，等于没有防线。现在：
 
@@ -9638,7 +9638,15 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
   运行时扩展卡），仍由 TS `parseBook` 在读取 / 权威回填时负责；方案的新建 / 改名 / 排序 / 合并等操作语义
   仍在引擎与 `useSchemes`；通用 `write_doc` 仍保留，web 端仍走 localStorage；不改方案操作语义 / 审批 /
   版本号，不宣称「绕过 UI 无效」或判据④完整成立。
-### 12.203 F-57 版面域写路径下沉 Rust（2026-12-31）
+### 12.203 F-58 历史工具调用与结果持久化 + 刷新回放（2026-12-31）
+
+- **问题**：标准工具协议（2026-12-21）只在内存 turns 里成立；`history_view` 把 `role:"tool"` 投影成普通 user 文本，且 `Msg` 没有携带 `tool_steps`，刷新 / 点开会话后 `turnsFromHistory` 只恢复 user/assistant 文字 —— 工具调用链与步骤丢失，下一轮请求无法重建 `assistant.tool_calls` + `role:"tool"`。
+- **Rust**：`ai/protocol.rs` 给 `Msg` 加 `tool_steps: Option<Value>`（`#[serde(default, skip_serializing)]`：只走 IPC → 历史落盘，**不序列化进 provider 请求体**；旧消息缺字段可读）；`ai/history.rs` 的 `HistoryMsg` 增可选 `tool_calls` / `tool_call_id` / `tool_steps`（`skip_serializing_if`，旧档逐字兼容）；`ai/openai_compat.rs` 的 `history_view` 把 `role:"tool"` 投影成 `user` +「（工具结果）」前缀并保留 `tool_call_id`，assistant 原样保留 `tool_calls` / `tool_steps`。`merge_messages` 重写：已有末尾非 assistant 时按 `(role, content, tool_call_id)` 精确锚定尾部；工具续轮从最后一条「真 user」（非投影工具结果）起接；已有末尾是 assistant 且 incoming 尾部带工具协议时，对齐并替换为带 `tool_calls` / `tool_steps` 的同一 assistant（覆盖「首轮有开场白 + 工具调用」）—— 不重复旧 user / assistant，保留全部投影工具结果与后续回复。
+- **前端**：`aiChat.ts` 的 `OutgoingMsg` / `HistoryMsg` 类型补齐；`applyNativeToolProtocol` 生成的 assistant 带 `tool_steps`；新增 `historyToolSteps`（不可信历史输入的清洗：最多 64 步、id/name 去空白且 ≤128、id 去重、ok/skipped 保留否则按 fail、result 仅 ok 字符串 ≤20000 字、pending/running 收敛为 fail 且 error 给「历史记录里这一步没有结果」、round 缺省 1、source 只认 builtin/mcp）与 `turnsFromHistory` 的工具回放：带有效 `toolSteps` 的 assistant 恢复成带 `tools` 的助手轮（content 可空），紧随其后的投影工具结果 user 消息合并成一条合成 `toolResultText(lines)` user 轮；旧档无 `toolSteps` 走原逻辑。
+- **测试**：Rust `history` +5（工具轮落盘 / 新用户工具轮边界 / 开场白+工具补齐 / 相同回复不被旧 assistant 吞 / 旧档缺字段可读与不写空键）、`protocol` +1（tool_steps 不进请求体）；TS `aiChat.test.ts` +3（F-58 还原 + 标准协议重建、坏 toolSteps 清洗与旧路径、工具回放边界与 64 步上限）；stub `ai_chat` 按 `history_view` 同形投影并暴露 `__STUB_AI_LAST_MSGS_RAW__`；E2E `chat-dock.spec.ts` +1（点开含工具调用/结果的会话，工具时间线恢复，再发消息仍带标准工具协议）。
+- **判据**：Rust **341 → 347 条**；TS 单测 **3461 → 3464 条 / 183 文件**（3463 passed + 1 skipped）；E2E **263 → 264 条**；受测层分支覆盖 **95.71%**；JS **869.7 kB**、CSS **216.90 kB**；`typecheck`、`build`、`docs:check` 通过；完整 Rust 单测 / clippy 以 CI 桌面壳为准。
+- **边界**：只补历史持久化与回放；审批状态不跨重启保留（pending/running 历史步骤收敛为失败，不摆审批按钮）；工具执行仍由前端 `runToolPhase` 负责；MCP 外部结果正文仍不落历史（仅摘要）；不改 provider 请求协议，`tool_steps` 不进请求体由序列化测试钉住；不宣称项目已通过安全扫描。
+### 12.204 F-57 版面域写路径下沉 Rust（2026-12-31）
 
 - **判据④ 本地写路径下沉第十三刀（版面域）**：`modulo.layout.v1` 的整份版面落盘下沉到 Rust
   `layout_save`（`src-tauri/src/ai/layout.rs` + `layout_tests.rs`）：按 `engine/serialize.ts` 的
