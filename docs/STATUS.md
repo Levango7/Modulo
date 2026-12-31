@@ -70,8 +70,6 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
 ## 现在不能做 / 明确边界
 
 - **不是「通用 agent」**：没有网页读取、没有本地文件读写、没有 shell；只有 15 条内置工具 + MCP。
-- **标准工具消息只在内存 turns 带 `tools` 时生效**：刷新 / 历史回填的 turns 没有工具状态，历史里
-  只留投影出来的 `（工具结果）…` 文本；`HistoryMsg` 不存 `tool_calls`，不能回放。
 - **checkpoint 恢复不是回放 `tool_calls`**：pending 是 `toolResultLine` 文本；要用户手动「继续任务」，
   不会自动续跑；旧 checkpoint 不过期；只带紧邻上一 run 的幂等键 / 信号。
 - **语义级幂等只覆盖「恢复时继承自上一 run」的 `sig:` 键**：模型新起的同名同参调用只有当上一 run
