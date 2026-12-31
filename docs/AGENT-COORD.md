@@ -85,6 +85,7 @@ git push origin anchor/<分支名>     # 想跨机器存活就连远端一起推
 
 | 现场 | 怎么丢的 | 靠什么救回来 |
 |---|---|---|
+| `anchor/feat-f59-bridge-sync-stamps` | `f951809` | PR #577（F-59 桌面桥写同步写戳补齐：外观 / 方案册）分支 tip —— 内容已随 #577 squash `d3afbb9` 入 master，原始提交在 master 上无 ref |
 | `anchor/feat-f58-history-tool-replay` | `5a5112e` | PR #573（F-58 历史工具调用与结果持久化 + 刷新回放）分支 tip —— 内容已随 #573 squash `d742677` 入 master，原始提交在 master 上无 ref |
 | `anchor/feat-f57-layout-rust` | `d17268f` | PR #574（F-57 版面域写路径下沉 Rust：layout_save）分支 tip —— 内容已随 #574 squash `6332b12` 入 master，原始提交在 master 上无 ref |
 | `anchor/feat-f56-schemes-rust` | `a476c17` | PR #571（F-56 方案册域写路径下沉 Rust：schemes_save）分支 tip —— 内容已随 #571 squash `bb6988e` 入 master，原始提交在 master 上无 ref |
