@@ -11,6 +11,23 @@
 
 ## 未发布
 
+### F-59 桌面桥写补齐同步写戳（外观 / 方案册）（2026-12-31）
+
+- 修 F-52 / F-56 留下的同步写戳缺口：桌面端外观 `appearance_save` / 方案册 `schemes_save` 桥写绕过
+  `storage.set`，导致 `watchSectionWrites` 收不到写、`modulo.sync.v1` 的 `settings` / `schemes`
+  段戳停留在旧值；`useAppearance` / `useSchemes` 新增 `onWritten` 选项，在桥写发起时以快照 JSON
+  同步记戳（与 F-57 版面 `createLayoutStore.onWritten` 同口径）；`App.vue` 提前注入 `syncStore`
+  并接线 `syncStore.recordWrite(APPEARANCE_KEY / SCHEMES_KEY, value)`；web 本地写仍由 storage 包装器
+  记戳，不重复回调。
+- 测试：`useAppearance.test.ts` / `useSchemesBridge.test.ts` 在已有用例内补 `onWritten` 断言（桥写
+  同步回调、快照 JSON 正确、无桥本地写不调）；`settings-ia.spec.ts` 给已有外观 / 方案册 / 版面三条
+  桥写 E2E 补 `modulo.sync.v1` 的 `stamps.settings` / `stamps.schemes` / `stamps.layout` 存在断言
+  （不新增 it）。单测仍 **3468 条 / 184 文件**、E2E **265 条**、覆盖 **95.71%**、Rust **351 条**；
+  本机 `build` **JS 869.40 kB**、CSS **216.90 kB**（facts 仍取 870.0 kB，±1 kB 容差）；
+  `typecheck` / `docs:check` / `cmd-surface`（92/92/73）通过；ARCHITECTURE §12.205 同步。
+- 边界：只补同步写戳；不改 `planMerge` / 同步传输 / 合并裁决 / 各域落盘语义；cardData 等仍走
+  `storage.set` 的键由原包装器记戳。
+
 ### F-57 版面域写路径下沉 Rust（2026-12-31）
 
 - 版面 `modulo.layout.v1` 的整份落盘下沉到 Rust `layout_save`（`src-tauri/src/ai/layout.rs` +
