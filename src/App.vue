@@ -127,9 +127,16 @@ provide('welcome', {
   },
 })
 const contentHistory = inject<ContentHistoryApi>('contentHistory')!
+/**
+ * F-59：桌面桥写绕过 `storage.set`，不会经过 `watchSectionWrites` 记同步戳；
+ * 所以在创建外观 / 方案册 hook 之前先拿 syncStore，供它们的 `onWritten` 回调同步记戳。
+ */
+const syncStore = inject<SyncStore>('syncStore')!
 const appearance = useAppearance(storage, {
   // F-52：桌面端外观落盘走 Rust `appearance_save`（校验/回退 + 原子写）；web 端保持本地 storage.set。
   bridge: isDesktop ? tauriAppearanceBridge : undefined,
+  // F-59：桥写发起时同步记 settings 段写戳（外观 / 方案册均走 storage.set 外的桥）。
+  onWritten: (value) => syncStore.recordWrite(APPEARANCE_KEY, value),
   onWriteError: (message) => {
     if (message) storage.error.value = message
     else if (storage.error.value?.startsWith(`「${APPEARANCE_KEY}」`)) storage.error.value = null
@@ -139,6 +146,7 @@ provide('appearance', appearance)
 const schemes = useSchemes(store, storage, {
   // F-56：桌面端方案册落盘走 Rust `schemes_save`（信封清洗 + 原子写）；web 端保持本地 storage.set。
   bridge: isDesktop ? tauriSchemesBridge : undefined,
+  onWritten: (value) => syncStore.recordWrite(SCHEMES_KEY, value),
   onWriteError: (message) => {
     if (message) storage.error.value = message
     else if (storage.error.value?.startsWith(`「${SCHEMES_KEY}」`)) storage.error.value = null
@@ -170,7 +178,6 @@ provide('backup', backup)
  * 拉下来的那几段**走备份的恢复管道**（`parseBackup` + `applyParsedSections`）——
  * 网盘上的文件同样是不可信输入，不该有第二条更宽松的落地路径。
  */
-const syncStore = inject<SyncStore>('syncStore')!
 const sync = useSync({
   store: syncStore,
   transport: isDesktop ? desktopTransport() : null,

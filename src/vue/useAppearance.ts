@@ -30,6 +30,8 @@ export interface AppearanceOptions {
   bridge?: AppearanceBridge
   /** 远端写失败 / 恢复通知（App 写进 storage.error；不给 = 静默，与本地写失败由适配器报错同语义） */
   onWriteError?: (message: string | null) => void
+  /** F-59：桥写发起时同步记一笔（App 写进 syncStore.recordWrite；与 storage.set 包装器的乐观记戳一致） */
+  onWritten?: (value: string) => void
 }
 
 /** Rust 权威快照守卫：形状/值不对返回 null（桥是外部输入，不信任） */
@@ -62,12 +64,14 @@ export function useAppearance(storage: StorageAdapter, opts: AppearanceOptions =
   let writeChain: Promise<void> = Promise.resolve()
   function persist(): void {
     const snap = snapshot()
+    const json = JSON.stringify(snap)
     const bridge = opts.bridge
     if (!bridge) {
-      storage.set(APPEARANCE_KEY, JSON.stringify(snap))
+      storage.set(APPEARANCE_KEY, json)
       return
     }
     const rev = ++writeRev
+    opts.onWritten?.(json)
     writeChain = writeChain
       .then(async () => {
         try {

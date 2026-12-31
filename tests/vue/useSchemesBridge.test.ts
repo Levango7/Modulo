@@ -103,9 +103,17 @@ describe('F-56 useSchemes bridge 路径', () => {
       }) as SchemesBridge['save'],
     }
     const errs: (string | null)[] = []
-    const api = useSchemes(store, storage, { bridge, onWriteError: (m) => errs.push(m) })
+    const written: string[] = []
+    const api = useSchemes(store, storage, {
+      bridge,
+      onWriteError: (m) => errs.push(m),
+      onWritten: (v) => written.push(v),
+    })
     api.mergeBook(book)
     api.rename('s1', '甲')
+    // F-59：桥写发起时同步用快照 JSON 记同步戳（不看桥有没有回）
+    expect(written).toHaveLength(2)
+    expect((JSON.parse(written[1]!) as E.SchemeBook).schemes[0]!.name).toBe('甲')
     await flush()
     expect(pending).toHaveLength(1)
     expect(pending[0]!.snap.schemes.map((s) => s.name)).toEqual(['工作'])
@@ -189,9 +197,11 @@ describe('F-56 useSchemes bridge 路径', () => {
     // 无桥（web）：同步写 storage，不走 invoke
     const local = memoryStorage()
     const localStore = createLayoutStore({ registry: REGISTRY, storage: local })
-    const localApi = useSchemes(localStore, local)
+    const localWritten: string[] = []
+    const localApi = useSchemes(localStore, local, { onWritten: (v) => localWritten.push(v) })
     localApi.saveAs('本地')
     expect(local.get(SCHEMES_KEY) ?? '').toContain('本地')
+    expect(localWritten).toEqual([])
     expect(invoke).not.toHaveBeenCalled()
 
     // onWriteError 自己抛错：链尾 catch 兜住，不卡下一次写
