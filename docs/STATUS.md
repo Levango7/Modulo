@@ -50,6 +50,8 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   旧档没有工具字段照旧当普通 user/assistant 文本气泡。
 - 工具幂等：同 `(round, call id)` + 恢复继承来的同名同参数签名键（`sig:`）命中就跳过执行；
   同一 run 内同名同参数的重复调用**照常执行**（评估集的连续 `context_read{}` 依赖这一点）。
+  **F-62**：`sig:` 键从任务**所有更早 run** 收集（不再要求有 checkpoint / 不只看紧邻上一 run），
+  新签名用双 32 位（约 64 位）hash，旧 32 位签名键仍可匹配。
 - 任务账本：目标 / 运行 / 工具轨迹 / 计划 / 用量 / 验收 / 运行标签；任务页可回看。
 - 上下文：`contextWindow` / `maxOutputTokens` 配置 + token-aware 裁剪；用量事件入 `TaskRun.usage`
   与本地月度台账。
@@ -71,9 +73,9 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
 
 - **不是「通用 agent」**：没有网页读取、没有本地文件读写、没有 shell；只有 15 条内置工具 + MCP。
 - **checkpoint 恢复不是回放 `tool_calls`**：pending 是 `toolResultLine` 文本；要用户手动「继续任务」，
-  不会自动续跑；旧 checkpoint 不过期；只带紧邻上一 run 的幂等键 / 信号。
-- **语义级幂等只覆盖「恢复时继承自上一 run」的 `sig:` 键**：模型新起的同名同参调用只有当上一 run
-  成功过同签名才跳过；更早 run 不带；32 位 hash 碰撞理论存在。
+  不会自动续跑；旧 checkpoint 不过期；`(round,id)` 调用键只在上一 run 有 checkpoint 时继承。
+- **语义级幂等边界**（F-62）：`sig:` 键从任务所有更早 run 继承（新签名约 64 位，兼容旧 32 位），
+  只在本任务内且新 run 首轮是用户输入时收集；跨任务不共享；同一 run 内同名同参仍照常执行。
 - **任务状态机只有四态**：running / done / failed / cancelled —— 没有 queued / paused /
   awaiting_approval；任务队列 `modulo.taskqueue.v1` 已落盘（FIFO、上限 5 条、单条 4000 码点），
   但 `paused` / `manualPaused` 仍不落盘，失败不自动重试。

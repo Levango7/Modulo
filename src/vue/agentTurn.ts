@@ -54,7 +54,7 @@ import { historyCharsOf } from './historyPolicy'
 import type { TokenUsage } from './tokenBudget'
 import type { TraceDecision } from './toolTrace'
 import { estimateTokens, fitMessagesToWindow } from './tokenBudget'
-import { toolCallKey, toolCallSigKey, TASK_RUN_CHECKPOINT_MAX, checkpointRestoreText } from './tasks'
+import { toolCallKey, toolCallLegacySigKey, toolCallSigKey, TASK_RUN_CHECKPOINT_MAX, checkpointRestoreText } from './tasks'
 
 /** 一轮对话。比 `ChatTurn` 多的是纯内存派生量（不落盘、不进历史）。 */
 export type Turn = ChatTurn & {
@@ -243,11 +243,15 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
     // 带进首条 user 文本（只有 round 1 / 用户输入 / 上一 run 有 checkpoint 时）。
     const prevCheckpoint =
       round === 1 && origin === 'user' ? turnTask?.runs[turnTask.runs.length - 2]?.checkpoint : undefined
-    // Loop v2 跨 run 幂等（2026-12-21）：恢复时把上一 run 的成功幂等键并进新 run —— 同一
-    // (round, id) 的重放不再执行第二次；`sig:` 键仅在这一步继承（同一 run 的重复同名同参数照常跑）。
+    // Loop v2 跨 run 幂等（2026-12-21 / F-62）：恢复时把上一 run 的成功幂等键并进新 run —— 同一
+    // (round, id) 的重放不再执行第二次；`sig:` 语义键则从**所有更早 run** 收集，不再要求存在
+    // checkpoint、也不再只看紧邻上一 run（多轮续任务 / 早先 run 成功过的同名同参调用都能命中）；
+    // 同一 run 内的重复同名同参数仍照常执行。
     if (round === 1 && origin === 'user') {
-      const prevKeys = prevCheckpoint ? (turnTask?.runs[turnTask.runs.length - 2]?.executedCalls ?? []) : []
-      inheritedSigs = new Set(prevKeys.filter((k) => k.startsWith('sig:')))
+      const priorRuns = turnTask?.runs.slice(0, -1) ?? []
+      inheritedSigs = new Set(
+        priorRuns.flatMap((r) => r.executedCalls ?? []).filter((k) => k.startsWith('sig:')),
+      )
     }
     if (prevCheckpoint && turnTaskId) deps.tasks?.inheritExecuted?.(turnTaskId)
     const firstText = prevCheckpoint ? `${text}\n\n${checkpointRestoreText(prevCheckpoint)}` : text
@@ -540,9 +544,11 @@ export function createAgentTurn(deps: AgentTurnDeps): AgentTurnApi {
       if (executed.has(s.id)) continue
       executed.add(s.id)
       const callKey = toolCallKey(round, s.id)
-      // 语义级幂等（2026-12-21）：同名同参数（键序无关）也算「同一个调用」
+      // 语义级幂等（2026-12-21 / F-62）：同名同参数（键序无关）也算「同一个调用」；
+      // 旧版 32 位 sig 键（升级前落盘的）也认，避免升级后重复执行一次已成功过的调用。
       const sigKey = toolCallSigKey(s.name, s.args)
-      if ((callKey && doneKeys.has(callKey)) || inheritedSigs.has(sigKey)) {
+      const legacySigKey = toolCallLegacySigKey(s.name, s.args)
+      if ((callKey && doneKeys.has(callKey)) || inheritedSigs.has(sigKey) || inheritedSigs.has(legacySigKey)) {
         // 幂等命中：之前已成功执行过 —— 不再调 runStep（没有第二次副作用），
         // 但给模型与时间线一个明确结果，不让这一步悬着。
         const skipped: ToolResult = {

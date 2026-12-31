@@ -15,7 +15,7 @@ import type { AiProvider } from '../../src/vue/aiSettings'
 import type { ToolResult } from '../../src/vue/aiChat'
 import type { ToolSpecLite } from '../../src/vue/aiActions'
 import { createTasks } from '../../src/vue/useTasks'
-import { toolCallSigKey } from '../../src/vue/tasks'
+import { toolCallLegacySigKey, toolCallSigKey } from '../../src/vue/tasks'
 import { memoryStorage } from '../../src/vue/store'
 
 const provider = (
@@ -1051,5 +1051,53 @@ describe('C11.3 agentTurn：运行循环', () => {
     expect(h.runStep).not.toHaveBeenCalled()
     expect(h.calls).toHaveLength(2)
     expect(h.tasks!.tasks.value[0]!.runs[1]!.executedCalls).toContain(sig)
+  })
+
+  it('Loop v2 / F-62：sig: 键从所有更早 run 继承（无需 checkpoint，不再只看紧邻上一 run）', async () => {
+    const sig = toolCallSigKey('context_read', {})
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      onBeginTask: (tasks, id) => {
+        tasks.markToolSignature(id, sig) // run0：最早一次 run 成功过
+        tasks.reopen(id) // run1
+        tasks.reopen(id) // run2（本次续任务）
+      },
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'brand_new_2', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '跳过了' }, { t: 'done', reason: 'stop' }],
+    })
+    await h.api.runTurn('继续', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    expect(h.runStep).not.toHaveBeenCalled()
+    expect(h.calls).toHaveLength(2)
+  })
+
+  it('Loop v2 / F-62：旧 32 位 sig 键（升级前落盘）仍命中语义级幂等', async () => {
+    const legacy = toolCallLegacySigKey('context_read', {})
+    const h = make({
+      withTasks: true,
+      supportsTools: true,
+      onBeginTask: (tasks, id) => {
+        tasks.saveCheckpoint(id, { round: 2, pending: ['调用「看一眼卡片」：ok'], at: 1 })
+        tasks.markToolSignature(id, legacy)
+        tasks.reopen(id)
+      },
+      script: (n) =>
+        n === 0
+          ? [
+              { t: 'toolStart', id: 'brand_new_3', name: 'context_read', args: {} },
+              { t: 'done', reason: 'tool' },
+            ]
+          : [{ t: 'text', delta: '跳过了' }, { t: 'done', reason: 'stop' }],
+    })
+    await h.api.runTurn('继续', [], [])
+    await vi.waitFor(() => expect(h.settle).toHaveBeenCalledWith('done'))
+    expect(h.runStep).not.toHaveBeenCalled()
+    expect(h.calls).toHaveLength(2)
   })
 })
