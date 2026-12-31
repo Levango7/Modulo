@@ -29,15 +29,16 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   提醒文档 `modulo.reminders.v1`、工作流文档 `modulo.workflow.v1`、定时任务文档
   `modulo.cron.v1`（tasks + runs + day/fired/missed）、外观文档 `modulo.appearance.v1`
   （skin / mode / accent）、任务账本 `modulo.tasks.v1`（整份任务数组）、壳偏好
-  `modulo.shell.v1`（hideOnClose + summon / ontop 键位）以及方案册 `modulo.schemes.v1`
-  （整份方案册信封）已下沉 Rust 命令
-  （F-36..F-45、F-48、F-52、F-53、F-54、F-56；F-43 修复 #515 的 `contextWindow` / `maxOutputTokens` 在 AI 设置保存时被丢弃；
+  `modulo.shell.v1`（hideOnClose + summon / ontop 键位）、方案册 `modulo.schemes.v1`
+  （整份方案册信封）以及版面 `modulo.layout.v1`（整份版面信封）已下沉 Rust 命令
+  （F-36..F-45、F-48、F-52、F-53、F-54、F-56、F-57；F-43 修复 #515 的 `contextWindow` / `maxOutputTokens` 在 AI 设置保存时被丢弃；
   F-44 顺手修设置面板时间输入 `@change` 未传事件而从未写入设置的缺陷；F-45 工作流写走
   `workflow_save`；F-48 定时任务写走 `cron_save`，业务拒收 / id 生成 / `clipRunError` 隐私收窄 /
   `clipRunText` 截断仍在 TS，NFKC 去重归一化未在 Rust 复刻；F-52 外观写走 `appearance_save`，
   非法字段回退默认，DOM 应用与首屏防闪脚本仍在前端；F-53 任务账本写走 `tasks_save`，状态机 /
   业务拒收仍在 TS；F-54 壳偏好写走 `shell_prefs_save`，快捷键注册 / 校验仍走 `set_shortcut`；
-  F-56 方案册写走 `schemes_save`，信封清洗 / 上限 24，items 模块级深清洗与方案操作语义仍在 TS）；
+  F-56 方案册写走 `schemes_save`，信封清洗 / 上限 24，items 模块级深清洗与方案操作语义仍在 TS；
+  F-57 版面写走 `layout_save`，信封清洗 / cols 归一，items / rows 深清洗与版面操作语义仍在 TS）；
   web 端保留同形本地实现，队列的 `paused` 状态仍不落盘。
 - 成本控制：全局 / 月度 / 任务级 token 预算与费用估算（F-34）；用量随历史落盘。
 - 不支持工具的 provider 走 `@@act` 文本动作协议（不注入两套协议）。
@@ -109,10 +110,16 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   模块级深清洗依赖前端模块注册表，仍由 TS `parseBook` 在读取 / 权威回填时负责；方案的新建 / 改名 /
   排序 / 合并等操作语义仍在引擎与 `useSchemes`；通用 `write_doc` 仍保留，web 端仍走 localStorage，
   写入失败经 `storage.error` 提示。
+- **版面写路径已下沉 Rust，但不是完整迁移**（F-57）：`modulo.layout.v1` 的整份版面信封落盘走
+  `layout_save`（schemaVersion / cols 归一、items 数组透传、非空 rows 透传、原子写；顶层非法拒绝写入），
+  但 items 的模块级清洗（模块注册表 / 几何 / 重叠消解）与 rows / stash 深清洗仍由 TS `parseLayout`
+  在读取 / 权威回填时负责；增删移缩 / 撤销 / 模板 / 方案切换语义仍在引擎与 `store` / `useSchemes`；
+  启动迁移 / legacy 迁移写回仍走通用 storage；通用 `write_doc` 仍保留，web 端仍走 localStorage，
+  写入失败经 `storage.error` 提示；桥写发起时经 `onWritten` 记 `modulo.sync.v1` 版面段写戳。
 - 任务页的「继续任务」只是把 `resumePrompt` 填进输入框，仍要用户点发送。
 - **Windows 安装包没有 Authenticode 签名**（SmartScreen 会提示未知发布者；更新包另有 minisign）。
 - 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（2026-12-31 master CI 263 条通过）。
-- 文档口径已于 F-51 对齐：PRODUCT §1.2 状态表同步到 2026-12-29、ARCHITECTURE 开头改为引擎层口径并保留历史注；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料（F-52 / F-53 / F-54 / F-55 / F-56 继续同步说明）。
+- 文档口径已于 F-51 对齐：PRODUCT §1.2 状态表同步到 2026-12-29、ARCHITECTURE 开头改为引擎层口径并保留历史注；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料（F-52 / F-53 / F-54 / F-55 / F-56 / F-57 继续同步说明）。
 
 ## 验证现状（2026-12-31，master `bb6988e`）
 

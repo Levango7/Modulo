@@ -11,6 +11,28 @@
 
 ## 未发布
 
+### F-57 版面域写路径下沉 Rust（2026-12-31）
+
+- 版面 `modulo.layout.v1` 的整份落盘下沉到 Rust `layout_save`（`src-tauri/src/ai/layout.rs` +
+  4 条 Rust 单测）：按 `parseLayout` 同口径清洗信封（schemaVersion 归一 1、cols 为正数时
+  `min(cols, 12)` 否则 12、items 必须数组原样透传、rows 非空数组透传否则省略、其它顶层字段
+  丢弃），顶层非法结构返回 Err 且不写盘；经 `storage::write_doc_raw` 原子落盘并返回权威文档。
+- 前端 `createLayoutStore` 新增 `bridge` / `onWriteError` / `onWritten`、`LAYOUT_KEY` /
+  `LayoutBridge` / 字面 invoke `tauriLayoutBridge`、`cleanAuthoritativeLayout`、串行写链 +
+  仅最新权威回填；启动默认版面、`apply`、`undo` / `redo` 与 `importJson` 全部走同一
+  `persist()`；`main.ts` 按桌面注入并经 `onWritten` 把快照记进
+  `syncStore.recordWrite('modulo.layout.v1', …)`（同步写戳不再依赖 `storage.set` 包装器命中）；
+  web / 单测保留本地同步 `storage.set`。`tauri-stub.js` 同形 `layout_save`；新增
+  `useLayoutBridge.test.ts` +4；`settings-ia.spec.ts` +1 断言切模板走 `layout_save` 且不经
+  `write_doc`。
+- 测试/数字：Rust 341 → **345**；TS 单测 3461 → **3465 条 / 184 文件**（3464 passed + 1 skipped）；
+  E2E 263 → **264**；coverage 95.68% 不变；构建 **JS 868.7 kB**、CSS 216.90 kB；
+  `typecheck` / `build` / `docs:check` / `cmd-surface`（92/92/73）通过；ARCHITECTURE §12.203 同步。
+- 边界：Rust 只做版面信封清洗 / 原子落盘，items / rows 的模块级深清洗与增删移缩 / 撤销 / 模板 /
+  方案切换语义仍在 TS `parseLayout` / 引擎 / `store` / `useSchemes`；启动迁移写回仍走通用
+  storage；通用 `write_doc` 仍保留，web 端仍走 localStorage；不改同步合并语义，不宣称
+  「绕过 UI 无效」或判据④完整成立。
+
 ### F-56 方案册域写路径下沉 Rust（2026-12-31）
 
 - 方案册 `modulo.schemes.v1` 的整份落盘下沉到 Rust `schemes_save`（`src-tauri/src/ai/schemes.rs` +

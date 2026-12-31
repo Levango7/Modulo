@@ -256,7 +256,8 @@ schema 预留 `owner` / `revision` / `externalRunId`：一旦节点执行，任�
    **F-53（2026-12-30）** 续做任务账本域（`modulo.tasks.v1` 整份任务数组下沉 Rust `tasks_save`，见 §12.199）；
    **F-54（2026-12-30）** 续做壳偏好域（`modulo.shell.v1` hideOnClose + 键位下沉 Rust `shell_prefs_save`，见 §12.200）；
    **F-56（2026-12-31）** 续做方案册域（`modulo.schemes.v1` 整份方案册信封下沉 Rust `schemes_save`，见 §12.202）；
-   卡片 / 版面等其余域仍在 TS（F-56 只下沉方案册信封落盘；items 深清洗与方案操作语义仍在 TS），属独立迁移，
+   **F-57（2026-12-31）** 续做版面域（`modulo.layout.v1` 整份版面信封下沉 Rust `layout_save`，见 §12.203）；
+   卡片等其余域仍在 TS（F-56 / F-57 只下沉方案册 / 版面信封落盘；深清洗与操作语义仍在 TS），属独立迁移，
    不改变审批语义，也不宣称判据④成立。）
 2. **本机文件 / 命令 / 网页工具**：做不做、由谁执行（MCP server / 新 Rust 网关 / 节点）、
    根目录与白名单怎么授权。（**默认不做**，等 C2 与边界裁决。）

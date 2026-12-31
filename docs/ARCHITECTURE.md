@@ -1,6 +1,6 @@
 # Modulo — 架构与选型
 
-> 状态：长期设计文档（2026-09-30 初稿；**现状只认 [STATUS.md](STATUS.md)**）｜最近口径同步 2026-12-31（F-56）
+> 状态：长期设计文档（2026-09-30 初稿；**现状只认 [STATUS.md](STATUS.md)**）｜最近口径同步 2026-12-31（F-57）
 > 定位：产品定位正本见 [PRODUCT.md](PRODUCT.md)（本地优先、**通向**通用 agent 的工作台）；本文描述
 > **引擎 / 版面层与桌面壳演进**，下文 §0 的「一句话与差异点」是引擎层设计口径，不再充当产品定位声明。
 > 上游调研：`F:\Agent\Qoder CN\workspace\x-hub-吃透报告.md`（含 x-hub 实机取证数据与必避坑清单）
@@ -81,7 +81,7 @@ F:\Nexus\Modulo\
 └─ docs\ARCHITECTURE.md
 ```
 
-上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-31 F-56 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **183 个文件**、单测 **3461 条**、E2E **263 条**、受测层分支覆盖 **≥95%**（实测 95.68%）、JS **867.6 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **341 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-31 F-57 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **184 个文件**、单测 **3465 条**、E2E **264 条**、受测层分支覆盖 **≥95%**（实测 95.68%）、JS **868.7 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **345 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 > **2026-10-12 说明（为什么数字从这里搬走了）**：上面那棵树原先在注释里带着三个规模数字> （`engine` 47 个文件 / `property` 5 条断言 / `e2e` 22 条），而**代码块里的数字挂不了门禁** ——
 > `docs-check` 认的是行尾的 `<!-- facts -->`，而这个标记放进代码块会**原样渲染成可见文本**。
 > 代价已经付过两次：批次 5 把单测推到 1091 条、文件推到 75 个、E2E 推到 26 条时，
@@ -435,7 +435,7 @@ MVP 先做 A1，A2 留一个 `projection.a2.test.ts` 做对照实验。不在没
 
 另外去掉了一处观感缺陷：编辑器标签条与卡片自身表头重复显示同一个名字（"便签 / 便签"），改为卡片在编辑态走 `chromeless`，每格只保留一层头部。
 
-当前状态（2026-12-31 F-56 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3461 条 / 183 个文件**、E2E **263 条**、受测层分支覆盖 **≥95%**（实测 95.68%）、JS **867.6 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **341 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+当前状态（2026-12-31 F-57 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3465 条 / 184 个文件**、E2E **264 条**、受测层分支覆盖 **≥95%**（实测 95.68%）、JS **868.7 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **345 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 
 上面那些交互断言原来只是我手动跑的脚本，等于没有防线。现在：
 
@@ -9638,3 +9638,32 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
   运行时扩展卡），仍由 TS `parseBook` 在读取 / 权威回填时负责；方案的新建 / 改名 / 排序 / 合并等操作语义
   仍在引擎与 `useSchemes`；通用 `write_doc` 仍保留，web 端仍走 localStorage；不改方案操作语义 / 审批 /
   版本号，不宣称「绕过 UI 无效」或判据④完整成立。
+### 12.203 F-57 版面域写路径下沉 Rust（2026-12-31）
+
+- **判据④ 本地写路径下沉第十三刀（版面域）**：`modulo.layout.v1` 的整份版面落盘下沉到 Rust
+  `layout_save`（`src-tauri/src/ai/layout.rs` + `layout_tests.rs`）：按 `engine/serialize.ts` 的
+  `parseLayout` 同口径清洗信封 —— schemaVersion 归一 1、cols 为正数时 `min(cols, 12)` 否则 12、
+  items 必须数组原样透传、rows 非空数组时原样透传否则省略、其它顶层字段丢弃；顶层非法结构
+  （非对象 / items 非数组 / rows 既非数组也非 null）返回 Err 且不写盘（有意比读路径的回退空布局
+  保守，避免坏调用清空版面）；经 `storage::write_doc_raw` 原子落盘并返回权威文档；`lib.rs` 注册命令。
+- **前端**：`createLayoutStore` 新增 `bridge` / `onWriteError` / `onWritten` 选项与
+  `LAYOUT_KEY` / `LayoutBridge` / 字面 invoke `tauriLayoutBridge`、`cleanAuthoritativeLayout`
+  （信封守卫 + `parseLayout` 深清洗校验）、串行写链 + `writeRev` 仅最新权威回填（旧回传 /
+  旧错误忽略）；启动默认版面、`apply`、`undo` / `redo` 与备份 / 同步 / 方案切换的 `importJson`
+  全走同一 `persist()`；`main.ts` 按 `isDesktop` 注入，并把桥写发起时的快照经 `onWritten`
+  交给 `syncStore.recordWrite('modulo.layout.v1', …)`（接住原先靠 `watchSectionWrites` 的同步
+  写戳），写失败经 `storage.error` 提示。web / 单测保留本地同步 `storage.set`。
+- **测试**：Rust `layout` +4（信封清洗 / cols 口径 / rows 缺省与非法 / 顶层坏结构拒绝与稳定序列化）；
+  新增 `tests/vue/useLayoutBridge.test.ts` +4（cleanAuthoritativeLayout + 字面 invoke / 串行写链·旧回传
+  丢弃·权威回填·onWritten 同步记戳·undo 也走桥 / 失败上报·旧失败丢弃·坏权威忽略·回调抛错不卡链·无桥
+  本地同步写）；`tauri-stub.js` 同形 `layout_save`；`settings-ia.spec.ts` +1 断言切模板走
+  `layout_save` 且不经 `write_doc`。
+- **判据**：Rust **341 → 345 条**；TS 单测 **3461 → 3465 条 / 183 → 184 文件**（3464 passed + 1 skipped）；
+  E2E **263 → 264 条**；受测层分支覆盖 **95.68%** 不变；`typecheck`、`build`（**JS 868.7 kB**、CSS **216.90 kB**）、
+  `docs:check`、`cmd-surface`（92/92/73）通过；完整 Rust 单测 / clippy 以 CI 桌面壳为准。
+- **边界**：Rust 只做版面信封清洗 / 原子落盘；items 的模块级清洗（模块注册表、形态归一、坐标 /
+  尺寸钳制、重叠消解、去重）与 rows / stash / 行归属的深清洗仍由 TS `parseLayout` 在读取 / 权威回填时
+  负责；版面操作语义（增删移缩、撤销、模板、方案切换）仍在引擎与 `store` / `useSchemes`；启动
+  hydration 的 legacy 迁移与 schema 迁移（`migrate.ts`）写回仍走通用 `storage` / `write_doc`，通用
+  `write_doc` 仍保留，web 端仍走 localStorage；不改模板选择 / 同步合并语义；不宣称「绕过 UI 无效」
+  或判据④完整成立。
