@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "modulo"
-version = "0.8.16"
+version = "0.8.17"
 dependencies = [
  "base64 0.23.1",
  "bzip2 0.6.1",
