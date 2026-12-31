@@ -11,6 +11,17 @@
 
 ## 未发布
 
+### F-62 语义级幂等跨 run 继承 + 64 位签名（2027-01-01）
+
+- `tools` 语义级幂等 `sig:` 键从任务全部更早 run 收集（不再只看紧邻上一 run / 不再要求存在
+  checkpoint）；`agentTurn` 新 run 首轮用户输入时合并所有更早 run 的 `sig:` 键，工具执行前命中
+  即跳过 `runStep`。
+- `toolCallSigKey` 由 32 位单 hash 升为双 32 位（约 64 位）签名；`toolCallLegacySigKey` 保留旧
+  32 位键形态并在幂等判定里兼容匹配，升级前落盘的 `sig:` 键仍命中；`(round,id)` 调用键继承口径
+  不变，同一 run 内同名同参仍照常执行。
+- 测试：`tasks.test.ts` 增加新旧签名格式 / 键序无关断言；`agentTurn.test.ts` +2（较早 run 的
+  签名无 checkpoint 也命中、旧 32 位键兼容）；STATUS 边界与 ARCHITECTURE §12.206 同步。
+
 ## 0.8.17（2027-01-01）—— 执行纵深：Loop v2 十八刀、写路径下沉 Rust、历史可回放
 
 这一版把 agent 执行面从「能跑」推到「可恢复、可计量、可追溯」：Loop v2 十八刀补齐轮次预算、

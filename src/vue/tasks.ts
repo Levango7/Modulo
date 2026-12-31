@@ -1437,7 +1437,8 @@ function stableJsonValue(v: unknown): unknown {
   return v
 }
 
-function shortHash(s: string): string {
+/** F-62：旧版 32 位单 hash（只用于读取历史 run 里已落盘的旧 `sig:` 键做兼容匹配） */
+function shortHash32(s: string): string {
   let h = 2166136261
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i)
@@ -1447,17 +1448,45 @@ function shortHash(s: string): string {
 }
 
 /**
+ * F-62：双 32 位（约 64 位）签名 hash —— 两条独立 FNV 变体拼接，降低 32 位碰撞风险；
+ * 不用 BigInt 以保持与旧运行时 / 测试环境一致的纯 32 位运算路径。
+ */
+function shortHash64(s: string): string {
+  let h1 = 2166136261
+  let h2 = 0x9747b28c
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    h1 ^= c
+    h1 = Math.imul(h1, 16777619)
+    h2 ^= c
+    h2 = Math.imul(h2, 2246822519)
+  }
+  return `${(h1 >>> 0).toString(36).padStart(7, '0')}${(h2 >>> 0).toString(36).padStart(7, '0')}`
+}
+
+/** 规范化的工具参数正文（对象键排序；序列化不了折 `{}`） */
+function sigBody(args: unknown): string {
+  try {
+    return JSON.stringify(stableJsonValue(args ?? {})) ?? '{}'
+  } catch {
+    return '{}'
+  }
+}
+
+/**
  * Loop v2 语义级幂等（2026-12-21）：同名同参数（键序无关）→ 同一个 `sig:` 键。
- * 序列化不了（循环引用）折成 `{}` —— 宁可当空参数签名，不让它抛。
+ * F-62：改用双 32 位签名；序列化不了（循环引用）折成 `{}` —— 宁可当空参数签名，不让它抛。
  */
 export function toolCallSigKey(name: string, args: unknown): string {
-  let body = '{}'
-  try {
-    body = JSON.stringify(stableJsonValue(args ?? {})) ?? '{}'
-  } catch {
-    body = '{}'
-  }
-  return `sig:${name}#${shortHash(body)}`
+  return `sig:${name}#${shortHash64(sigBody(args))}`
+}
+
+/**
+ * F-62：旧版本落盘的 32 位 `sig:` 键兼容形态（只用于匹配历史 run 里的键，不再写入新键）。
+ * 升级前成功过的调用在新代码里仍能命中幂等，不必因 hash 换形重复执行一次。
+ */
+export function toolCallLegacySigKey(name: string, args: unknown): string {
+  return `sig:${name}#${shortHash32(sigBody(args))}`
 }
 
 /** 记一条语义级幂等键到最近一次 run（环形口径同 markToolCallExecuted；key 是 `sig:` 形式） */

@@ -61,6 +61,7 @@ import {
   taskSummary,
   toolCallKey,
   toolCallSigKey,
+  toolCallLegacySigKey,
   markToolSigExecuted,
   hasExecutedToolCall,
   markToolCallExecuted,
@@ -2326,6 +2327,14 @@ describe('Loop v2 checkpoint：工具续轮前的中间态（待回灌工具结�
     cyc.self = cyc
     expect(toolCallSigKey('x', cyc)).toBe(toolCallSigKey('x', {}))
     expect(toolCallSigKey('x', { a: [1, { b: 2 }], n: null })).toContain('sig:x#')
+    // F-62：旧 32 位键保持旧格式（升级前的落盘键仍可匹配）；新键更长且与旧键不同
+    expect(toolCallLegacySigKey('todo_add', { a: 1, b: 2 })).toBe('sig:todo_add#n1uf6j')
+    expect(toolCallLegacySigKey('todo_add', { b: 2, a: 1 })).toBe(toolCallLegacySigKey('todo_add', { a: 1, b: 2 }))
+    expect(toolCallLegacySigKey('todo_add', { a: 1 })).not.toBe(toolCallLegacySigKey('todo_remove', { a: 1 }))
+    expect(toolCallSigKey('todo_add', { a: 1, b: 2 })).not.toBe(toolCallLegacySigKey('todo_add', { a: 1, b: 2 }))
+    expect(toolCallSigKey('todo_add', { a: 1, b: 2 }).length).toBeGreaterThan(
+      toolCallLegacySigKey('todo_add', { a: 1, b: 2 }).length,
+    )
   })
 
   it('markToolSigExecuted：并进 executedCalls 环形；空 / 超长 / 找不到 / 无 run / 重复 → 原引用', () => {
