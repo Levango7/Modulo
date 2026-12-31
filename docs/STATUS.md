@@ -1,6 +1,6 @@
 # Modulo 现状（STATUS）
 
-> 更新：2026-12-31（master `6332b12`，F-57 收口后）。**一页；先读这个。**
+> 更新：2026-12-31（master `c9aed1d`，F-58 收口后）。**一页；先读这个。**
 > 本文只写「现在真实能做什么 / 不能做什么」，不写历史与愿景。定位正本是 [PRODUCT.md](PRODUCT.md)，
 > 架构是 [ARCHITECTURE.md](ARCHITECTURE.md)，逐刀变更见 [LOOP-V2.md](design/LOOP-V2.md) 与
 > [CHANGELOG.md](../CHANGELOG.md)。文中的判据与旧状态表（PRODUCT §1.2 等）**以本文为准**。
@@ -128,9 +128,9 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
 - 桌面自检探针不在 CI 跑（release 前本机门禁）；E2E 在 CI 跑（2026-12-31 master CI 265 条通过）。
 - 文档口径已于 F-51 对齐：PRODUCT §1.2 状态表同步到 2026-12-29、ARCHITECTURE 开头改为引擎层口径并保留历史注；`docs/AGENT-COORD.md` 是给多 agent 并行用的作业面，不是入门材料（F-52 / F-53 / F-54 / F-55 / F-56 / F-57 / F-58 继续同步说明）。
 
-## 验证现状（2026-12-31，master `6332b12`）
+## 验证现状（2026-12-31，master `c9aed1d`）
 
-- F-57 收口后的 master push run `52896014099` 全绿（verify / 桌面壳 / cargo audit；release / web 按设计 skipped；CodeQL `52896014116` success）。
+- F-58 收口后的 master push run `52902935750` 全绿（verify / 桌面壳 / cargo audit；release / web 按设计 skipped；CodeQL `52902935685` success）。
 - `verify`：typecheck、单测 **3468 条 / 184 文件**（3467 passed + 1 skipped）、E2E **265 条**、受测层分支覆盖 **95.71%**、
   构建 **JS 870.7 kB**、**CSS 216.90 kB**、docs-check、SBOM、拖拽预算、发布点门禁通过。
 - `桌面壳`：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`
