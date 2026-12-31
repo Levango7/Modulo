@@ -459,6 +459,11 @@ describe.skipIf(skip)('首启一屏（2026-11-05 PR-C：三步向导收成一屏
     )
     const saved = JSON.parse((await disk(page, 'modulo.appearance.v1')) ?? '{}') as Record<string, unknown>
     expect(saved).toMatchObject({ skin: 'glass', mode: 'system', accent: 'auto' })
+    // F-59：桥写绕过 storage.set，但 onWritten 同步把 settings 段写戳记进同步状态
+    const syncAfterAppearance = JSON.parse((await disk(page, 'modulo.sync.v1')) ?? '{}') as {
+      stamps?: Record<string, unknown>
+    }
+    expect(syncAfterAppearance.stamps?.settings, '外观桥写应记 settings 同步戳').toBeTruthy()
     expect(await page.evaluate(() => document.documentElement.dataset.skin)).toBe('glass')
     const calls = await page.evaluate(
       () =>
@@ -524,6 +529,11 @@ describe.skipIf(skip)('首启一屏（2026-11-05 PR-C：三步向导收成一屏
     expect(schemes).toHaveLength(1)
     expect(schemes[0]).toMatchObject({ name: '方案甲', updatedAt: expect.any(Number) })
     expect((schemes[0]!.doc as Record<string, unknown>).cols).toBe(12)
+    // F-59：桥写绕过 storage.set，但 onWritten 同步把 schemes 段写戳记进同步状态
+    const syncAfterScheme = JSON.parse((await disk(page, 'modulo.sync.v1')) ?? '{}') as {
+      stamps?: Record<string, unknown>
+    }
+    expect(syncAfterScheme.stamps?.schemes, '方案册桥写应记 schemes 同步戳').toBeTruthy()
     const calls = await page.evaluate(
       () =>
         (window as unknown as { __STUB_CALLS__?: { cmd: string; args: Record<string, unknown> }[] })
@@ -569,6 +579,11 @@ describe.skipIf(skip)('首启一屏（2026-11-05 PR-C：三步向导收成一屏
     expect(saved.cols).toBe(12)
     expect(Array.isArray(saved.items)).toBe(true)
     expect((saved.items as unknown[]).length).toBeGreaterThan(0)
+    // F-59：版面桥写经 onWritten 同步记 layout 段写戳（F-57 接线回归锁）
+    const syncAfterLayout = JSON.parse((await disk(page, 'modulo.sync.v1')) ?? '{}') as {
+      stamps?: Record<string, unknown>
+    }
+    expect(syncAfterLayout.stamps?.layout, '版面桥写应记 layout 同步戳').toBeTruthy()
     const calls = await page.evaluate(
       () =>
         (window as unknown as { __STUB_CALLS__?: { cmd: string; args: Record<string, unknown> }[] })

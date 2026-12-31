@@ -119,6 +119,9 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   在读取 / 权威回填时负责；增删移缩 / 撤销 / 模板 / 方案切换语义仍在引擎与 `store` / `useSchemes`；
   启动迁移 / legacy 迁移写回仍走通用 storage；通用 `write_doc` 仍保留，web 端仍走 localStorage，
   写入失败经 `storage.error` 提示；桥写发起时经 `onWritten` 记 `modulo.sync.v1` 版面段写戳。
+- **桌面桥写已补同步写戳**（F-59）：外观（`appearance_save`）与方案册（`schemes_save`）的桥写与 F-57
+  版面同口径，在发起时经 `onWritten` 同步记 `modulo.sync.v1` 对应段写戳（web 仍由 `storage.set`
+  包装器记）；只修同步写戳，不改合并裁决 / 传输 / 各域落盘语义。
 - **工具历史回放不是审批恢复**（F-58）：`history.json` 保留 assistant 的 `tool_calls` / `tool_steps`
   与投影的 `（工具结果）` user 消息（带 `tool_call_id`），刷新后可重放为标准工具协议，但 pending/running
   的历史步骤统一收敛成失败（不恢复审批按钮 / 不自动重跑）；MCP 外部结果正文仍不落历史（只有摘要）；

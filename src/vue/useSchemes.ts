@@ -22,6 +22,8 @@ export interface SchemesOptions {
   bridge?: SchemesBridge
   /** 远端写失败 / 恢复通知（App 写进 storage.error；不给 = 静默，与本地写失败由适配器报错同语义） */
   onWriteError?: (message: string | null) => void
+  /** F-59：桥写发起时同步记一笔（App 写进 syncStore.recordWrite；与 storage.set 包装器的乐观记戳一致） */
+  onWritten?: (value: string) => void
 }
 
 /**
@@ -67,12 +69,14 @@ export function useSchemes(store: LayoutStore, storage = browserStorage(), opts:
    */
   function persist(): void {
     const bridge = opts.bridge
+    const json = E.bookToJson(book.value)
     if (!bridge) {
-      storage.set(KEY, E.bookToJson(book.value))
+      storage.set(KEY, json)
       return
     }
-    const snap = JSON.parse(E.bookToJson(book.value)) as E.SchemeBook
+    const snap = JSON.parse(json) as E.SchemeBook
     const rev = ++writeRev
+    opts.onWritten?.(json)
     writeChain = writeChain
       .then(async () => {
         try {

@@ -1,6 +1,6 @@
 # Modulo — 架构与选型
 
-> 状态：长期设计文档（2026-09-30 初稿；**现状只认 [STATUS.md](STATUS.md)**）｜最近口径同步 2026-12-31（F-57）
+> 状态：长期设计文档（2026-09-30 初稿；**现状只认 [STATUS.md](STATUS.md)**）｜最近口径同步 2026-12-31（F-59）
 > 定位：产品定位正本见 [PRODUCT.md](PRODUCT.md)（本地优先、**通向**通用 agent 的工作台）；本文描述
 > **引擎 / 版面层与桌面壳演进**，下文 §0 的「一句话与差异点」是引擎层设计口径，不再充当产品定位声明。
 > 上游调研：`F:\Agent\Qoder CN\workspace\x-hub-吃透报告.md`（含 x-hub 实机取证数据与必避坑清单）
@@ -81,7 +81,7 @@ F:\Nexus\Modulo\
 └─ docs\ARCHITECTURE.md
 ```
 
-上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-31 F-57 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **184 个文件**、单测 **3468 条**、E2E **265 条**、受测层分支覆盖 **≥95%**（实测 95.71%）、JS **870.0 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **351 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+上面这棵树只描述**结构**；规模数字以行尾实测为准（2026-12-31 F-59 后实测，旧数字见 CHANGELOG）—— `tests/` 下 **184 个文件**、单测 **3468 条**、E2E **265 条**、受测层分支覆盖 **≥95%**（实测 95.71%）、JS **870.0 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **351 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 > **2026-10-12 说明（为什么数字从这里搬走了）**：上面那棵树原先在注释里带着三个规模数字> （`engine` 47 个文件 / `property` 5 条断言 / `e2e` 22 条），而**代码块里的数字挂不了门禁** ——
 > `docs-check` 认的是行尾的 `<!-- facts -->`，而这个标记放进代码块会**原样渲染成可见文本**。
 > 代价已经付过两次：批次 5 把单测推到 1091 条、文件推到 75 个、E2E 推到 26 条时，
@@ -435,7 +435,7 @@ MVP 先做 A1，A2 留一个 `projection.a2.test.ts` 做对照实验。不在没
 
 另外去掉了一处观感缺陷：编辑器标签条与卡片自身表头重复显示同一个名字（"便签 / 便签"），改为卡片在编辑态走 `chromeless`，每格只保留一层头部。
 
-当前状态（2026-12-31 F-57 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3468 条 / 184 个文件**、E2E **265 条**、受测层分支覆盖 **≥95%**（实测 95.71%）、JS **870.0 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **351 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
+当前状态（2026-12-31 F-59 后实测；旧段落里的 2026-10-07 数字已过时）—— 单测 **3468 条 / 184 个文件**、E2E **265 条**、受测层分支覆盖 **≥95%**（实测 95.71%）、JS **870.0 kB**、**55 种卡**、CI **5 个 job**、Rust 单测 **351 条**（另有 2 条 #[ignore]，CI 不跑）。 <!-- facts -->
 
 上面那些交互断言原来只是我手动跑的脚本，等于没有防线。现在：
 
@@ -9675,3 +9675,25 @@ U+2028（LINE SEPARATOR）/ U+2029（PARAGRAPH SEPARATOR）直接放行。后果
   hydration 的 legacy 迁移与 schema 迁移（`migrate.ts`）写回仍走通用 `storage` / `write_doc`，通用
   `write_doc` 仍保留，web 端仍走 localStorage；不改模板选择 / 同步合并语义；不宣称「绕过 UI 无效」
   或判据④完整成立。
+
+### 12.205 F-59 桌面桥写补齐同步写戳（外观 / 方案册）（2026-12-31）
+
+- **问题**：F-52 外观 `appearance_save` / F-56 方案册 `schemes_save` 的桌面端桥写不再调用 `storage.set`，
+  而 `modulo.sync.v1` 的段写戳一直靠 `main.ts` 的 `watchSectionWrites(storage, syncStore)` 包装器记 ——
+  于是桌面端改外观 / 方案册时 `settings` / `schemes` 段戳不更新，同步合并仍按旧戳判断谁更新。
+- **修复**：`useAppearance` / `useSchemes` 的选项各加 `onWritten?: (value: string) => void`，在桥写发起时
+  与 F-57 `createLayoutStore` 同口径地用快照 JSON 同步记一笔（属于乐观记戳，与 `storage.set` 包装器在
+  异步落盘前就记戳的时机一致；web / 单测走本地 `storage.set` 分支时不调用，避免重复记戳）。`App.vue`
+  把 `syncStore = inject('syncStore')` 提前到两者创建之前，并分别接
+  `onWritten: (value) => syncStore.recordWrite(APPEARANCE_KEY / SCHEMES_KEY, value)`；
+  外观启动时本身会写一次快照（旧行为），因此这次接线保持与 web / F-52 之前一致的启动记戳行为。
+- **测试**：`useAppearance.test.ts` 断言桥写发起即同步回调且快照 JSON 正确、web 本地写不调 `onWritten`；
+  `useSchemesBridge.test.ts` 同样断言桥写同步记戳、无桥本地写不调；`settings-ia.spec.ts` 给已有三条
+  桥写 E2E（外观 / 方案册 / 版面）各补 `modulo.sync.v1` 的 `stamps.settings` / `stamps.schemes` /
+  `stamps.layout` 存在断言（不新增 it，总数不变）。
+- **判据**：TS 单测 **3468 条 / 184 文件**（3467 passed + 1 skipped）、E2E **265 条**、覆盖 **95.71%**、
+  Rust **351 条** 均不变；本机 `build` **JS 869.40 kB**、CSS **216.90 kB**（facts 仍取 870.0 kB 落
+  ±1 kB 容差）；`typecheck` / `docs:check` / `cmd-surface`（92/92/73）通过；不改 Rust 后端。
+- **边界**：只补桌面桥写→同步写戳；不改 `planMerge` / 同步传输 / 合并裁决，不改各域持久化语义；
+  只覆盖参与同步的四段（layout / schemes / cardData / settings）里已被桥接的三类写入（cardData 仍在 TS 走
+  `storage.set` 由包装器记戳；模板 / 其他键的写入也仍由包装器记）。

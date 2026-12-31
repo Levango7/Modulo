@@ -81,7 +81,8 @@ describe('useAppearance（本地 storage 路径）', () => {
     const { dataset, styleProps } = stubDom()
     const storage = memoryStorage()
     const scope = effectScope()
-    const api = scope.run(() => useAppearance(storage))!
+    const written: string[] = []
+    const api = scope.run(() => useAppearance(storage, { onWritten: (v) => written.push(v) }))!
 
     expect(dataset.skin).toBe('aurora')
     expect(dataset.theme).toBe('light')
@@ -102,6 +103,8 @@ describe('useAppearance（本地 storage 路径）', () => {
     api.set({ skin: 'nope' })
     expect(api.state.value.skin).toBe('glass')
     expect(JSON.parse(storage.get(APPEARANCE_KEY)!).skin).toBe('glass')
+    // web / 本地写由 storage 包装器记同步戳，不重复调 onWritten
+    expect(written).toEqual([])
     scope.stop()
   })
 
@@ -132,8 +135,14 @@ describe('useAppearance（bridge 路径）', () => {
       }) as AppearanceBridge['save'],
     }
     const errs: (string | null)[] = []
+    const written: string[] = []
     const scope = effectScope()
-    const api = scope.run(() => useAppearance(storage, { bridge, onWriteError: (m) => errs.push(m) }))!
+    const api = scope.run(
+      () => useAppearance(storage, { bridge, onWriteError: (m) => errs.push(m), onWritten: (v) => written.push(v) }),
+    )!
+    // F-59：桥写发起时同步用快照 JSON 记同步戳（不看桥有没有回）
+    expect(written).toHaveLength(1)
+    expect(JSON.parse(written[0]!)).toEqual({ skin: 'glass', mode: 'system', accent: 'auto' })
     await flush()
 
     expect(pending).toHaveLength(1)
@@ -141,6 +150,9 @@ describe('useAppearance（bridge 路径）', () => {
     // 启动写还没回：紧接着两次 set 都排队，桥只看到第一笔
     api.set({ skin: 'ink' })
     api.set({ skin: 'candy' })
+    expect(written).toHaveLength(3)
+    expect(JSON.parse(written[1]!)).toEqual({ skin: 'ink', mode: 'system', accent: 'auto' })
+    expect(JSON.parse(written[2]!)).toEqual({ skin: 'candy', mode: 'system', accent: 'auto' })
     expect(pending).toHaveLength(1)
 
     // 第一笔回传（旧）触发第二笔（ink），但它已不是最新 ⇒ 权威回填应被丢弃
@@ -168,6 +180,8 @@ describe('useAppearance（bridge 路径）', () => {
     // 桥回传坏形状：忽略，不把镜像弄脏；也不把已有错误清掉
     api.set({ skin: 'glass' })
     await flush()
+    expect(written).toHaveLength(4)
+    expect(JSON.parse(written[3]!)).toEqual({ skin: 'glass', mode: 'dark', accent: '#5b5bf5' })
     expect(pending).toHaveLength(4)
     pending[3]!.d.resolve({ skin: 'nope', mode: 'dark', accent: 'auto' } as unknown as Appearance)
     await flush()
