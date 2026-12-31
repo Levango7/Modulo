@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { toolResultText } from '../../src/vue/actionResult'
+import { isActionResult, toolResultText } from '../../src/vue/actionResult'
 import {
   addFiles,
   applyEvent,
@@ -1257,15 +1257,17 @@ describe('标准工具消息协议 applyNativeToolProtocol（2026-12-21）', () 
         tool_calls: [
           { id: 'call_1', type: 'function', function: { name: 'todo_add', arguments: '{"text":"买菜"}' } },
         ],
+        tool_steps: [step()],
       },
       { role: 'tool', tool_call_id: 'call_1', content: '调用「加一条待办」：已加' },
     ])
   })
 
   it('assistant 文本不在 messages 时也补 tool_calls；失败步给 error；args 缺失 arguments 用 {}', () => {
+    const failStep = step({ id: 'c2', step: 'fail', result: null, error: '没权限', args: undefined })
     const turns = [
       { role: 'user', content: 'x', status: 'done', error: null },
-      asst('', [step({ id: 'c2', step: 'fail', result: null, error: '没权限', args: undefined })]),
+      asst('', [failStep]),
       syn,
       { role: 'assistant', content: '', status: 'streaming', error: null },
     ]
@@ -1277,6 +1279,7 @@ describe('标准工具消息协议 applyNativeToolProtocol（2026-12-21）', () 
       role: 'assistant',
       content: '',
       tool_calls: [{ id: 'c2', type: 'function', function: { name: 'todo_add', arguments: '{}' } }],
+      tool_steps: [failStep],
     })
     expect(out[2]).toMatchObject({ role: 'tool', tool_call_id: 'c2' })
     expect(out[2]!.content).toContain('没权限')
@@ -1415,5 +1418,169 @@ describe('F-33 历史 usage 还原', () => {
     expect(turns[1]!.usage).toEqual({ promptTokens: 12, completionTokens: 5, totalTokens: 17 })
     expect(turns[2]!.usage).toBeUndefined()
     expect(turns[3]!.usage).toBeUndefined()
+  })
+})
+
+describe('F-58 工具历史回放（HistoryMsg → turns → 标准工具协议）', () => {
+  it('还原 toolSteps 并把连续投影工具结果合并成一条合成 user；再投标准协议不丢工具上下文', () => {
+    const toolCalls = [
+      { id: 'c1', type: 'function', function: { name: 'context_read', arguments: '{"q":"a"}' } },
+      { id: 'c2', type: 'function', function: { name: 'context_read', arguments: '{}' } },
+    ]
+    const messages = [
+      { role: 'user', content: '读一下', ts: 1 },
+      {
+        role: 'assistant',
+        content: '',
+        ts: 1,
+        toolCalls,
+        toolSteps: [
+          {
+            id: 'c1',
+            name: 'context_read',
+            round: 1,
+            step: 'ok',
+            result: '资料一',
+            error: null,
+            args: { q: 'a' },
+            source: 'builtin',
+          },
+          { id: 'c2', name: 'context_read', round: 1, step: 'pending', result: null, error: null, args: {} },
+          { id: 'c2', name: 'context_read', round: 1, step: 'ok', result: '重复 id 丢弃', error: null, args: {} },
+        ],
+      },
+      { role: 'user', content: '（工具结果）调用「读资料」：资料一', ts: 1, toolCallId: 'c1' },
+      { role: 'user', content: '（工具结果）调用「读资料」：失败（没读成）', ts: 1, toolCallId: 'c2' },
+      { role: 'assistant', content: '读完了，结论如下。', ts: 1 },
+    ]
+    const turns = turnsFromHistory(messages)
+    expect(turns.map((t) => t.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
+    expect(turns[1]!.content).toBe('')
+    const steps = turns[1]!.tools!.steps
+    expect(steps).toHaveLength(2)
+    expect(steps[0]).toMatchObject({
+      id: 'c1',
+      name: 'context_read',
+      step: 'ok',
+      result: '资料一',
+      source: 'builtin',
+      args: { q: 'a' },
+    })
+    expect(steps[1]).toMatchObject({
+      id: 'c2',
+      name: 'context_read',
+      step: 'fail',
+      error: '历史记录里这一步没有结果',
+    })
+    expect(turns[2]!.content).toBe(
+      toolResultText(['调用「读资料」：资料一', '调用「读资料」：失败（没读成）']),
+    )
+    expect(isActionResult(turns[2]!.content)).toBe(true)
+
+    // 模拟刷新后再发消息：buildMessages 取非空 done 轮 → applyNativeToolProtocol
+    const outgoing = turns
+      .filter((t) => t.status === 'done' && t.content.trim() !== '')
+      .map((t) => ({ role: t.role, content: t.content }))
+    const out = applyNativeToolProtocol(outgoing, turns)
+    expect(out.map((m) => m.role)).toEqual(['user', 'assistant', 'tool', 'tool', 'assistant'])
+    expect(out[1]!.tool_calls?.map((c) => c.id)).toEqual(['c1', 'c2'])
+    expect(out[1]!.tool_steps).toHaveLength(2)
+    expect(out[2]).toMatchObject({ role: 'tool', tool_call_id: 'c1' })
+    expect(out[3]).toMatchObject({ role: 'tool', tool_call_id: 'c2' })
+  })
+
+  it('工具回放边界：后面紧跟非 user 就停、无结果不造合成 user、空 user 忽略', () => {
+    const oneStep = [
+      { id: 's1', name: 'context_read', round: 1, step: 'ok', result: 'r', error: null, args: {} },
+    ]
+    const turns = turnsFromHistory([
+      { role: 'assistant', content: '', ts: 1, toolSteps: oneStep },
+      { role: 'assistant', content: '下一条', ts: 1 },
+      { role: 'user', content: '   ', ts: 1 },
+      {
+        role: 'assistant',
+        content: '',
+        ts: 1,
+        toolSteps: [{ ...oneStep[0]!, id: 's2' }],
+      },
+      { role: 'user', content: '', ts: 1, toolCallId: 's2' },
+      { role: 'user', content: '有内容无前缀', ts: 1, toolCallId: 's2' },
+    ])
+    // 第一条工具轮后面紧跟 assistant：不合并、也不造空合成 user
+    expect(turns.map((t) => t.role)).toEqual(['assistant', 'assistant', 'assistant', 'user'])
+    expect(turns[0]!.tools!.steps).toHaveLength(1)
+    // 空行跳过，无前缀但带 toolCallId 的结果仍被当成工具结果合并
+    expect(turns[3]!.content).toBe(toolResultText(['有内容无前缀']))
+
+    const many = Array.from({ length: 65 }, (_, i) => ({
+      id: `m${i}`,
+      name: 'context_read',
+      round: 1,
+      step: 'ok',
+      result: 'r',
+      error: null,
+      args: {},
+    }))
+    const capped = turnsFromHistory([
+      { role: 'assistant', content: '', ts: 1, toolSteps: many },
+      { role: 'user', content: '普通新提问', ts: 1 },
+      {
+        role: 'assistant',
+        content: '',
+        ts: 1,
+        toolSteps: [
+          { id: 'f1', name: 'context_read', round: 1, step: 'fail', error: '炸了', result: null, args: '坏' },
+          { id: 'f2', name: 'context_read', round: 1, step: 'fail', error: '', result: null, args: {} },
+        ],
+      },
+      { role: 'assistant', content: '收尾', ts: 1 },
+    ])
+    // 工具步骤最多 64 条；带工具轮的 assistant 后紧跟普通 user 时停止合并、该 user 原样保留
+    expect(capped[0]!.tools!.steps).toHaveLength(64)
+    expect(capped[1]).toMatchObject({ role: 'user', content: '普通新提问' })
+    expect(capped[2]!.tools!.steps[0]).toMatchObject({ step: 'fail', error: '炸了', args: {} })
+    expect(capped[2]!.tools!.steps[1]).toMatchObject({ step: 'fail', error: null })
+    expect(capped[3]).toMatchObject({ role: 'assistant', content: '收尾' })
+  })
+
+  it('坏 toolSteps 不弄坏旧路径；坏步骤逐项丢弃、source 只认 builtin/mcp', () => {
+    const bad = [
+      { role: 'assistant', content: '旧答', ts: 1, toolSteps: 'nope' },
+      {
+        role: 'assistant',
+        content: '',
+        ts: 1,
+        toolSteps: [
+          null,
+          {},
+          { id: 'x', name: 't', step: 'skipped', args: { a: 1 }, source: 'weird' },
+          { id: 'x', name: 't', step: 'ok' },
+          { id: 'ok1', name: 't2', step: 'ok', result: null, error: 'ignored', source: 'mcp' },
+        ],
+      },
+      { role: 'user', content: '（工具结果）r', ts: 1 },
+    ]
+    const turns = turnsFromHistory(bad)
+    expect(turns[0]).toMatchObject({ role: 'assistant', content: '旧答' })
+    expect(turns[1]!.tools!.steps).toHaveLength(2)
+    expect(turns[1]!.tools!.steps[0]).toMatchObject({
+      id: 'x',
+      name: 't',
+      step: 'skipped',
+      result: null,
+      error: null,
+    })
+    expect(turns[1]!.tools!.steps[0]!.source).toBeUndefined()
+    expect(turns[1]!.tools!.steps[1]).toMatchObject({
+      id: 'ok1',
+      name: 't2',
+      step: 'ok',
+      result: null,
+      error: null,
+      source: 'mcp',
+    })
+    // 投影工具结果被合并（无 toolCallId 时靠前缀识别）
+    expect(turns[2]!.role).toBe('user')
+    expect(turns[2]!.content).toContain('r')
   })
 })

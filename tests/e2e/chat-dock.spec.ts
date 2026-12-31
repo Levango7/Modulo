@@ -1848,6 +1848,98 @@ describe.skipIf(skip)('F-12 二期：底部对话坞（桌面形态）', () => {
     expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
   })
 
+  it('F-58 历史工具回放：点开含工具调用/结果的会话，再发消息仍按标准工具协议带上', async () => {
+    const errs: string[] = []
+    const page = await open(
+      {
+        aiTools: true,
+        history: [
+          {
+            id: 'conv-tools',
+            title: '工具会话',
+            updatedAt: Math.floor(Date.now() / 1000),
+            messages: [
+              { role: 'user', content: '上次加待办', ts: 1 },
+              {
+                role: 'assistant',
+                content: '',
+                ts: 1,
+                toolCalls: [
+                  { id: 'call-1', type: 'function', function: { name: 'todo_add', arguments: '{"text":"旧待办"}' } },
+                ],
+                toolSteps: [
+                  {
+                    id: 'call-1',
+                    name: 'todo_add',
+                    round: 1,
+                    step: 'ok',
+                    result: '已加：旧待办',
+                    error: null,
+                    args: { text: '旧待办' },
+                  },
+                ],
+              },
+              {
+                role: 'user',
+                content: '（工具结果）调用「加一条待办」：已加：旧待办',
+                ts: 1,
+                toolCallId: 'call-1',
+              },
+              { role: 'assistant', content: '加好了。', ts: 1 },
+            ],
+          },
+        ],
+      },
+      errs,
+    )
+    await page.waitForSelector('[data-session="conv-tools"]', { timeout: 10000 })
+    await click(page, '[data-session="conv-tools"]')
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll('[data-role="assistant"]')].some((el) =>
+          (el.textContent ?? '').includes('加好了。'),
+        ),
+      { timeout: 10000 },
+    )
+    // 历史回放把工具时间线也带回来
+    expect(await exists(page, '[data-tool-steps]')).toBe(true)
+
+    await expand(page)
+    await ask(page, '再看看')
+    await page.waitForFunction(
+      () => Number((window as unknown as { __STUB_AI_CALL_N__?: number }).__STUB_AI_CALL_N__ ?? 0) >= 1,
+      { timeout: 15000 },
+    )
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll('[data-role="assistant"]')].some(
+          (el) => el.getAttribute('data-status') === 'done' && (el.textContent ?? '').includes('桩回复'),
+        ),
+      { timeout: 15000 },
+    )
+    const raw = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __STUB_AI_LAST_MSGS_RAW__?: {
+              role: string
+              content: string
+              tool_calls?: { id: string }[]
+              tool_call_id?: string
+              tool_steps?: unknown[]
+            }[]
+          }
+        ).__STUB_AI_LAST_MSGS_RAW__ ?? [],
+    )
+    const asst = raw.find((m) => m.role === 'assistant' && m.tool_calls?.some((c) => c.id === 'call-1'))
+    expect(asst, '刷新后仍能重建 assistant.tool_calls').toBeTruthy()
+    expect(asst!.tool_steps?.length).toBe(1)
+    const tool = raw.find((m) => m.role === 'tool' && m.tool_call_id === 'call-1')
+    expect(tool?.content, '工具结果正文原样带回').toContain('已加：旧待办')
+    expect(raw.filter((m) => m.role === 'user'), '投影工具结果已被标准协议替换，不再是普通 user').toHaveLength(2)
+    expect(errs, `页面不该有报错：${errs.join(' | ')}`).toEqual([])
+  })
+
   it('布局编辑里不渲染坞（拖卡片时不该被它挡着）', async () => {
     const errs: string[] = []
     const page = await open({}, errs)
