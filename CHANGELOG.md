@@ -11,6 +11,19 @@
 
 ## 未发布
 
+### 修 CI：zbus 升 5.19.3 / 6.12.0 —— 处置 RUSTSEC-2026-0752（2027-01-02）
+
+- cargo audit 新通告 RUSTSEC-2026-0752（zbus 死锁 DoS，CVSS 5.5 MEDIUM；patched：
+  `^5.19.3` / `>=6.12.0`），lock 里两份 zbus 各命中 1：`5.19.2`（← secret-service 5.2.0 /
+  tauri-plugin-notification 2.8.1 / zbus-secret-service-keyring-store 1.0.1）与
+  `6.10.0`（← ashpd 0.14.3 / notify-rust 4.19.1）——#585 合入后 audit job 转红的直接原因。
+- `cargo update` 双线精确升级：`5.19.2 → 5.19.3`（连带 zbus_macros 同步）与
+  `6.10.0 → 6.12.0`（连带 zbus_macros 6.11.0→6.12.0、zbus_utils 6.2.1→6.3.0；
+  zocket 0.2.1 因 6.12.0 单引用 0.3.0 而被移除）；另 1 处 cssparser-macros 的 syn 消歧行
+  由 cargo 重分配（requirement `>=2,<4`，两版本均满足，lock 由 cargo 生成保证自洽）。
+- 本地验证：`cargo tree --locked` 全量通过（CI `--locked` 构建的等价判据）；
+  audit 修复以 CI cargo audit job 为最终判据。
+
 ### 修 CI：Dependabot 忽略 typescript 7.x —— vue-tsc 生态还没跟上（2027-01-01）
 
 - #541（根 `typescript ~6.0.2 → 7.1.2`）/ #533（packages/engine 同 bump）两条 dependabot PR
