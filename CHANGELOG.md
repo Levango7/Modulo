@@ -11,6 +11,15 @@
 
 ## 未发布
 
+### 修 CI：Dependabot 忽略 typescript 7.x —— vue-tsc 生态还没跟上（2027-01-01）
+
+- #541（根 `typescript ~6.0.2 → 7.1.2`）/ #533（packages/engine 同 bump）两条 dependabot PR
+  CI 全红：`vue-tsc@3.4.4` 的 @volar 链 peer 钉 `typescript < 7`，而 TS 7 是原生编译器、
+  包内不再导出 `./lib/tsc`，`vue-tsc` 一跑就 `ERR_PACKAGE_PATH_NOT_EXPORTED`（#533 还缺根
+  lock 同步，`npm ci` 那步就红）。两条 PR 关闭不合并；等 volar 宣布支持 TS 7 再升。
+- `.github/dependabot.yml` 的两个 npm 段（根 / packages/engine）各加
+  `ignore: typescript 7.x`，weekly 计划不再每周重开同一批红 PR。
+
 ### F-62 语义级幂等跨 run 继承 + 64 位签名（2027-01-01）
 
 - `tools` 语义级幂等 `sig:` 键从任务全部更早 run 收集（不再只看紧邻上一 run / 不再要求存在
