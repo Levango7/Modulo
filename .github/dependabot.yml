@@ -8,6 +8,12 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    # 2027-01-01：vue-tsc 3.4.4 的 @volar 链 peer 钉 typescript < 7，且 TS 7 是
+    # 原生编译器、包内不再导出 ./lib/tsc —— vue-tsc 直接 ERR_PACKAGE_PATH_NOT_EXPORTED
+    # （PR #541 的 verify 证据）。volar 宣布支持 TS 7 之前，major bump 一律不要。
+    ignore:
+      - dependency-name: "typescript"
+        versions: ["7.x"]
     groups:
       npm-minor-patch:
         patterns: ["*"]
@@ -19,6 +25,11 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 3
+    # 同上：engine 的 typescript 与根保持同一生态（工作区会被 vue-tsc 的 peer 约束
+    # 一起检），TS 7.x 先 ignore；#533 还缺根 lock 同步，npm ci 一步就红。
+    ignore:
+      - dependency-name: "typescript"
+        versions: ["7.x"]
     groups:
       engine-minor-patch:
         patterns: ["*"]
