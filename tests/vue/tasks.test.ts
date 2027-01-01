@@ -31,6 +31,7 @@ import {
   labelLastRun,
   setRunCheckpoint,
   clearRunCheckpoint,
+  checkpointAge,
   checkpointRestoreText,
   inheritExecutedCalls,
   serializeTasks,
@@ -2295,6 +2296,36 @@ describe('Loop v2 checkpoint：工具续轮前的中间态（待回灌工具结�
     const long = checkpointRestoreText(cp({ pending: ['a'.repeat(TASK_RUN_CHECKPOINT_RESTORE_MAX + 100)] }))
     expect(long).toContain('已截断')
     expect(Array.from(long).length).toBeLessThan(13000)
+  })
+
+  it('F-63 checkpointAge：刚刚 / 分钟 / 小时 / 天（24h 起标 stale）/ 坏时间不猜', () => {
+    const now = 1_700_000_000_000
+    expect(checkpointAge(now, now)).toEqual({ text: '刚刚', stale: false })
+    expect(checkpointAge(now - 5 * 60_000, now)).toEqual({ text: '5 分钟前', stale: false })
+    expect(checkpointAge(now - 3 * 3600_000, now)).toEqual({ text: '3 小时前', stale: false })
+    expect(checkpointAge(now - 25 * 3600_000, now)).toEqual({ text: '1 天前', stale: true })
+    expect(checkpointAge(now + 60_000, now)).toEqual({ text: '刚刚', stale: false })
+    expect(checkpointAge(0, now)).toEqual({ text: '记录时间未知', stale: false })
+    expect(checkpointAge(Number.NaN, now)).toEqual({ text: '记录时间未知', stale: false })
+    expect(checkpointAge(now, Number.NaN)).toEqual({ text: '记录时间未知', stale: false })
+  })
+
+  it('F-63 checkpointRestoreText / resumePrompt：标注年龄；超过 24h 提示可能已过期但不丢弃', () => {
+    const now = 1_700_000_000_000
+    const fresh = checkpointRestoreText(cp({ at: now - 2 * 3600_000 }), now)
+    expect(fresh).toContain('记录于2 小时前')
+    expect(fresh).not.toContain('可能已经过时')
+    const stale = checkpointRestoreText(cp({ at: now - 25 * 3600_000 }), now)
+    expect(stale).toContain('记录于1 天前')
+    expect(stale).toContain('可能已经过时')
+    expect(stale).toContain('只读工具核对当前状态')
+    expect(stale).toContain('- 调用「x」：ok')
+
+    const t = setRunCheckpoint([newTask('整理文档', 't1', 1)], 't1', cp({ at: now - 25 * 3600_000 }))
+    expect(resumePrompt(t[0]!, now)).toContain('1 天前，可能已过期')
+    const t2 = setRunCheckpoint([newTask('整理文档', 't1', 1)], 't1', cp({ at: now - 60_000 }))
+    expect(resumePrompt(t2[0]!, now)).toContain('1 分钟前')
+    expect(resumePrompt(t2[0]!, now)).not.toContain('可能已过期')
   })
 
   it('inheritExecutedCalls：上一 run 的幂等键并进最近一次 run（并集 / 去重）；不足两条 / 上一 run 没键 / 无新增 → 原引用', () => {

@@ -61,6 +61,8 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
   任务页 / `resumePrompt` 会提示「上次停在工具循环第 N 轮，有 M 条工具结果没回灌」。
   用户点「继续任务」发一句后，新 run 的首条 user 文本会带上这些 pending 结果（**文本提示**），
   并把上一 run 的 `executedCalls`（含 `sig:` 键）继承给新 run。
+  **F-63**：checkpoint 恢复文本与继续任务草稿标注记录年龄；超过 24h 加「可能已过期、先用只读工具核对现状」
+  提示（不自动过期 / 不丢弃，仍要用户手动继续）。
 - 后台调度：cron / workflow 触发走同一个后台 agent 宿主（有自己的 turns / 会话 / 任务）；
   后台队列串行（并发 1）、起跑前等前台空闲；后台待审批显示在任务页 + 侧栏 / 侧坞角标，
   等 5 分钟没人处理按拒绝收尾。workflow 一整条是一条 task，每步一条 run 带 `label`。
@@ -73,7 +75,8 @@ agent + 任务账本。**它是「通向通用 agent 的本地工作台」**—�
 
 - **不是「通用 agent」**：没有网页读取、没有本地文件读写、没有 shell；只有 15 条内置工具 + MCP。
 - **checkpoint 恢复不是回放 `tool_calls`**：pending 是 `toolResultLine` 文本；要用户手动「继续任务」，
-  不会自动续跑；旧 checkpoint 不过期；`(round,id)` 调用键只在上一 run 有 checkpoint 时继承。
+  不会自动续跑；旧 checkpoint 不过期（F-63：超过 24h 仅提示可能已过期，不自动丢弃）；
+  `(round,id)` 调用键只在上一 run 有 checkpoint 时继承。
 - **语义级幂等边界**（F-62）：`sig:` 键从任务所有更早 run 继承（新签名约 64 位，兼容旧 32 位），
   只在本任务内且新 run 首轮是用户输入时收集；跨任务不共享；同一 run 内同名同参仍照常执行。
 - **任务状态机只有四态**：running / done / failed / cancelled —— 没有 queued / paused /

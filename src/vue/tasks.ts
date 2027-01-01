@@ -449,7 +449,7 @@ function resumeOneLine(s: string): string {
  *    `beginTask` 才会 `reopen`（避免"点了继续但没发"就留下一次假运行）；
  * 3. 单行 + 码点封顶：目标里可能有换行，输入框只该看到一句。
  */
-export function resumePrompt(task: Task): string {
+export function resumePrompt(task: Task, nowMs: number = Date.now()): string {
   const goal = resumeOneLine(task.goal)
   const steps = task.plan ?? []
   const left = steps.filter((s) => s.status !== 'done')
@@ -466,7 +466,10 @@ export function resumePrompt(task: Task): string {
       : ''
   // Loop v2 checkpoint：上次工具循环停在哪一轮、还有多少条结果没回灌模型
   const ck = task.runs[task.runs.length - 1]?.checkpoint
-  const checkpoint = ck ? `；上次停在工具循环第 ${ck.round} 轮，有 ${ck.pending.length} 条工具结果没回灌` : ''
+  const ckAge = ck ? checkpointAge(ck.at, nowMs) : null
+  const checkpoint = ck
+    ? `；上次停在工具循环第 ${ck.round} 轮，有 ${ck.pending.length} 条工具结果没回灌（${ckAge!.text}${ckAge!.stale ? '，可能已过期' : ''}）`
+    : ''
   const head = goal ? `继续完成这个任务：${goal}` : '继续完成这个任务'
   const suffixChars = Array.from(`${tail}${verify}${checkpoint}`)
   const suffix =
@@ -1348,17 +1351,37 @@ export function clearRunCheckpoint(tasks: readonly Task[], id: string): readonly
   return tasks.map((t, i) => (i === idx ? { ...t, runs } : t))
 }
 
+/** F-63：checkpoint 记录时间的人话年龄（at 缺失/坏值不猜；旧 checkpoint 只提示不丢弃） */
+export function checkpointAge(at: number, nowMs: number): { text: string; stale: boolean } {
+  if (!Number.isFinite(at) || at <= 0 || !Number.isFinite(nowMs)) {
+    return { text: '记录时间未知', stale: false }
+  }
+  const diff = Math.max(0, nowMs - at)
+  if (diff < 60_000) return { text: '刚刚', stale: false }
+  const mins = Math.floor(diff / 60_000)
+  if (mins < 60) return { text: `${mins} 分钟前`, stale: false }
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return { text: `${hours} 小时前`, stale: false }
+  // 到这里已满 24 小时（hours >= 24）⇒ 一定 stale；只提示不丢弃
+  return { text: `${Math.floor(hours / 24)} 天前`, stale: true }
+}
+
 /**
  * Loop v2 checkpoint 恢复（2026-12-21）：把上一 run 的待回灌工具结果折成一段 user 文本
  * （接在「继续任务」的新输入后面）。超长按码点截断。
+ * F-63：标注 checkpoint 年龄；超过 24h 给出「可能已过期」提醒（不自动丢弃）。
  */
-export function checkpointRestoreText(cp: TaskRunCheckpoint): string {
-  const head = `（checkpoint 恢复）上次工具循环停在第 ${cp.round} 轮前，下面 ${cp.pending.length} 条工具结果已经执行但还没回灌给你：`
+export function checkpointRestoreText(cp: TaskRunCheckpoint, nowMs: number = Date.now()): string {
+  const age = checkpointAge(cp.at, nowMs)
+  const head = `（checkpoint 恢复）上次工具循环停在第 ${cp.round} 轮前（记录于${age.text}），下面 ${cp.pending.length} 条工具结果已经执行但还没回灌给你：`
   const all = cp.pending.map((s) => `- ${s}`).join('\n')
   const chars = Array.from(all)
   const body = chars.slice(0, TASK_RUN_CHECKPOINT_RESTORE_MAX).join('')
   const cut = chars.length > TASK_RUN_CHECKPOINT_RESTORE_MAX ? '…（已截断）' : ''
-  return `${head}\n${body}${cut}\n请基于这些结果接着做；已经执行过的操作不要重复做。`
+  const stale = age.stale
+    ? `\n注意：这份 checkpoint 记录于${age.text}，可能已经过时；继续前先用只读工具核对当前状态，不要盲目相信旧结果。`
+    : ''
+  return `${head}\n${body}${cut}\n请基于这些结果接着做；已经执行过的操作不要重复做。${stale}`
 }
 
 /**

@@ -24,6 +24,15 @@
 - 本地验证：`cargo tree --locked` 全量通过（CI `--locked` 构建的等价判据）；
   audit 修复以 CI cargo audit job 为最终判据。
 
+### F-63 checkpoint 年龄标注与过期提示（2027-01-02）
+
+- `tasks.ts` 新增 `checkpointAge(at, nowMs)`；`checkpointRestoreText` / `resumePrompt` 标注 checkpoint
+  记录年龄，超过 24 小时提示「可能已过期，先用只读工具核对当前状态」（仍不自动过期 / 不自动丢弃 /
+  仍需用户手动继续）；缺失或坏 `at` 给「记录时间未知」。
+- 测试：`tasks.test.ts` +2（年龄分档与坏时间；新鲜/过期恢复文案与继续草稿）；STATUS 边界与
+  ARCHITECTURE §12.207 同步。
+
+
 ### 修 CI：Dependabot 忽略 typescript 7.x —— vue-tsc 生态还没跟上（2027-01-01）
 
 - #541（根 `typescript ~6.0.2 → 7.1.2`）/ #533（packages/engine 同 bump）两条 dependabot PR
