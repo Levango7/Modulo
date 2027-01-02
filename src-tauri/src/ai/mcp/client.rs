@@ -214,11 +214,14 @@ pub async fn mcp_list_tools(app: AppHandle, server_id: String) -> Result<ToolsOu
     // 「盘上配了哪些 server」都不该泄露，所以它必须在 `pick` 之前。
     let doc = load_doc(&app)?;
     let state = app.state::<McpState>();
+    let owner = confirm::main_window_owner(&app);
     ops::list_impl_with(&doc, &state, &server_id, |cfg: &pure::ServerCfg| {
         let cfg = cfg.clone();
         async move {
-            match tauri::async_runtime::spawn_blocking(move || confirm::native_confirm_list(&cfg))
-                .await
+            match tauri::async_runtime::spawn_blocking(move || {
+                confirm::native_confirm_list(&cfg, owner)
+            })
+            .await
             {
                 Ok(r) => r,
                 Err(_) => Err("原生确认没能完成，这次列工具没有执行".to_string()),
@@ -239,6 +242,7 @@ pub async fn mcp_call(
 ) -> Result<CallOut, String> {
     let doc = load_doc(&app)?;
     let state = app.state::<McpState>();
+    let owner = confirm::main_window_owner(&app);
     ops::call_impl_with(
         &doc,
         &state,
@@ -252,7 +256,7 @@ pub async fn mcp_call(
             async move {
                 // 模态框会一直等用户点按钮：放到阻塞线程池，别占住 async worker。
                 match tauri::async_runtime::spawn_blocking(move || {
-                    confirm::native_confirm(&cfg, &tool, &args)
+                    confirm::native_confirm(&cfg, &tool, &args, owner)
                 })
                 .await
                 {

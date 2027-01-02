@@ -300,13 +300,15 @@ want = fingerprint(cfg)
 `mcp_call` 在 allowlist 通过后、`session_for` 之前，弹一次**系统原生** MessageBox：
 
 - 标题 `Modulo · MCP 调用确认`；正文写明服务名、工具名、**将运行的命令行**（命令 + 配置
-  args，截 160 码点）与**本次参数的有界摘要**（JSON 转义后截 240 码点），并直说「会使用或
-  启动一个外部程序，工具将按它自己的权限执行」。
-- 服务名 / 工具名 / 命令行 / 参数摘要都过 `safe_display`：控制符与 bidi 控制符替换成空格，
-  超长补省略号（`…`），避免配置或调用方改写对话框的显示顺序。
+  args，按 Windows 参数规则加引号保留边界，截 160 码点）与**本次参数的有界摘要**（JSON
+  转义后截 240 码点），并直说「会使用或启动一个外部程序，工具将按它自己的权限执行」。
+- 服务名 / 工具名 / 命令行 / 参数摘要都过 `safe_display`：控制符（Cc）、bidi 控制 / 隔离符、
+  零宽等不可见格式符（Cf）与行 / 段分隔符（Zl/Zp）替换成空格，超长补省略号（`…`），避免
+  配置或调用方改写对话框的显示顺序，或把单个参数伪装成多个。
 - `MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND`：默认焦点在「否」，
-  回车不误放行；无 owner（不拿 `GetForegroundWindow` 的任意前台窗口当 owner，避免把框
-  挂到别的进程 / 禁用用户正在用的应用）。
+  回车不误放行；owner 取自主窗口 HWND（取不到才退回无 owner；不拿 `GetForegroundWindow`
+  的任意前台窗口当 owner，避免把框挂到别的进程 / 禁用用户正在用的应用）。
+  `MB_SETFOREGROUND` 只是请求，仍受系统前台锁约束，不宣称必然置前。
 - 只有 `IDYES` 才继续。用户点「否」/ 关框 ⇒
   `MCP_DENY:用户在原生确认里拒绝了这次 MCP 调用（没有执行）`；`MessageBoxW` 返回 0
   （框根本没显示）⇒ `MCP_DENY:原生确认无法显示，这次调用没有执行`；两者都 fail closed，
