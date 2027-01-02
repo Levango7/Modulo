@@ -104,6 +104,16 @@ describe('useAiSessions：load 的成功与失败两条路', () => {
     expect(got).toBe(d)
   })
 
+  it('F-64 load 透传 trimmed（被裁剪会话的累计省略条数）', async () => {
+    const d = { ...detail('conv-trim', [msg({ role: 'user', content: '末段' })]), trimmed: 12 }
+    invoke.mockResolvedValueOnce(d)
+    const s = createAiSessions()
+    const got = await s.load('conv-trim')
+    expect(s.lastLoaded.value).toEqual(d)
+    expect(s.lastLoaded.value?.trimmed).toBe(12)
+    expect(got).toEqual(d)
+  })
+
   it('load 在途：loadingConversation=true（与列表 loading 分开），完成即归位', async () => {
     let settle!: (v: { id: string; messages: HistoryMsg[] }) => void
     const pending = new Promise<{ id: string; messages: HistoryMsg[] }>((r) => {

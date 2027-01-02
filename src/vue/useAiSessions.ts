@@ -15,7 +15,7 @@
  *
  * 后端命令（Rust `ai` 模块，E2E 走 tauri-stub 的同形实现）：
  *   `ai_history_list` → HistoryItem[]（id / title / updatedAt / messageCount，不带消息体）
- *   `ai_history_get`  → { id, messages }（HistoryMsg[]）
+ *   `ai_history_get`  → { id, messages, trimmed? }（HistoryMsg[]；F-64 trimmed = 累计裁剪条数）
  *   `ai_history_delete` / `ai_history_clear`
  *   F-47：`ai_history_corrupt_list` / `ai_history_corrupt_read` / `ai_history_corrupt_restore`
  *         （坏档留档的提示 / 导出 / 恢复；不改变正常历史命令的返回形状）
@@ -43,11 +43,18 @@ export interface HistoryRestoreResult {
   total: number
 }
 
+/** F-64：`ai_history_get` 返回（trimmed = 累计因 500 条上限被裁掉的旧消息条数；旧档缺省） */
+export interface HistoryLoaded {
+  id: string
+  messages: HistoryMsg[]
+  trimmed?: number
+}
+
 export interface AiSessionsApi {
   /** 会话清单（updatedAt 倒序由后端保证；这里不再排一遍） */
   items: Ref<HistoryItem[]>
   /** 最近一次 `load` 的结果（消息体）。坞 watch 它把气泡换掉 —— 栏只管"选"，不碰 turns */
-  lastLoaded: Ref<{ id: string; messages: HistoryMsg[] } | null>
+  lastLoaded: Ref<HistoryLoaded | null>
   /** 当前会话 id；null = 新会话（下一条消息由后端生成 conv-xxx）——坞直接写它 */
   activeId: Ref<string | null>
   /** 最近一次操作的人话错误；null = 没出错 */
@@ -83,7 +90,7 @@ export interface AiSessionsApi {
   /** F-47：把一份坏档留档原文下载到本机（不改历史） */
   exportCorrupt(name: string): Promise<void>
   /** 取一条会话的消息体；调用方（坞）负责把 turns 换成返回值并把 active 指过去由这里做 */
-  load(id: string): Promise<{ id: string; messages: HistoryMsg[] }>
+  load(id: string): Promise<HistoryLoaded>
   remove(id: string): Promise<void>
   clearAll(): Promise<void>
   /** 开新会话：只把 active 归零，不调后端（后端在收到首条消息时才建） */
@@ -92,7 +99,7 @@ export interface AiSessionsApi {
 
 export function createAiSessions(): AiSessionsApi {
   const items = ref<HistoryItem[]>([])
-  const lastLoaded = ref<{ id: string; messages: HistoryMsg[] } | null>(null)
+  const lastLoaded = ref<HistoryLoaded | null>(null)
   const activeId = ref<string | null>(null)
   const error = ref<string | null>(null)
   const loading = ref(false)
@@ -173,16 +180,17 @@ export function createAiSessions(): AiSessionsApi {
     }
   }
 
-  async function load(id: string): Promise<{ id: string; messages: HistoryMsg[] }> {
+  async function load(id: string): Promise<HistoryLoaded> {
     const seq = ++loadSeq
     loadEpoch.value += 1
     loadingConversation.value = true
     try {
-      const d = await invoke<{ id: string; messages: HistoryMsg[] }>('ai_history_get', { id })
+      const d = await invoke<HistoryLoaded>('ai_history_get', { id })
       // 并发 load：先发后到的旧响应不许覆盖最后一次选择（C9 安全回执 N-2）
       if (seq !== loadSeq) return d
       activeId.value = d.id
-      lastLoaded.value = { id: d.id, messages: d.messages }
+      // F-64：trimmed 原样透传给坞（载入时提示被省略的旧消息条数）
+      lastLoaded.value = { ...d }
       error.value = null
       return d
     } catch (err) {

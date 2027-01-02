@@ -60,6 +60,13 @@ pub struct Conversation {
     pub updated_at: u64,
     #[serde(default)]
     pub messages: Vec<HistoryMsg>,
+    /// F-64：历史上限累计裁掉的旧消息条数（旧档缺省 0；0 不写键；只做透明提示，不生成摘要）
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub trimmed: usize,
+}
+
+fn is_zero_usize(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -85,6 +92,9 @@ pub struct HistoryItem {
 pub struct HistoryDetail {
     pub id: String,
     pub messages: Vec<HistoryMsg>,
+    /// F-64：该会话累计因 500 条上限被裁掉的旧消息条数（0 不写键）
+    #[serde(skip_serializing_if = "is_zero_usize")]
+    pub trimmed: usize,
 }
 
 /// F-47：坏档留档列表条目（`ai_history_corrupt_list`）。
@@ -269,6 +279,7 @@ fn trim_doc(doc: &mut HistoryDoc) {
         if c.messages.len() > MAX_MESSAGES_PER_CONV {
             let drop = c.messages.len() - MAX_MESSAGES_PER_CONV;
             c.messages.drain(0..drop);
+            c.trimmed = c.trimmed.saturating_add(drop);
         }
     }
     if doc.conversations.len() > MAX_CONVERSATIONS {
@@ -478,6 +489,7 @@ pub(crate) fn upsert_conversation(
                 title: title_from(messages),
                 updated_at: now,
                 messages: msgs,
+                trimmed: 0,
             },
         ),
     }
@@ -511,6 +523,7 @@ pub fn ai_history_get(app: AppHandle, id: &str) -> Result<HistoryDetail, String>
         .map(|c| HistoryDetail {
             id: c.id,
             messages: c.messages,
+            trimmed: c.trimmed,
         })
         .ok_or_else(|| "找不到这条对话，可能已删除".to_string())
 }
@@ -1119,6 +1132,7 @@ mod tests {
                 title: "t".into(),
                 updated_at: i as u64,
                 messages: vec![],
+                trimmed: 0,
             };
             for j in 0..(MAX_MESSAGES_PER_CONV + 3) {
                 c.messages.push(msg("user", &format!("m{j}")));
@@ -1133,6 +1147,10 @@ mod tests {
         );
         assert_eq!(doc.conversations[0].messages.len(), MAX_MESSAGES_PER_CONV);
         assert_eq!(doc.conversations[0].messages[0].content, "m3");
+        // F-64：被裁掉的 3 条累计记在 trimmed 上；再次 trim 不会重复累计
+        assert_eq!(doc.conversations[0].trimmed, 3);
+        trim_doc(&mut doc);
+        assert_eq!(doc.conversations[0].trimmed, 3);
     }
 
     #[test]
@@ -1196,6 +1214,7 @@ mod tests {
                 title: "当前版本".into(),
                 updated_at: 100,
                 messages: vec![msg("user", "now")],
+                trimmed: 0,
             }],
         };
         let recovered = HistoryDoc {
@@ -1205,12 +1224,14 @@ mod tests {
                     title: "旧版本".into(),
                     updated_at: 1,
                     messages: vec![msg("user", "old")],
+                    trimmed: 0,
                 },
                 Conversation {
                     id: "c2".into(),
                     title: "恢复进来".into(),
                     updated_at: 50,
                     messages: vec![msg("user", "recovered")],
+                    trimmed: 0,
                 },
             ],
         };
@@ -1236,6 +1257,7 @@ mod tests {
                 title: "old".into(),
                 updated_at: i as u64,
                 messages: vec![],
+                trimmed: 0,
             });
         }
         let recovered2 = HistoryDoc {
@@ -1244,6 +1266,7 @@ mod tests {
                 title: "new".into(),
                 updated_at: 999,
                 messages: vec![],
+                trimmed: 0,
             }],
         };
         assert_eq!(
@@ -1266,6 +1289,7 @@ mod tests {
                 title: "cur".into(),
                 updated_at: 100 + i as u64,
                 messages: vec![],
+                trimmed: 0,
             });
         }
         let old = HistoryDoc {
@@ -1274,6 +1298,7 @@ mod tests {
                 title: "old".into(),
                 updated_at: 1,
                 messages: vec![],
+                trimmed: 0,
             }],
         };
         assert_eq!(
@@ -1303,6 +1328,7 @@ mod tests {
                     tool_call_id: None,
                     tool_steps: None,
                 }],
+                trimmed: 0,
             }],
         };
         assert!(serialize_history_checked(&doc, 50).is_err());
@@ -1333,6 +1359,7 @@ mod tests {
                     tool_call_id: None,
                     tool_steps: None,
                 }],
+                trimmed: 0,
             });
         }
         let bytes = serialize_history_checked(&doc, MAX_HISTORY_FILE_BYTES).unwrap();
