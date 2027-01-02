@@ -570,6 +570,11 @@ export function createAgentForeground(deps: AgentForegroundDeps): AgentForegroun
     // 更不能把这一轮取消（B2b）。切到别的会话才走下面的作废路径。
     if (busy.value && runConversationId !== null && v.id === runConversationId) return
     turns.value = turnsFromHistory(v.messages)
+    // F-64：历史超过 500 条被裁剪时如实提示省略条数（不生成内容摘要）
+    notice.value =
+      typeof v.trimmed === 'number' && v.trimmed > 0
+        ? `更早的 ${v.trimmed} 条消息已因历史上限（每条对话 500 条）被省略（不生成内容摘要）`
+        : ''
     settleCurrentTask('cancelled')
     deps.taskQueue?.pause()
     run.bump()

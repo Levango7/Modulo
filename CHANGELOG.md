@@ -11,6 +11,14 @@
 
 ## 未发布
 
+### F-64 历史裁剪透明提示（2027-01-02）
+
+- `history.rs` 的 `Conversation` 累计记录因 500 条上限被裁掉的旧消息条数 `trimmed`（旧档缺省 0、
+  不写空键）；`ai_history_get` 返回 `trimmed`；前端 `useAiSessions` 透传，`agentForeground` 载入
+  被裁剪会话时在 notice 提示「更早的 N 条消息已因历史上限（每条对话 500 条）被省略（不生成内容摘要）」。
+- 测试：Rust trim 用例补 `trimmed` 累计 / 幂等断言；`useAiSessions.test.ts` +1、`agentForeground.test.ts` +1；
+  STATUS 边界与 ARCHITECTURE §12.208 同步。
+
 ### 修 CI：zbus 升 5.19.3 / 6.12.0 —— 处置 RUSTSEC-2026-0752（2027-01-02）
 
 - cargo audit 新通告 RUSTSEC-2026-0752（zbus 死锁 DoS，CVSS 5.5 MEDIUM；patched：

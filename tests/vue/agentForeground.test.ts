@@ -39,14 +39,14 @@ const chip = (): CardChoice => ({ id: 'c', module: 'knowledge', title: '资料',
 interface SessionsHarness {
   api: AiSessionsApi
   activeId: Ref<string | null>
-  lastLoaded: Ref<{ id: string; messages: HistoryMsg[] } | null>
+  lastLoaded: Ref<{ id: string; messages: HistoryMsg[]; trimmed?: number } | null>
   loadingConversation: Ref<boolean>
   newChatEpoch: Ref<number>
 }
 
 function makeSessions(): SessionsHarness {
   const activeId = ref<string | null>(null)
-  const lastLoaded = ref<{ id: string; messages: HistoryMsg[] } | null>(null)
+  const lastLoaded = ref<{ id: string; messages: HistoryMsg[]; trimmed?: number } | null>(null)
   const error = ref<string | null>(null)
   const loading = ref(false)
   const loadingConversation = ref(false)
@@ -561,6 +561,26 @@ describe('B2b agentForeground：停止 / 卸载 / 新对话', () => {
     await nextTick()
     expect(h.fg.turns.value.map((t) => t.content)).toEqual(['历史问题'])
     expect(h.queue.pause).toHaveBeenCalled()
+  })
+
+  it('F-64 载入被裁剪会话：notice 提示省略条数；未裁剪会话清掉提示', async () => {
+    const h = make()
+    h.fg.notice.value = '旧提示'
+    h.sessions.lastLoaded.value = {
+      id: 'c1',
+      messages: [{ role: 'user', content: '保留的消息', ts: 1 }],
+      trimmed: 12,
+    }
+    await nextTick()
+    expect(h.fg.notice.value).toContain('更早的 12 条消息')
+    expect(h.fg.notice.value).toContain('500 条')
+    expect(h.fg.notice.value).toContain('不生成内容摘要')
+    h.sessions.lastLoaded.value = {
+      id: 'c2',
+      messages: [{ role: 'user', content: '完整消息', ts: 1 }],
+    }
+    await nextTick()
+    expect(h.fg.notice.value).toBe('')
   })
 
   it('新对话 epoch：运行态收口（会话栏入口不必知道坞的局部变量）', async () => {
